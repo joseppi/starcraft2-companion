@@ -240,21 +240,21 @@ class Preview(QWidget):
             )
             outer.addWidget(self.order_section, 1)
         self.units_section = preview_section("Units", self.production, "Alive at the playhead")
-        outer.addWidget(self.units_section, 1)
         self.buildings = Buildings()
         self.buildings_section = preview_section(
             "Buildings", self.buildings, "Complete   ·   + under construction"
         )
-        outer.addWidget(self.buildings_section)
         self.canvas = Timeline(fit=True)
-        self.canvas.setFixedHeight(150)
+        self.canvas_limits = self.canvas.minimumHeight(), self.canvas.maximumHeight()
         self.markers = MarkerBar(self.canvas)
         self.markers.picked.connect(self.jump_time)
         self.canvas.axis_changed.connect(self.markers.arrange)
         timeline = box(gap=0)
         timeline.addWidget(self.markers)
         timeline.addWidget(self.canvas)
-        outer.addLayout(timeline)
+        outer.addLayout(timeline, 2)
+        outer.addWidget(self.buildings_section, 1)
+        outer.addWidget(self.units_section, 1)
         self.slider = Scrub(Qt.Horizontal)
         self.slider.setMinimumHeight(28)
         self.slider.setAccessibleName("Preview time")
@@ -303,24 +303,6 @@ class Preview(QWidget):
         super().resizeEvent(event)
         if self.overview is not None:
             self.arrange()
-        self.size_buildings()
-
-    def size_buildings(self):
-        if self.buildings.isHidden():
-            return
-        h = self.height()
-        tall = h >= 560 and self.width() >= 1250
-        self.buildings.setFixedHeight(
-            116 if tall else 62 if h >= 440 and self.width() >= 760 else 28
-        )
-        self.buildings_section.layout().activate()
-
-    def show_units(self, visible):
-        show = visible and self.production.enabled
-        self.production.setVisible(show)
-        self.units_section.setVisible(show)
-        if show:
-            self.production.highlight(self.canvas.t)
 
     def arrange(self):
         self.layout().setSpacing(6 if self.height() >= 450 else 2)
@@ -331,7 +313,8 @@ class Preview(QWidget):
         self.overview.setVisible(show_order)
         self.order_section.setVisible(show_order)
         self.canvas.set_ruler(expanded)
-        self.show_units(self.height() >= 385)
+        if not self.production.enabled:
+            self.canvas.setFixedHeight(174 if expanded else 150)
 
     def load(self, b, pack, settings, t=0, *, phases=(), inspect_only=False):
         self.stop()
@@ -349,9 +332,13 @@ class Preview(QWidget):
             hint = f"CC 3 starts {precise(track.third_start)}    ·    {hint}"
         self.buildings_section.hint.setText(hint)
         self.production.load(pack, track)
+        self.production.setVisible(self.production.enabled)
+        self.units_section.setVisible(self.production.enabled)
+        if self.production.enabled:
+            self.canvas.setMinimumHeight(self.canvas_limits[0])
+            self.canvas.setMaximumHeight(self.canvas_limits[1])
         self.buildings.load(pack, track)
         self.buildings_section.setVisible(track is not None)
-        self.size_buildings()
         if self.overview is not None:
             self.overview.pack = pack
         self.slider.marks = [round(c.at * 1000) for c in self.cues]

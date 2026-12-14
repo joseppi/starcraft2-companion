@@ -348,8 +348,9 @@ def test_shared_sections_and_timeline_targets(library, app):
     assert preview.units_section.isVisible() and preview.units_section.accessibleName() == "Units"
     assert preview.buildings_section.isVisible()
     assert preview.buildings_section.accessibleName() == "Buildings"
-    assert preview.units_section.geometry().bottom() < preview.buildings_section.y()
-    assert preview.buildings_section.geometry().bottom() < preview.markers.y()
+    assert preview.canvas.geometry().bottom() < preview.buildings_section.y()
+    assert preview.buildings_section.geometry().bottom() < preview.units_section.y()
+    assert preview.units_section.geometry().bottom() < preview.slider.y()
     assert preview.markers.geometry().bottom() + 1 == preview.canvas.y()
     primary = preview.markers.primary
     assert "16 Marines + 2 Medivacs" in primary.text() and "4:33.53" in primary.text()

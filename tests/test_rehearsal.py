@@ -66,12 +66,13 @@ def test_preview_fits_opening_and_uses_extra_width(studio, app):
         studio.resize(width, 800)
         app.processEvents()
         assert canvas.width() == preview.contentsRect().width()
-        assert canvas.height() == 150
+        assert canvas.track_height > 0
         icons = {cue.at: rect for cue, rect, _ in canvas.sprites()}
         assert icons[123].left() == canvas.axis()[0]
         assert len(icons) == len(preview.cues)
         spacing.append(icons[132].left() - icons[123].left())
         for at, rect in icons.items():
+            assert 0 <= rect.top() < rect.bottom() <= canvas.track_height
             assert canvas.hit(rect.center()).at == at
             assert not any(rect.intersects(other) for t, other in icons.items() if t != at)
     assert spacing[1] > spacing[0]

@@ -12,7 +12,7 @@ class Buildings(QWidget):
         super().__init__()
         self.setAccessibleName("Buildings at playhead")
         self.counts = {}
-        self.setFixedHeight(28)
+        self.setMinimumHeight(28)
         self.hide()
 
     def load(self, pack, track):
