@@ -17,7 +17,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QDialog
 
 from .maps import ALL_MAPS
-from .overlay_preview import gameplay_image
+from .transforms import LOADING_IMAGE, PictureLayer, gameplay_image, read_view, write_view
 
 BLUE = "#58c7ff"
 RED = "#ff745e"
@@ -154,10 +154,16 @@ def draw_background(p, size, portraits):
     caption(
         p,
         QRectF(500, 864, 920, 37),
-        "Drag the picker by its header. Your position saves automatically.",
+        "Drag the header to move the picker. Drag a corner to resize.",
         23,
     )
-    caption(p, QRectF(500, 902, 920, 36), "Esc  ·  Return to Maps", 19, "#9cc8e7")
+    caption(
+        p,
+        QRectF(500, 902, 920, 36),
+        "Double-click the image to fit   ·   Esc to finish",
+        19,
+        "#9cc8e7",
+    )
     progress(p, QRectF(530, 945, 860, 12), BLUE, 0.77)
 
 
@@ -174,6 +180,21 @@ class LoadingPreview(QDialog):
         self.cached = None
         self.personal = QImage()
         self.portraits = QImage()
+        self.memory = host.geometry_memory.settings
+        self.picture = PictureLayer(self, read_view(self.memory, LOADING_IMAGE))
+        self.picture.selected.connect(lambda: self.select(self.picture))
+        self.picture.finished.connect(
+            lambda: write_view(self.memory, LOADING_IMAGE, self.picture.view)
+        )
+
+    def select(self, layer):
+        self.picture.select(layer is self.picture)
+        if self.panel:
+            self.panel.gizmo.select(layer is self.panel.gizmo)
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.picture.restore()
 
     def begin(self, panel, match):
         host = self.parentWidget()
@@ -184,6 +205,8 @@ class LoadingPreview(QDialog):
         self.setGeometry(screen.geometry())
         self.panel = panel
         panel.display(match, self.rect())
+        self.picture.arrange()
+        self.select(panel.gizmo)
         self.showFullScreen()
         panel.title.setFocus()
 
@@ -197,6 +220,7 @@ class LoadingPreview(QDialog):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.cached = None
+        self.picture.arrange()
         if self.panel and self.panel.state:
             self.panel.area = self.rect()
             self.panel.place()
@@ -221,6 +245,11 @@ class LoadingPreview(QDialog):
                     p.setRenderHint(QPainter.SmoothPixmapTransform)
                     p.drawImage(self.rect(), self.personal)
         with QPainter(self) as p:
+            p.fillRect(self.rect(), QColor("#030912"))
+            picture = self.picture.geometry()
+            p.translate(picture.topLeft())
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.scale(picture.width() / self.width(), picture.height() / self.height())
             p.drawPixmap(0, 0, self.cached)
             if self.personal.isNull():
                 arena, group = self.scene

@@ -38,7 +38,7 @@ The much larger **Discover catalogue** is loaded on demand. [ReplayStore](../com
 | --- | --- |
 | Extracted `SC2Companion/` | Executable, Qt and Python runtime, bundled data, licenses |
 | `library.sqlite` | Saved builds, favorites, selected and armed IDs, overlay preferences, map presets and shortcuts |
-| `windows.ini` | Window geometry, sidebar widths, Discover ordering, last edited map and loading picker position |
+| `windows.ini` | Window geometry, sidebar widths, Discover ordering, last edited map, picker and Reference placement, and both test images’ framing |
 | `menu-check.json` | Optional, single-match diagnostic of screen transitions and end-of-game fields |
 | `overlay-preview.jpg` or `overlay-preview.png` | Optional personal gameplay still for desktop placement tests |
 | `loading-preview.jpg` or `loading-preview.png` | Optional personal loading screen for Maps → Test picker |
@@ -71,7 +71,9 @@ A remote service still sees an ordinary request from your network.
 
 [Presets](../companion/maps.py) stores ordered Library IDs by map and matchup. A [clock](../companion/session.py) owns the transient match selection, so loading choices do not rewrite the saved armed ID. [Service](../companion/service.py) resolves the effective build for the strip and the local session endpoint. [The picker](../companion/match_ui.py) takes mouse input during loading. The strip and reference panel are click-through. Optional [Windows text recognition](../companion/map_title.py) runs on a worker and discards late results after a manual selection or the start of play. A separate [one-match diagnostic](../companion/menu_check.py) saves only a limited set of screen IDs, clock readings and result metadata.
 
-The [loading preview](../companion/loading_preview.py) hosts the same picker as a child of a full-screen dialog, with a temporary match. Both pickers read and write `maps/pickerAnchor` in `windows.ini`. Each coordinate is a fraction of the available travel on that axis, so an edge-aligned picker stays against that edge when the game client or list changes size. The dialog discards the background when hidden.
+The [loading preview](../companion/loading_preview.py) hosts the same picker as a child of a full-screen dialog, with a temporary match. Both pickers read `maps/pickerAnchor` and `maps/pickerScale` from `windows.ini`. Each anchor coordinate is a fraction of the available travel on that axis. A smaller game client can limit the displayed scale without overwriting the preference. The dialog discards the background when hidden.
+
+[Transform controls](../companion/transforms.py) exist only during placement tests. The strip uses the existing scale and 1920 × 1080 insets in the library. Each inset scales along its own axis. `overlay/reference` stores a normalized anchor and logical panel size. The separate `overlay/gameImage` and `maps/loadingImage` entries store offsets and scale relative to the preview area. These optional keys leave existing profiles and their picker anchors usable without a database migration.
 
 ## Schema upgrades
 

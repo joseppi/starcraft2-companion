@@ -661,7 +661,11 @@ class Window(QWidget):
             )
         if trial or state["visible"]:
             settings = trial.draft if trial else s.settings
-            elapsed = 123 + max(0, now - trial.started) if trial else state["elapsed"]
+            elapsed = (
+                123 + max(0, now - trial.started) % trial.TEST_SECONDS
+                if trial
+                else state["elapsed"]
+            )
             if now >= self.next_bounds or interval == 100:
                 self.next_bounds = now + 0.10
                 if self.native and (self.game or now >= self.next_search or not self.target):
@@ -674,7 +678,7 @@ class Window(QWidget):
                     else None
                 )
                 if trial:
-                    desktop = not self.native or trial.isActiveWindow()
+                    desktop = trial.desktop_preview()
                     if desktop:
                         rect = bounds(None, settings.screen)
                     elif not hwnd:
@@ -690,6 +694,8 @@ class Window(QWidget):
                 if not self.overlay.isVisible():
                     self.overlay.show()
                 if trial:
+                    if trial.backdrop and trial.backdrop.isVisible():
+                        trial.backdrop.arrange(self.target)
                     trial.above_strip()
                 self.match_overlay.update_details(state, self.overlay_area, self.target)
                 return

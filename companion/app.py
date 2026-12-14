@@ -65,6 +65,7 @@ def unsaved(dialog):
         try:
             return (
                 dialog.read_settings() != dialog.host.service.settings
+                or dialog.placement_changed()
                 or dialog.auto_updates.isChecked() != dialog.host.updates.automatic
                 or dialog.menu_test.isChecked() != dialog.was_enabled
                 or dialog.add_starters.isChecked()
@@ -311,6 +312,7 @@ def smoke(app, window, api, token, output):
         assert (
             scene.isVisible() and scene.isFullScreen() and scene.rect().contains(picker.geometry())
         )
+        assert picker.gizmo.outline.isVisible() and scene.picture.geometry() == scene.rect()
         assert scene.grab().save(str(output / "loading-preview.png"))
         assert picker.grab().save(str(output / "picker.png"))
         picker.dismiss.click()
@@ -339,6 +341,10 @@ def smoke(app, window, api, token, output):
                 assert window.overlay.isVisible() and 123 <= window.overlay.t < 143
                 widget.fields["scale"].setValue(1.25)
                 assert window.trial.draft.scale == 1.25 and window.service.settings.scale == 1
+                editor = widget.backdrop
+                assert editor.strip.outline.isVisible() and editor.reference_box.isVisible()
+                assert editor.strip.geometry().translated(editor.pos()) == window.overlay.geometry()
+                assert not editor.reference_box.geometry().intersects(editor.strip.geometry())
                 assert widget.grab().save(str(output / "test-overlay.png"))
                 widget.reject()
                 assert not window.overlay.isVisible() and window.trial is None
