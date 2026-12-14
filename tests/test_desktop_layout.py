@@ -220,6 +220,42 @@ def test_sidebars_resize_independently_and_remember_widths(library, service, app
         restored.close()
 
 
+def test_preview_dividers_remember_sizes_and_reset(library, service, app):
+    library.resize(1600, 1000)
+    app.processEvents()
+    split = library.preview.splitter
+    default = split.sizes()
+    for index, delta in ((1, -65), (2, 35)):
+        handle = split.handle(index)
+        start = handle.rect().center()
+        before = handle.y()
+        QTest.mousePress(handle, Qt.LeftButton, pos=start)
+        QTest.mouseMove(handle, start + QPoint(0, delta), delay=5)
+        QTest.mouseRelease(handle, Qt.LeftButton, pos=start)
+        app.processEvents()
+        assert handle.y() == before + delta
+    saved = split.sizes()
+    library.resize(900, 680)
+    app.processEvents()
+    assert min(split.sizes()) > 0
+    library.hide()
+    restored = Window(service, False)
+    try:
+        restored.resize(1600, 1000)
+        restored.show()
+        app.processEvents()
+        split = restored.preview.splitter
+        assert split.sizes() == saved
+        QTest.keyClick(split.handle(1), Qt.Key_Down)
+        assert split.sizes()[0] == saved[0] + 16
+        QTest.mouseDClick(split.handle(2), Qt.LeftButton)
+        assert split.sizes() == default
+        assert not split.settings.contains(split.key)
+    finally:
+        restored.shutdown()
+        restored.close()
+
+
 def test_tall_rows_keep_visible_selection_when_window_shrinks(library, service, app):
     for i in range(10):
         service.save(service.get(1).model_copy(update={"name": f"Row {i}"}))

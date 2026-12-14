@@ -27,33 +27,45 @@ from .timeline import ARMY_SLOT
 
 class Divider(QSplitterHandle):
     def __init__(self, splitter):
-        super().__init__(Qt.Horizontal, splitter)
+        super().__init__(splitter.orientation(), splitter)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setAccessibleName("Resize sidebar")
-        self.setToolTip("Drag to resize · Double-click to restore automatic width")
+        if self.orientation() == Qt.Vertical:
+            self.setAccessibleName("Resize preview sections")
+            self.setToolTip("Drag to resize · Double-click to restore 50% / 25% / 25%")
+        else:
+            self.setAccessibleName("Resize sidebar")
+            self.setToolTip("Drag to resize · Double-click to restore automatic width")
 
     def paintEvent(self, event):
         active = self.underMouse() or self.hasFocus()
         with QPainter(self) as p:
-            x = self.width() // 2
-            p.fillRect(x, 0, 1, self.height(), QColor("#27394d"))
+            width, height = self.width(), self.height()
+            if self.orientation() == Qt.Vertical:
+                p.translate(width, 0)
+                p.rotate(90)
+                width, height = height, width
+            x = width // 2
+            p.fillRect(x, 0, 1, height, QColor("#27394d"))
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor("#69e3cb" if active else "#546e88"))
-            p.drawRoundedRect(x - 2, self.height() // 2 - 25, 5, 50, 2.5, 2.5)
+            p.drawRoundedRect(x - 2, height // 2 - 25, 5, 50, 2.5, 2.5)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
-            self.splitter().reset_width()
+            self.splitter().reset_sizes()
             event.accept()
         else:
             super().mouseDoubleClickEvent(event)
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Left, Qt.Key_Right):
-            self.moveSplitter(self.x() + (16 if event.key() == Qt.Key_Right else -16))
+        vertical = self.orientation() == Qt.Vertical
+        back, forward = (Qt.Key_Up, Qt.Key_Down) if vertical else (Qt.Key_Left, Qt.Key_Right)
+        if event.key() in (back, forward):
+            pos = self.y() if vertical else self.x()
+            self.moveSplitter(pos + (16 if event.key() == forward else -16))
         elif event.key() == Qt.Key_Home:
-            self.splitter().reset_width()
+            self.splitter().reset_sizes()
         else:
             super().keyPressEvent(event)
 
@@ -84,7 +96,7 @@ class SidebarSplit(QSplitter):
         self.preferred = pos
         self.settings.setValue(self.key, pos)
 
-    def reset_width(self):
+    def reset_sizes(self):
         self.preferred = 0
         self.settings.remove(self.key)
         self.fit()
@@ -105,6 +117,52 @@ class SidebarSplit(QSplitter):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit()
+
+
+class PreviewSplit(QSplitter):
+    """Keep the chosen proportions even when a small window constrains a pane."""
+
+    def __init__(self, folder, key):
+        super().__init__(Qt.Vertical)
+        self.setChildrenCollapsible(False)
+        self.setHandleWidth(12)
+        self.settings = (
+            QSettings(str(folder / "windows.ini"), QSettings.IniFormat) if folder else None
+        )
+        self.key = "previewSplits/" + key
+        self.preferred = [2, 1, 1]
+        if self.settings:
+            saved = self.settings.value(self.key)
+            if isinstance(saved, list) and len(saved) == 3:
+                try:
+                    sizes = [int(value) for value in saved]
+                except (TypeError, ValueError):
+                    sizes = []
+                if sizes and all(0 < size < 100000 for size in sizes):
+                    self.preferred = sizes
+        self.splitterMoved.connect(self.remember)
+
+    def createHandle(self):
+        return Divider(self)
+
+    def remember(self, pos, index):
+        sizes = self.sizes()
+        if all(sizes):
+            self.preferred = sizes
+            if self.settings:
+                self.settings.setValue(self.key, sizes)
+                self.settings.sync()
+
+    def reset_sizes(self):
+        self.preferred = [2, 1, 1]
+        if self.settings:
+            self.settings.remove(self.key)
+            self.settings.sync()
+        self.fit()
+
+    def fit(self):
+        # QSplitter clamps small inputs to the pane minimum before distributing space.
+        self.setSizes([round(10000 * size / sum(self.preferred)) for size in self.preferred])
 
 
 class OpeningCard(QStyledItemDelegate):

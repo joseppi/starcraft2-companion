@@ -332,7 +332,9 @@ class Review(QDialog):
         self.table.itemChanged.connect(self.update_preview)
         self.table.cellClicked.connect(self.seek)
         self.table.cellDoubleClicked.connect(lambda i, j: self.edit_action(i) if j else None)
-        self.preview = Preview(True, overview=parent.pack)
+        self.preview = Preview(
+            True, overview=parent.pack, folder=self.service.folder, view="review"
+        )
         self.count = label("", "hint", True)
         self.alert = label("", "warn", True)
         self.save = button("Save", self.persist)

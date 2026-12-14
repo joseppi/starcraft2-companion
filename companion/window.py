@@ -185,7 +185,7 @@ class Window(QWidget):
         main.addLayout(headline)
         main.addWidget(self.meta)
         panel, inside = card(10 if compact else 16, 7 if compact else 10)
-        self.preview = Preview(overview=self.pack)
+        self.preview = Preview(overview=self.pack, folder=service.folder)
         inside.addWidget(self.preview, 1)
         main.addWidget(panel, 1)
         self.warning = label("", "warn", True)
