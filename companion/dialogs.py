@@ -3,7 +3,7 @@ import re
 from threading import Thread
 from time import perf_counter as monotonic
 
-from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -33,7 +33,8 @@ from .model import ADDONS, MATCHES, PARENTS, STRUCTURES, Cue, Settings, precise,
 from .overlay_preview import GameplayBackdrop, pin_settings
 from .planning.spec import CC, MOVES
 from .research import RESEARCH
-from .timeline import CC_ACCENT, Pack
+from .timeline import CC_ACCENT, Pack, strip_factor
+from .transforms import GAME_IMAGE, REFERENCE, clamp, fit, read_view, write_view
 from .version import VERSION
 from .widgets import Preview, box, button, card, combo, label, row
 
@@ -651,6 +652,11 @@ class Preferences(QDialog):
         super().__init__(parent)
         self.host = parent
         self.setWindowTitle("Settings")
+        self.setWindowModality(Qt.WindowModal)
+        self.memory = parent.geometry_memory.settings
+        self.game_image = read_view(self.memory, GAME_IMAGE)
+        self.reference_view = read_view(self.memory, REFERENCE)
+        self.arranging = False
         self.backdrop = None
         self.pinned = False
         self.setMinimumWidth(595)
@@ -669,13 +675,19 @@ class Preferences(QDialog):
         )
         self.test.setMinimumWidth(146)
         self.test_status = label(
-            "Test placement over a gameplay image for 20 seconds. Move Settings to see behind it.",
+            "Preview for 20 seconds. Click the strip, Reference or background to move and resize it. Editing keeps the preview open.",
             "hint",
             True,
         )
         self.test_status.setMaximumWidth(555)
         self.test_status.setMinimumHeight(2 * self.test_status.fontMetrics().lineSpacing())
-        outer.addLayout(row(label("Overlay preview", "head"), None, self.test))
+        self.show_reference = QCheckBox("Preview Reference")
+        self.show_reference.setChecked(True)
+        self.show_reference.setToolTip(
+            "Show the optional reference panel during desktop testing. In a match, use the Picker / details shortcut."
+        )
+        self.show_reference.clicked.connect(self.update_test)
+        outer.addLayout(row(label("Overlay preview", "head"), None, self.show_reference, self.test))
         outer.addWidget(self.test_status)
         self.idle_text = self.test_status.text()
         self.sample = seed()
@@ -692,11 +704,11 @@ class Preferences(QDialog):
         form.addRow("Display", self.screen)
         self.fields = {}
         for attr, title, lo, hi, step in [
-            ("scale", "Scale", 0.5, 2, 0.05),
-            ("opacity", "Opacity", 0.2, 1, 0.05),
+            ("scale", "Strip scale", 0.5, 2, 0.05),
+            ("opacity", "Strip opacity", 0.2, 1, 0.05),
             ("speed", "Scroll speed · px/s", 3, 16, 0.5),
-            ("right", "Right inset · px", 0, 1900, 1),
-            ("bottom", "Bottom inset · px", 0, 1060, 1),
+            ("right", "Strip right inset · px", 0, 1900, 1),
+            ("bottom", "Strip bottom inset · px", 0, 1060, 1),
         ]:
             field = QSpinBox() if step == 1 else QDoubleSpinBox()
             field.setButtonSymbols(QAbstractSpinBox.NoButtons)
@@ -865,10 +877,11 @@ class Preferences(QDialog):
             return
         self.refresh()
         self.started = monotonic()
+        self.arranging = False
         self.host.trial = self
         self.test.setToolTip("Stop the test and return to normal practice")
         self.test_status.setText(
-            "Testing ByuN from 2:03. Move Settings or switch to SC2. Practice keeps its own clock."
+            "Click a layer to edit. Drag to move, pull a corner to resize or double-click to reset. Apply saves your layout."
         )
         self.update_test()
 
@@ -882,7 +895,54 @@ class Preferences(QDialog):
         self.host.overlay.setWindowOpacity(self.draft.opacity)
         self.host.tick()
 
+    def placement_changed(self):
+        return self.game_image != read_view(
+            self.memory, GAME_IMAGE
+        ) or self.reference_view != read_view(self.memory, REFERENCE)
+
+    def editing(self, layer):
+        # A player arranging three layers should not race the initial countdown.
+        self.arranging = True
+        self.test.setText("Stop test")
+        self.test_status.setText(
+            f"{layer}   ·   Drag to move, use the corners to resize or double-click to reset. Apply saves your layout."
+        )
+
+    def change_strip(self, rect, resizing):
+        area = self.backdrop.rect()
+        scale = self.draft.scale
+        if resizing:
+            scale = clamp(round(rect.width() / (408 * strip_factor(area)), 2), 0.5, 2)
+        rect = fit(area, rect)
+        right = round((area.right() - rect.right()) * 1920 / area.width())
+        bottom = round((area.bottom() - rect.bottom()) * 1080 / area.height())
+        self.set_strip(scale, right, bottom)
+
+    def set_strip(self, scale, right, bottom):
+        # Update the three controls as one edit. The current timeline and the
+        # user's real practice clock continue without rebuilding the opening.
+        for key, value in (("scale", scale), ("right", right), ("bottom", bottom)):
+            field = self.fields[key]
+            with QSignalBlocker(field):
+                field.setValue(value)
+        self.draft = self.read_settings()
+        self.host.next_bounds = 0
+        self.host.tick()
+
+    def reset_strip(self):
+        defaults = Settings()
+        self.set_strip(defaults.scale, defaults.right, defaults.bottom)
+
+    def desktop_preview(self):
+        return (
+            not self.host.native
+            or self.isActiveWindow()
+            or (self.backdrop is not None and self.backdrop.isActiveWindow())
+        )
+
     def update_countdown(self, now):
+        if self.arranging and self.desktop_preview():
+            return True
         remaining = math.ceil(self.TEST_SECONDS - (now - self.started))
         if remaining <= 0:
             return False
@@ -894,12 +954,7 @@ class Preferences(QDialog):
     def show_backdrop(self, rect):
         if rect is not None:
             if not self.backdrop:
-                self.backdrop = GameplayBackdrop(self.host)
-                if self.backdrop.image.isNull():
-                    self.test_status.setText(
-                        "HUD guide. Add overlay-preview.jpg or .png to the data folder "
-                        "to test with your own gameplay screenshot."
-                    )
+                self.backdrop = GameplayBackdrop(self)
             if self.backdrop.geometry() != rect:
                 self.backdrop.setGeometry(rect)
             if not self.backdrop.isVisible():
@@ -914,9 +969,9 @@ class Preferences(QDialog):
 
     def above_strip(self):
         if self.backdrop and self.backdrop.isVisible() and not self.pinned:
+            self.raise_()
             pin_settings(self, True)
             self.pinned = True
-            self.raise_()
 
     def stop_test(self, *, restore=True):
         if self.host.trial is not self:
@@ -925,10 +980,11 @@ class Preferences(QDialog):
         self.host.overlay.hide()
         self.show_backdrop(None)
         if self.backdrop:
-            self.backdrop.deleteLater()
+            self.backdrop.dispose()
             self.backdrop = None
         self.host.current_plan = None
         self.host.next_bounds = 0
+        self.arranging = False
         self.test.setText("Test overlay")
         self.test.setToolTip("Show a 20-second ByuN sample with the current settings")
         self.test_status.setText(self.idle_text)
@@ -941,6 +997,11 @@ class Preferences(QDialog):
         super().hideEvent(event)
 
     def defaults(self):
+        self.reference_view = None
+        self.game_image = None
+        if self.backdrop:
+            self.backdrop.picture.restore()
+            self.backdrop.reset_reference()
         s = Settings()
         for attr, w in self.fields.items():
             w.setValue(getattr(s, attr))
@@ -968,6 +1029,9 @@ class Preferences(QDialog):
                 except ValueError:
                     pass
             return
+        write_view(self.memory, GAME_IMAGE, self.game_image)
+        write_view(self.memory, REFERENCE, self.reference_view)
+        self.host.match_overlay.reference_view = self.reference_view
         self.icon_page.finish(s.icons)
         self.host.updates.set_automatic(self.auto_updates.isChecked())
         if self.was_enabled != self.menu_test.isChecked():

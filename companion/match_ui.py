@@ -2,9 +2,16 @@
 
 from time import perf_counter as monotonic
 
-from PySide6.QtCore import QPoint, QPointF, QRect, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt
 from PySide6.QtGui import QColor, QPainter
-from PySide6.QtWidgets import QApplication, QButtonGroup, QGridLayout, QLabel, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QGridLayout,
+    QLabel,
+    QStyleOptionViewItem,
+    QWidget,
+)
 
 from .loading_preview import LoadingPreview
 from .map_title import request_title
@@ -15,10 +22,44 @@ from .planning.catalog import opening, timeline_goals
 from .planning.counts import counts_for
 from .planning.production import Production
 from .sidebar import OpeningCard, OpeningList, OpeningTitle
+from .transforms import (
+    PICKER_SCALE,
+    REFERENCE,
+    Gizmo,
+    anchor,
+    anchored,
+    clamp,
+    fit,
+    read_view,
+    scale_style,
+)
 from .widgets import STYLE, box, button, label, row
 from .windows import bounds, find_game
 
 POSITION = "maps/pickerAnchor"
+
+
+class PickerCard(OpeningCard):
+    """Reuse the Library painter in logical card coordinates at each picker scale."""
+
+    zoom = 1
+
+    def sizeHint(self, option, index):
+        return QSize(round(190 * self.zoom), round(self.height * self.zoom))
+
+    def paint(self, painter, option, index):
+        if self.zoom == 1:
+            super().paint(painter, option, index)
+            return
+        with_scale = QStyleOptionViewItem(option)
+        with_scale.rect = QRect(0, 0, round(option.rect.width() / self.zoom), self.height)
+        painter.save()
+        try:
+            painter.translate(option.rect.topLeft())
+            painter.scale(self.zoom, self.zoom)
+            super().paint(painter, with_scale, index)
+        finally:
+            painter.restore()
 
 
 class PickerGrip(QLabel):
@@ -31,7 +72,9 @@ class PickerGrip(QLabel):
         self.setObjectName("pickerGrip")
         self.setAccessibleName("Move opening picker")
         self.setToolTip(
-            "Drag to move · Arrow keys for fine adjustments" if picker.testing else "Drag to move"
+            "Drag to move · Arrow keys for fine adjustments · Double-click to reset"
+            if picker.testing
+            else "Drag to move"
         )
         self.setCursor(Qt.OpenHandCursor)
         self.setMinimumHeight(30)
@@ -42,13 +85,16 @@ class PickerGrip(QLabel):
         super().paintEvent(event)
         with QPainter(self) as p:
             p.setPen(Qt.NoPen)
+            p.translate(0, self.height() / 2)
+            p.scale(self.picker.zoom, self.picker.zoom)
             p.setBrush(QColor("#74d9ff"))
             for x in (4, 10):
                 for dy in (-6, 0, 6):
-                    p.drawRect(x, self.height() // 2 + dy - 1, 3, 3)
+                    p.drawRect(x, dy - 1, 3, 3)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
+            self.picker.select_gizmo()
             self.origin = event.globalPosition().toPoint(), self.picker.pos()
             self.setCursor(Qt.ClosedHandCursor)
             event.accept()
@@ -67,6 +113,14 @@ class PickerGrip(QLabel):
             self.end_drag()
         else:
             super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self.picker.testing and event.button() == Qt.LeftButton:
+            self.end_drag()
+            self.picker.reset_position()
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
 
     def hideEvent(self, event):
         self.end_drag()
@@ -88,6 +142,7 @@ class PickerGrip(QLabel):
             Qt.Key_Down: QPoint(0, 1),
         }.get(event.key())
         if self.picker.testing and step is not None:
+            self.picker.select_gizmo()
             self.picker.move_inside(
                 self.picker.pos() + step * (10 if event.modifiers() & Qt.ShiftModifier else 1)
             )
@@ -120,7 +175,9 @@ class Picker(QWidget):
         self.setAttribute(Qt.WA_StyledBackground)
         self.setObjectName("openingPicker")
         self.setWindowTitle("SC2 Companion · Opening picker")
-        self.setStyleSheet(
+        self.zoom = 0
+        self.preferred = None
+        self.base_style = (
             STYLE
             + """
             QWidget#openingPicker {border:1px solid #4986b5; border-top:2px solid #71cefa;
@@ -141,10 +198,12 @@ class Picker(QWidget):
             self.close_panel,
             "primary" if self.testing else "flat",
         )
-        header = row(self.title)
+        self.header = header = row(self.title)
         header.setStretch(0, 1)
         if self.testing:
-            self.reset = button("Reset position", self.reset_position, "flat")
+            self.reset = button(
+                "Reset", self.reset_position, "flat", "Reset picker size and position"
+            )
             header.addWidget(self.reset)
         header.addWidget(self.dismiss)
         root.addLayout(header)
@@ -165,7 +224,7 @@ class Picker(QWidget):
         self.locations.hide()
         self.buttons = {}
         self.nav = QButtonGroup(self)
-        groups = row(gap=5)
+        self.group_row = groups = row(gap=5)
         for group in GROUPS:
             btn = button(group, lambda g=group: self.select_group(g))
             btn.setCheckable(True)
@@ -176,12 +235,51 @@ class Picker(QWidget):
         self.auto = OpeningTitle("good")
         root.addWidget(self.auto)
         self.list = OpeningList()
+        self.cards = PickerCard(self.list)
+        self.list.setItemDelegate(self.cards)
         self.list.setAccessibleName("Choose a build for this match")
         self.list.setCursor(Qt.PointingHandCursor)
         self.list.itemClicked.connect(lambda item: self.choose(item.data(Qt.UserRole)))
         root.addWidget(self.list, 1)
         self.note = label("", "hint", True)
         root.addWidget(self.note)
+        if self.testing:
+            self.note.setCursor(Qt.OpenHandCursor)
+            self.auto.setCursor(Qt.OpenHandCursor)
+            self.gizmo = Gizmo(self, "Resize opening picker", corners_only=True, visual=self)
+            self.gizmo.selected.connect(self.select_gizmo)
+            self.gizmo.edited.connect(self.resize_picker)
+            self.gizmo.finished.connect(self.save_size)
+            self.gizmo.reset.connect(self.reset_position)
+            for btn in (self.location, *self.buttons.values()):
+                btn.pressed.connect(self.select_gizmo)
+
+    # Unhandled presses on the panel, including the caption and footer, can
+    # move it too. Buttons, cards and the scrollbar keep their usual behavior.
+    def mousePressEvent(self, event):
+        if self.testing and event.button() == Qt.LeftButton:
+            self.title.mousePressEvent(event)
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self.testing and self.title.origin:
+            self.title.mouseMoveEvent(event)
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self.testing and self.title.origin:
+            self.title.mouseReleaseEvent(event)
+        else:
+            super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self.testing and event.button() == Qt.LeftButton:
+            self.reset_position()
+            event.accept()
+        else:
+            super().mouseDoubleClickEvent(event)
 
     def nativeEvent(self, event_type, message):
         if not self.testing:
@@ -222,6 +320,8 @@ class Picker(QWidget):
         if match is not self.state or not self.isVisible():
             self.state = match
             self.signature = None
+            # The other picker may have saved a new size since the last match.
+            self.preferred = None
             self.location.setChecked(False)
             self.locations.hide()
         self.area = area
@@ -275,6 +375,23 @@ class Picker(QWidget):
             self.parentWidget().set_match(arena, group)
         self.place()
 
+    def select_gizmo(self):
+        if self.testing:
+            self.parentWidget().select(self.gizmo)
+
+    def set_zoom(self, zoom):
+        if self.zoom == zoom:
+            return
+        self.zoom = zoom
+        self.setStyleSheet(scale_style(self.base_style, zoom))
+        self.title.setMinimumHeight(round(30 * zoom))
+        self.cards.zoom = zoom
+        self.list.doItemsLayout()
+        self.list.viewport().update()
+        self.locations.layout().setSpacing(round(4 * zoom))
+        self.header.setSpacing(round(10 * zoom))
+        self.group_row.setSpacing(round(5 * zoom))
+
     def place(self):
         rect = self.area
         width = min(436, max(348, round(rect.width() * 0.33)), rect.width() - 24)
@@ -282,15 +399,26 @@ class Picker(QWidget):
         short = rect.height() < 740 and not self.location.isChecked()
         gap = 4 if compact else 6
         pad = 4 if short else 6 if compact else 10
-        self.layout().setContentsMargins(12, pad, 12, pad)
-        self.layout().setSpacing(gap)
         top = 6 if short else min(24, rect.height() // 60)
-        # The opponent panel starts about 36% down the loading screen.
-        # Fit whole cards above it, keeping longer lists scrollable.
-        chrome = 110 if short else 164 if compact else 180
-        rows = max(1, min(4, (round(rect.height() * 0.36) - top - chrome) // OpeningCard.height))
+        # Size in logical pixels so 4K with Windows scaling remains usable.
+        natural = clamp(min(rect.width() / 2048, rect.height() / 1152), 1, 1.65)
+        if self.preferred is None:
+            # QSettings INI values can be strings after a full restart.
+            try:
+                value = float(self.memory.value(PICKER_SCALE, 0))
+            except (TypeError, ValueError, OverflowError):
+                value = 0
+            if 0.8 <= value <= 3:
+                self.preferred = value
+        # Keep a stable aspect during the drag. Extra builds are still scrollable.
+        chrome = 116 if short else 166 if compact else 186
+        rows = max(
+            1,
+            min(4, (round((rect.height() * 0.36 - top) / natural) - chrome) // OpeningCard.height),
+        )
         height = chrome + min(rows, max(1, self.list.count())) * OpeningCard.height
-        extra = self.locations.sizeHint().height() + gap if self.location.isChecked() else 0
+        map_rows = (len(self.map_buttons) + 1) // 2
+        extra = map_rows * 30 + (map_rows - 1) * 4 + gap if self.location.isChecked() else 0
         maps_only = bool(extra) and chrome + OpeningCard.height + extra > rect.height() - 32
         self.auto.setVisible(not maps_only and not short)
         self.note.setVisible(not short)
@@ -304,74 +432,119 @@ class Picker(QWidget):
                 note = f"Scroll to see all {self.list.count()} openings."
             else:
                 note = (
-                    "Placement saves automatically."
+                    "Size and position save automatically."
                     if self.testing
                     else "Click to choose for this match only."
                 )
         self.note.setText("   ·   ".join(filter(None, [self.source, note])))
-        self.resize(width, height)
-        if self.title.origin:
+        self.base_width = width
+        limit = min(3, rect.width() / width, rect.height() / height)
+        zoom = clamp(self.preferred or natural, 0.8, limit)
+        self.set_zoom(zoom)
+        self.layout().setContentsMargins(
+            round(12 * zoom), round(pad * zoom), round(12 * zoom), round(pad * zoom)
+        )
+        self.layout().setSpacing(round(gap * zoom))
+        # A top-level picker retains the last native minimum until the layout
+        # has processed both the scaled controls and the map grid visibility.
+        self.layout().activate()
+        self.resize(round(width * zoom), round(height * zoom))
+        if self.testing:
+            self.gizmo.sync(self.rect(), 0.8 * width, width * limit)
+            self.gizmo.raise_()
+        if self.title.origin or (self.testing and self.gizmo.drag):
             self.move_inside(self.pos())
             return
-        # Fractions of free travel preserve edge alignment when the list height,
-        # display scale or the size of the game client changes.
-        dx = max(0, rect.width() - self.width())
-        dy = max(0, rect.height() - self.height())
         pos = self.memory.value(POSITION)
         if isinstance(pos, QPointF) and 0 <= pos.x() <= 1 and 0 <= pos.y() <= 1:
-            offset = QPoint(round(dx * pos.x()), round(dy * pos.y()))
+            self.move(anchored(rect, self.size(), pos).topLeft())
         else:
             right = 10 if rect.width() < 1080 else min(42, rect.width() // 40)
-            offset = QPoint(max(0, dx - right), min(dy, top))
-        self.move(rect.topLeft() + offset)
+            self.move_inside(QPoint(rect.right() + 1 - self.width() - right, rect.top() + top))
 
     def move_inside(self, pos):
-        origin = self.area.topLeft()
-        extent = self.area.size() - self.size()
-        limit = origin + QPoint(max(0, extent.width()), max(0, extent.height()))
-        self.move(
-            max(origin.x(), min(pos.x(), limit.x())), max(origin.y(), min(pos.y(), limit.y()))
-        )
+        self.move(fit(self.area, QRect(pos, self.size())).topLeft())
+
+    def resize_picker(self, rect, _):
+        self.preferred = clamp(rect.width() / self.base_width, 0.8, 3)
+        self.place()
+        self.move_inside(rect.topLeft())
+        self.note.setText(f"Picker size   ·   {self.zoom:.0%}")
+
+    def save_size(self):
+        if self.preferred is not None:
+            self.memory.setValue(PICKER_SCALE, self.preferred)
+        self.save_position()
 
     def save_position(self):
-        offset = self.pos() - self.area.topLeft()
-        extent = self.area.size() - self.size()
-        pos = QPointF(offset.x() / max(1, extent.width()), offset.y() / max(1, extent.height()))
-        self.memory.setValue(POSITION, pos)
+        self.memory.setValue(POSITION, anchor(self.area, self.geometry()))
         self.memory.sync()
         if self.testing:
-            self.note.setText("Position saved   ·   Drag again to adjust")
+            self.note.setText(f"Saved   ·   {self.zoom:.0%}   ·   Drag a corner to resize")
 
     def reset_position(self):
         self.memory.remove(POSITION)
+        self.memory.remove(PICKER_SCALE)
         self.memory.sync()
+        self.preferred = None
+        self.select_gizmo()
         self.place()
-        self.note.setText("Default position restored")
+        self.note.setText("Default size and position restored")
 
 
-def beside_strip(rect, strip, width, height):
-    """Anchor a details panel to the closest free side of the configured strip."""
-    candidates = [
-        QRect(strip.right() - width + 1, strip.top() - height - 8, width, height),
-        QRect(strip.right() - width + 1, strip.bottom() + 9, width, height),
-        QRect(strip.left() - width - 8, strip.top(), width, height),
-        QRect(strip.right() + 9, strip.top(), width, height),
+def reference_rect(area, strip, view, has_units=True):
+    """Preserve the user's location when possible and keep the cue strip readable."""
+    height = 266 if has_units else 194
+    if view is None:
+        width = min(max(strip.width(), 376), 560, area.width())
+        scale = 1
+    else:
+        scale = clamp(view.height() / 266, 0.8, 2.5)
+        width = clamp(view.width(), 376 * scale, 560 * scale)
+    # A size saved on a larger monitor can cover every free side. Fit it
+    # temporarily in the largest available gap without rewriting the preference.
+    free_x = max(strip.left() - area.left(), area.right() - strip.right()) - 8
+    free_y = max(strip.top() - area.top(), area.bottom() - strip.bottom()) - 8
+    w, h = round(width), round(height * scale)
+    if w < 1 or h < 1:
+        return None
+    ratio = min(1, area.width() / w, area.height() / h, max(free_x / w, free_y / h))
+    if h * ratio < height * 0.65:
+        return None
+    w, h = round(w * ratio), round(h * ratio)
+    if view is None:
+        x, y = strip.right() - w + 1, strip.top()
+    else:
+        point = QPointF(clamp(view.x(), 0, 1), clamp(view.y(), 0, 1))
+        target = anchored(area, QSize(w, h), point)
+        if not target.intersects(strip):
+            return target
+        x, y = target.x(), target.y()
+    sides = [
+        QRect(x, strip.top() - h - 8, w, h),
+        QRect(x, strip.bottom() + 9, w, h),
+        QRect(strip.left() - w - 8, y, w, h),
+        QRect(strip.right() + 9, y, w, h),
     ]
-    for area in candidates:
-        area.moveLeft(max(rect.left(), min(area.left(), rect.right() - width + 1)))
-        area.moveTop(max(rect.top(), min(area.top(), rect.bottom() - height + 1)))
-        if rect.contains(area) and not area.intersects(strip):
-            return area
+    if view is not None:
+        # Slide along the nearest edge while dragging instead of teleporting above.
+        sides.sort(key=lambda r: (r.topLeft() - target.topLeft()).manhattanLength())
+    for candidate in sides:
+        result = fit(area, candidate)
+        if not result.intersects(strip):
+            return result
     return None
 
 
 class Details(QWidget):
     """Reference data only. There are no live unit counts in the local client API."""
 
-    def __init__(self):
+    def __init__(self, parent=None):
         super().__init__(
-            None,
-            Qt.Tool
+            parent,
+            Qt.Widget
+            if parent is not None
+            else Qt.Tool
             | Qt.WindowStaysOnTopHint
             | Qt.FramelessWindowHint
             | Qt.WindowTransparentForInput
@@ -380,7 +553,8 @@ class Details(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setFocusPolicy(Qt.NoFocus)
-        self.setStyleSheet(STYLE)
+        self.zoom = 0
+        self.setAttribute(Qt.WA_StyledBackground)
         self.setWindowTitle("SC2 Companion · Reference")
         layout = box(self, 12, 6)
         self.header = label("REFERENCE", "small")
@@ -400,7 +574,20 @@ class Details(QWidget):
             self.actions.append((icon, when, title))
         self.signature = self.second = None
 
-    def display(self, area, strip, elapsed, build, pack):
+    def resize_content(self, zoom):
+        if self.zoom == zoom:
+            return
+        self.zoom = zoom
+        self.setStyleSheet(scale_style(STYLE, zoom))
+        pad = round(12 * zoom)
+        self.layout().setContentsMargins(pad, pad, pad, pad)
+        self.layout().setSpacing(round((6 if self.units.enabled else 4) * zoom))
+        self.units.setMinimumHeight(round(38 * zoom))
+        for _, when, _ in self.actions:
+            when.setMinimumWidth(round(45 * zoom))
+        self.second = None
+
+    def display(self, area, strip, elapsed, build, pack, view=None):
         if self.signature != (id(build), pack):
             self.signature = (id(build), pack)
             self.second = None
@@ -413,6 +600,12 @@ class Details(QWidget):
             )
             self.units.load(pack, track)
             self.units.setVisible(track is not None)
+            self.zoom = 0
+        target = reference_rect(area, strip, view, self.units.enabled)
+        if target is None:
+            self.hide()
+            return
+        self.resize_content(target.height() / (266 if self.units.enabled else 194))
         second = int(elapsed)
         if self.second != second:
             self.second = second
@@ -429,20 +622,17 @@ class Details(QWidget):
                 if i < len(upcoming):
                     cue = upcoming[i]
                     icon, when, title = controls
-                    icon.setPixmap(pack.icon(cue).pixmap(26, 26))
+                    side = round(26 * self.zoom)
+                    icon.setPixmap(pack.icon(cue).pixmap(side, side))
                     when.setText(stamp(cue.at))
                     title.setText(cue.label + (f"   ·   {cue.supply} supply" if cue.supply else ""))
         self.units.highlight(elapsed)
-        width = min(max(strip.width(), 376), 560, area.width())
-        height = 266 if self.units.enabled else 194
-        target = beside_strip(area, strip, width, height)
-        if target is None:
-            self.hide()
-        else:
-            if target != self.geometry():
-                self.setGeometry(target)
-            if not self.isVisible():
-                self.show()
+        if target != self.geometry():
+            # Flush stale top-level minimums before restoring a smaller size.
+            self.layout().activate()
+            self.setGeometry(target)
+        if not self.isVisible():
+            self.show()
 
 
 class MatchOverlay:
@@ -611,8 +801,14 @@ class MatchOverlay:
         ):
             if self.details is None:
                 self.details = Details()
+                self.reference_view = read_view(self.host.geometry_memory.settings, REFERENCE)
             self.details.display(
-                area, strip, state["elapsed"], self.service.get(state["id"]), self.host.pack
+                area,
+                strip,
+                state["elapsed"],
+                self.service.get(state["id"]),
+                self.host.pack,
+                self.reference_view,
             )
         elif self.details:
             self.details.hide()

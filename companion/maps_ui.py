@@ -224,7 +224,7 @@ class Maps(QWidget):
         self.test = button(
             "Test picker",
             self.test_picker,
-            tip="Drag the picker on a sample loading screen. Placement saves automatically.",
+            tip="Drag the header to move, or a corner to resize. Both save automatically.",
         )
         root.addLayout(
             row(
