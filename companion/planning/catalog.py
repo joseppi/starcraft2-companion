@@ -1,5 +1,6 @@
 """One replay-based description for Library, Discover and Maps."""
 
+from collections import Counter
 from dataclasses import dataclass, replace
 
 from .army import ARMY, composition
@@ -137,11 +138,15 @@ def reviewed(build, key=None):
 class Opening:
     title: str
     tag: str
-    units: tuple[str, ...] = ()
+    army: tuple[tuple[str, int], ...] = ()
     primary: str = ""
     original: str = ""
     alias: str = ""
     ready: int | None = None
+
+    @property
+    def units(self):
+        return tuple(kind for kind, _ in self.army)
 
     def tournament_name(self, player):
         return f"{self.title} · {player}"[:140] if player and self.primary else self.title
@@ -156,7 +161,7 @@ def opening(build, *, marks=None):
             for order in queue.orders
             if order.unit in ARMY
         )
-        return Opening(build.name, "", tuple(dict.fromkeys(orders))[:4])
+        return Opening(build.name, "", tuple(Counter(orders).items())[:4])
 
     key = fingerprint(build)
     entry = reviewed(build, key)
@@ -172,7 +177,7 @@ def opening(build, *, marks=None):
     group = composition(
         [m for m in marks if m.at < build.cutoff], recording, key, proxy=tag == "Proxy"
     )
-    if not group.units:
+    if not group.army:
         return Opening(build.name, tag, original=original, alias=alias)
 
     title = group.title
@@ -189,7 +194,7 @@ def opening(build, *, marks=None):
     ):
         title = f"3 Rax · {title}"
     return Opening(
-        title, tag, group.units, group.primary, original, alias, round(marks[0].at * LOOPS)
+        title, tag, group.army, group.primary, original, alias, round(marks[0].at * LOOPS)
     )
 
 

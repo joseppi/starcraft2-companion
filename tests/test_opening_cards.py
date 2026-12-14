@@ -58,6 +58,7 @@ def test_six_hellions_come_from_the_first_banshee_frame(monkeypatch):
     assert card.ready == 5919
     assert card.title == "Fast 3 CC · 6 Hellions + Banshee"
     assert card.units == ("Hellion", "Banshee")
+    assert card.army == (("Hellion", 6), ("Banshee", 1))
     assert timeline_goals(b)[0].title == "6 Hellions + Banshee"
     assert timeline_goals(b)[0].color == milestones(b)[0].color
     b.name = "My Viking practice"
@@ -103,7 +104,13 @@ def test_reviewed_push_supersedes_earlier_threshold_and_extra_defender(tmp_path)
     assert card.title == "12 Marines + 6 Marauders"
     store = ReplayStore(tmp_path / "discover")
     store.replace("hsc28", b.creator, [b])
+    with closing(store.connect()) as db, db:
+        db.execute("PRAGMA user_version=4")
+        db.execute("""UPDATE openings SET units='["Marine","Marauder"]'""")
+    store = ReplayStore(tmp_path / "discover")
     (row,) = store.page(compatible=False).rows
+    assert row.army == (("Marine", 12), ("Marauder", 6))
+    assert list((tmp_path / "backups").glob("catalog-v4-*.sqlite"))
     assert (row.ready, row.units) == (card.ready, ("Marine", "Marauder"))
     assert row.name.startswith(card.title)
     assert store.load(row.id) == b
@@ -181,12 +188,13 @@ def test_existing_catalog_refreshes_once_and_saves_the_same_force(app, service):
         (row,) = d.rows
         assert row.name == d.title.text() == "3 Mines + Medivac · Clem"
         assert row.units == ("Widow Mine", "Medivac")
+        assert d.list.item(0).data(OpeningCard.details)[3] == (3, 1)
         assert d.preview.markers.primary.text().startswith("3 Mines + Medivac")
         d.add.click()
         assert service.active == 1
         saved = service.get(service.selected)
         assert saved.name == row.name and opening(saved).units == row.units
-        assert w.list.currentItem().data(OpeningCard.details)[3] == 2
+        assert w.list.currentItem().data(OpeningCard.details)[3] == (3, 1)
         reopened = ReplayStore(folder)
         with closing(reopened.connect()) as db:
             assert db.execute("SELECT id,payload FROM timelines").fetchall() == original

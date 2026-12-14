@@ -279,7 +279,7 @@ class Discover(QWidget):
                     subtitle,
                     f"{b.matchup}  ·  {when}",
                     b.tag,
-                    b.units,
+                    b.army,
                     note=(
                         f"{discovery.EVENTS[b.event].name} · {b.played} · {b.version}\n"
                         f"{b.map_name} · {b.disruption or 'No early loss flagged'}"

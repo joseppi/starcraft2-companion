@@ -34,7 +34,7 @@ def add_build(view, pack, key, build, info, *, first=False):
         subtitle,
         f"{build.matchup}  ·  {stamp(build.cutoff)}",
         info.tag,
-        info.units,
+        info.army,
         key=key,
     )
     item.setToolTip(build_summary(build, info))

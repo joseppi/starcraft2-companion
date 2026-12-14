@@ -78,7 +78,7 @@ def supporting_units(alive, core, later):
 @dataclass(frozen=True)
 class Composition:
     title: str = ""
-    units: tuple[str, ...] = ()
+    army: tuple[tuple[str, int], ...] = ()
     primary: str = ""
 
 
@@ -103,11 +103,13 @@ def composition(marks, recording, key, *, proxy=False):
     complete_group = goal.practice_target and (len(primary) > 1 or "Matrix" in goal.title)
     if not (complete_group or proxy or "Widow Mine" in primary):
         primary = {**supporting_units(alive, primary, later), **primary}
-    units = tuple(dict.fromkeys((*primary, *later)))[:4]
+    # A follow-up can increase an existing target without adding another icon.
+    army = tuple((primary | later).items())[:4]
+    units = {kind for kind, _ in army}
     first = describe({k: n for k, n in primary.items() if k in units})
     if goal.title == "Banshee + Cloak":
         first = first.replace("Banshee", "Cloaked Banshee")
     elif goal.title == "2 Ravens + Matrix":
         first += " + Matrix"
     follow_up = describe({k: n for k, n in later.items() if k in units})
-    return Composition(f"{first} → {follow_up}" if follow_up else first, units, first)
+    return Composition(f"{first} → {follow_up}" if follow_up else first, army, first)

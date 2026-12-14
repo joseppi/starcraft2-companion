@@ -83,8 +83,8 @@ def test_saved_names_targets_and_clickable_icons(library, service, app):
     original = items.currentItem()
     assert original.text().endswith(service.get(1).name)
     assert not original.icon().isNull()
-    summary, meta, tag, count, armed = original.data(OpeningCard.details)
-    assert (summary, tag, count) == ("16 Marines + 2 Medivacs", "Timing", 2)
+    summary, meta, tag, quantities, armed = original.data(OpeningCard.details)
+    assert (summary, tag, quantities) == ("16 Marines + 2 Medivacs", "Timing", (16, 2))
     assert armed and meta.endswith("4:35") and "Armed" in original.toolTip()
     assert items.visualItemRect(original).height() == OpeningCard.height <= 100
     name = "Another name " * 7
@@ -114,7 +114,7 @@ def test_strategy_badge_follows_time_in_same_row(library, app, width, armed):
         "Mines + Liberator + Tanks",
         meta,
         "Pressure",
-        ("Widow Mine", "Liberator", "Siege Tank", "Medivac"),
+        (("Widow Mine", 2), ("Liberator", 1), ("Siege Tank", 2), ("Medivac", 1)),
         armed=armed,
     )
     try:

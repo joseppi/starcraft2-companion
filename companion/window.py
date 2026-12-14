@@ -464,7 +464,7 @@ class Window(QWidget):
                 )
                 meta = f"{b.matchup}  ·  {stamp(b.cutoff)}"
                 rows.append(
-                    (i, prefix + b.name, subtitle, meta, tag, card_info.units, i == s.active)
+                    (i, prefix + b.name, subtitle, meta, tag, card_info.army, i == s.active)
                 )
             # Selection alone must preserve the viewport, scroll position and row data.
             signature = (bool(s.builds), self.pack, rows)
@@ -474,9 +474,9 @@ class Window(QWidget):
                     self.list.setCurrentRow(selected)
                 return
             self.list.clear()
-            for i, name, subtitle, meta, tag, units, armed in rows:
+            for i, name, subtitle, meta, tag, army, armed in rows:
                 item = self.list.add_opening(
-                    self.pack, name, subtitle, meta, tag, units, key=i, armed=armed
+                    self.pack, name, subtitle, meta, tag, army, key=i, armed=armed
                 )
                 item.setToolTip(build_summary(s.builds[i], opening(s.builds[i]), armed=armed))
                 if i == s.selected:

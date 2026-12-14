@@ -92,7 +92,15 @@ def catalog_v4(db):
     )
 
 
-CATALOG_MIGRATIONS = (catalog_v1, catalog_v2, catalog_v3, catalog_v4)
+def catalog_v5(db):
+    # Earlier upgrades through v2 already rebuilt the index with quantities.
+    if db.execute(
+        "SELECT 1 FROM openings WHERE json_type(units, '$[0]')='text' LIMIT 1"
+    ).fetchone():
+        catalog_v2(db)
+
+
+CATALOG_MIGRATIONS = (catalog_v1, catalog_v2, catalog_v3, catalog_v4, catalog_v5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,12 +113,16 @@ class Summary:
     map_name: str
     matchup: str
     tag: str
-    units: tuple[str, ...]
+    army: tuple[tuple[str, int], ...]
     ready: int
     disruption: str
     played: str
     version: str
     origin: str
+
+    @property
+    def units(self):
+        return tuple(kind for kind, _ in self.army)
 
 
 @dataclass(frozen=True)
@@ -157,7 +169,7 @@ def card_fields(b):
             *[c.label for c in b.visible],
         ]
     ).casefold()
-    return name, card.tag, json.dumps(card.units), card.ready or t.ready, cohort(b, card), text
+    return name, card.tag, json.dumps(card.army), card.ready or t.ready, cohort(b, card), text
 
 
 def index_values(key, b):
@@ -338,7 +350,9 @@ class ReplayStore:
                 + ", (disruption='') DESC, id LIMIT ? OFFSET ?",
                 (*args, PAGE_SIZE, offset),
             )
-            rows = [Summary(*row[:8], tuple(json.loads(row[8])), *row[9:]) for row in result]
+            rows = [
+                Summary(*row[:8], tuple(map(tuple, json.loads(row[8]))), *row[9:]) for row in result
+            ]
             return Page(rows, matches, total, compatible_count)
 
     def load(self, row_id):

@@ -2,7 +2,7 @@
 
 from html import escape
 
-from PySide6.QtCore import QEvent, QRect, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
@@ -151,7 +151,8 @@ class OpeningCard(QStyledItemDelegate):
         if not data:
             super().paint(painter, option, index)
             return
-        subtitle, meta, tag, count, armed = data
+        subtitle, meta, tag, quantities, armed = data
+        count = len(quantities)
         selected = option.state & QStyle.State_Selected
         hovered = option.state & QStyle.State_MouseOver
         card = option.rect.adjusted(0, 1, -5, -6)
@@ -247,6 +248,20 @@ class OpeningCard(QStyledItemDelegate):
                 summary.setRight(target.left() - 9)
             strip = index.data(Qt.DecorationRole).pixmap(QSize(ARMY_SLOT * count, ARMY_SLOT), 1.0)
             painter.drawPixmap(target, strip, QRect(0, 0, visible * ARMY_SLOT, ARMY_SLOT))
+            painter.save()
+            side = target.height()
+            metrics = style(max(10, min(15, side // 3)), True)
+            for i, quantity in enumerate(quantities[:visible]):
+                text = str(quantity)
+                width = max(metrics.height(), metrics.horizontalAdvance(text) + 6)
+                badge = QRect(0, 0, width, metrics.height())
+                badge.moveBottomRight(target.bottomRight() - QPoint((visible - 1 - i) * side, 0))
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor("#091522"))
+                painter.drawRoundedRect(badge, 5, 5)
+                painter.setPen(QColor("#f2f8ff"))
+                painter.drawText(badge, Qt.AlignCenter, text)
+            painter.restore()
         if lines:
             summary.setHeight((footer.top() - summary.top()) // 2)
             line(lines[1], summary, "#bed1df")
@@ -352,12 +367,12 @@ class OpeningList(QListWidget):
         if keep_visible:
             self.scrollToItem(current)
 
-    def add_opening(
-        self, pack, name, subtitle, meta, tag, units, *, key=None, note="", armed=False
-    ):
+    def add_opening(self, pack, name, subtitle, meta, tag, army, *, key=None, note="", armed=False):
         item = QListWidgetItem(name)
         item.setData(Qt.UserRole, key)
-        item.setData(OpeningCard.details, (subtitle, meta, tag, len(units), armed))
+        units = tuple(kind for kind, _ in army)
+        quantities = tuple(n for _, n in army)
+        item.setData(OpeningCard.details, (subtitle, meta, tag, quantities, armed))
         text = "\n".join(
             filter(
                 None, (name, subtitle, meta, tag, "Armed" if armed else "", ", ".join(units), note)

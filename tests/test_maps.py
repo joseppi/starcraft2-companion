@@ -273,6 +273,7 @@ def test_maps_filters_drop_order_and_details(host, configured, app):
     assert s.presets.entries(ALL_MAPS, "TvP") == [5]
     assert lane.count() == 1 and not lane.item(0).icon().isNull()
     assert lane.item(0).data(OpeningCard.details)[2] == "Timing"
+    assert lane.item(0).data(OpeningCard.details)[3] == (16, 2)
     assert "Third CC" in lane.item(0).toolTip() and lane.hover.interval() == 650
     assert page.backlog.count() == 1
     tvt = page.lists["TvT"]
