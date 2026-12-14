@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an improvement or a new replay source
+title: "[Idea] "
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to practice?
+      description: Tell us where the current workflow gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What would make it easier?
+    validations:
+      required: true
+  - type: input
+    id: reference
+    attributes:
+      label: Public reference
+      description: For a tournament request, link the organizer's public source. Leave private files out.

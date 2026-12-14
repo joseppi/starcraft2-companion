@@ -1,0 +1,84 @@
+# How SC2 Companion runs
+
+One Windows process owns the desktop, a practice clock and a small local HTTP server.
+Everything needed to start practicing ships in the extracted folder.
+The program never needs a hosted database, a domain or a separate Uvicorn deployment.
+
+```mermaid
+flowchart LR
+    UI[Qt library and overlay] <-->|Direct Python calls| S[Service]
+    Client[Optional local client] -->|Loopback HTTP| API[FastAPI on Uvicorn]
+    API <--> S
+    SC2[SC2 game and UI endpoints] --> Poller
+    Poller --> Clock[Practice clock]
+    S <--> Clock
+    S <--> L[(library.sqlite)]
+    D[Discover] -->|Page of summaries| C[(catalog.sqlite)]
+    D -->|Load one timeline| C
+    D -->|Add to library| S
+    Packs[Tournament files] -->|Parse locally| C
+    UI -->|Optional update check| GH[GitHub Releases]
+```
+
+## From double-click to the first cue
+
+1. [launch.pyw](../launch.pyw) starts [app.py](../companion/app.py). Qt resolves a profile folder and takes a per-profile lock. A second launch brings the existing window forward.
+2. The app checks both database schema versions before opening the library. [Service](../companion/service.py) loads saved builds and preferences. A brand new profile gets ByuN vs Dark plus five [reviewed openings](../companion/starters.json). The ByuN opening is selected and armed. Existing profiles keep their own library, including an intentionally empty one.
+3. [Window](../companion/window.py) owns the library, preview and floating overlay. A Qt timer asks the service for clock state. [Timeline](../companion/timeline.py) paints the visible icons using a precomputed layout and the current time. No HTTP request runs in that paint loop.
+4. [Poller](../companion/session.py) runs on a separate thread. It reads SC2's local game and UI clocks. Manual practice uses a monotonic timer. Starting manual practice pauses polling and keeps the automatic selection for later.
+5. The optional [local API](api.md) shares the same service instance. The UI calls that instance directly. A reentrant lock protects shared state across Qt, polling and API threads. Quitting from the tray closes the server and releases the profile lock.
+
+## Memory and disk
+
+A saved build is a validated [Pydantic model](../companion/model.py) serialized as JSON in one SQLite row. Think of the in-memory library as a dictionary keyed by integer IDs. The full **personal library** stays in RAM while the process runs. This includes any replay tracks explicitly saved with those builds. A save commits its SQLite transaction before updating the dictionary.
+
+The much larger **Discover catalogue** is loaded on demand. [ReplayStore](../companion/replay_store.py) separates searchable columns in `openings` from JSON payloads in `timelines`. Searches page through up to 100 summaries. Selecting a result loads its timeline. Browsing 500 results therefore does not require decoding 500 full replays. Rebuilding an event streams candidates into a single transaction. Readers can continue using the previous version until the replacement commits.
+
+| Location | Role |
+| --- | --- |
+| Extracted `SC2Companion/` | Executable, Qt and Python runtime, bundled data, licenses |
+| `library.sqlite` | Saved builds, favorites, selected and armed IDs, overlay preferences, map presets and shortcuts |
+| `windows.ini` | Window geometry, sidebar widths, Discover ordering, last edited map and loading picker position |
+| `menu-check.json` | Optional, single-match diagnostic of screen transitions and end-of-game fields |
+| `overlay-preview.jpg` or `overlay-preview.png` | Optional personal gameplay still for desktop placement tests |
+| `loading-preview.jpg` or `loading-preview.png` | Optional personal loading screen for Maps → Test picker |
+| `Terran-icons-…/` | Local PNG crops from a Hotkeys screenshot. SQLite stores the selected folder path. |
+| `updates.ini` | Automatic-check preference, last attempt and cached release information |
+| `discover/files/` | Verified tournament files downloaded on request |
+| `discover/catalog.sqlite` | Searchable event summaries and timelines |
+| `backups/` | SQLite snapshots created before upgrading existing schemas |
+| `api.token`, `api.port`, `instance.lock` | Windows account-protected local credential, running server port and process lock |
+
+All rows except the first live under `%LOCALAPPDATA%\SC2 Companion`. To test with another profile, set `SC2_COMPANION_HOME` to an absolute, writable folder outside the application. Each profile has an independent lock. Do not share that folder or put it under version control.
+
+## Which files cross the network?
+
+| Action | Data flow |
+| --- | --- |
+| Manual practice or review | Local models, icons and clock |
+| Import Hotkeys icons | [Read the chosen image locally](../companion/hotkey_icons.py). [Settings](../companion/icon_settings.py) keeps the preview folder on Apply and removes it on Cancel. |
+| Import a replay | Read the file locally and store the selected build on save |
+| Import a Spawning Tool page | Fetch a supported public URL and parse the timed table locally |
+| Get replays | Download selected files from the configured event source and verify their digests before parsing |
+| Check for updates | GET public release metadata for this repository on GitHub, with the application version in the user agent |
+| Download update | Open a validated GitHub release page in the user's browser |
+
+The app sends no player library, replay bytes, match results or telemetry to a backend.
+A remote service still sees an ordinary request from your network.
+[Replay processing](replays.md) describes the event sources, filters and timing limits.
+
+## Match selection
+
+[Presets](../companion/maps.py) stores ordered Library IDs by map and matchup. A [clock](../companion/session.py) owns the transient match selection, so loading choices do not rewrite the saved armed ID. [Service](../companion/service.py) resolves the effective build for the strip and the local session endpoint. [The picker](../companion/match_ui.py) takes mouse input during loading. The strip and reference panel are click-through. Optional [Windows text recognition](../companion/map_title.py) runs on a worker and discards late results after a manual selection or the start of play. A separate [one-match diagnostic](../companion/menu_check.py) saves only a limited set of screen IDs, clock readings and result metadata.
+
+The [loading preview](../companion/loading_preview.py) hosts the same picker as a child of a full-screen dialog, with a temporary match. Both pickers read and write `maps/pickerAnchor` in `windows.ini`. Each coordinate is a fraction of the available travel on that axis, so an edge-aligned picker stays against that edge when the game client or list changes size. The dialog discards the background when hidden.
+
+## Schema upgrades
+
+Application versions and database versions are independent. Each SQLite file records an integer in `PRAGMA user_version`. Append a callable to its migration tuple for each new schema version. [The migration runner](../companion/migrations.py) takes a write reservation, backs up an existing populated database with SQLite's backup API, verifies the copy and executes all pending steps for that file in one transaction. Each step must leave commit and rollback to the runner.
+
+A failed step leaves the previous schema and data intact. A newer schema blocks startup before either file is upgraded. Discover upgrades its own catalogue when opened. Its second migration recalculates search and card information while preserving the original replay timelines and IDs. Legacy event JSON files remain available after import.
+
+Only new profiles receive the starter collection automatically. On an existing profile, **Settings → App & updates** offers any missing starters. Applying the change inserts those openings and the new preferences together. The existing selection and armed opening are preserved. An empty library selects the first new opening and leaves automatic practice off.
+
+For recovery, first quit the application and copy the entire profile, including any SQLite sidecar files. Restore a verified backup into a **separate** test profile under its original filename. Use a matching app version and check the library before adopting that profile.

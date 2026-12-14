@@ -1,0 +1,71 @@
+# SC2 Companion
+
+Practice Terran openings in StarCraft II with a moving build-order overlay. Follow the game clock, rehearse offline or scrub through a professional replay to see what was ready at each moment.
+
+[![Download latest version for Windows x64](docs/images/download.svg)](https://github.com/joseppi/starcraft2-companion/releases/latest/download/SC2Companion-Windows-x64.zip)
+
+[![Latest release](https://img.shields.io/github/v/release/joseppi/starcraft2-companion?label=latest&color=208a76)](https://github.com/joseppi/starcraft2-companion/releases/latest)
+[![Windows checks](https://github.com/joseppi/starcraft2-companion/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/joseppi/starcraft2-companion/actions/workflows/windows.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-476892)](LICENSE)
+
+![Library with Terran opening cards and unit icons beside the practice timeline](docs/images/library.png)
+
+## Start practicing
+
+1. Download **SC2Companion-Windows-x64.zip** from [Releases](https://github.com/joseppi/starcraft2-companion/releases/latest) and choose **Extract All**.
+2. Open the extracted **SC2Companion** folder and run **SC2Companion.exe**. Keep the whole folder together. The original 512×512 icons are included for offline use. You don't need Python or a GitHub account.
+3. Click **Manual practice** to start the ByuN 2-1-1 offline. For a live match, click **Test overlay** to check placement, then start a Faster game. The opening marked **Armed** follows SC2 automatically.
+
+Start each action when its icon's **left edge reaches the white line**. Selecting another opening changes the preview. Click **Arm for SC2** to change what you follow during a match.
+
+![Practice overlay with the Barracks icon reaching the white playhead at 1:50](docs/images/overlay.png)
+
+| Shortcut | Action |
+| --- | --- |
+| Ctrl + Alt + F8 | Start, pause or resume manual practice |
+| Ctrl + Alt + F9 | Reset the manual clock |
+| Ctrl + Alt + F10 | Hide or show the overlay |
+| Ctrl + Alt + Shift + C | Choose an opening during loading or toggle reference details during practice |
+
+If the strip disappears over SC2, try **Options → Graphics → Windowed (Fullscreen)**. Adjust position, scale and shortcuts in **Settings**. [Practice controls and custom icons](docs/practice.md)
+
+Want your in-game icons? In SC2, open **Hotkeys → Terran**, select **Engineering Bay** to include its upgrades and capture the full game window. In Companion, paste it into [**Settings → Icons**](docs/practice.md#offline-icons-and-personal-pngs), check the preview and click **Apply**.
+
+## Find an opening
+
+- **Library** starts with six reviewed builds across TvZ, TvP and TvT, including Clem's Mine drop and HeroMarine's three-base opening from HomeStory Cup XXVIII. Browse by army, matchup or strategy. Save a copy to try a different timing.
+- **Discover** starts with HomeStory Cup XXVIII. Click **Get replays** once, then browse the downloaded openings offline. Filter by patch and early losses, then sort the results by date, tag, patch, benchmark, player, map, matchup or build name.
+- **Import opening** accepts local `.SC2Replay` files, supported Spawning Tool links and copied build orders. Review the starts and cutoff before saving.
+- **[Maps](docs/practice.md#maps-and-match-selection)** lets you drag openings from the Library into Default, TvP, TvZ and TvT lists. The first entry plays automatically when armed. You can pick a different opening for one game during loading.
+- **Library** and **Discover** show recorded counts beside the timeline where available. In ByuN vs Dark, all 16 Marines and both Medivacs were ready at **4:33.53**. The move-out order followed at **4:35.94**.
+
+![ByuN vs Dark in Library with army and building counts at the drop benchmark](docs/images/visualizer.png)
+
+Designed for **Windows x64** and **Legacy of the Void on Faster**. The overlay displays scheduled construction and research starts. It cannot detect what you built or score your execution. It sends no game input and reads no game memory. The [patch filter](docs/replays.md#discover) compares selected opening costs and starting conditions against [5.0.17](https://news.blizzard.com/en-us/article/24309308/starcraft-ii-5-0-17-patch-notes). Maps and balance changes can still affect timings.
+
+## Updates and privacy
+
+Your builds, favorites, settings and tournament cache stay in `%LOCALAPPDATA%\SC2 Companion`. Use **Settings → App & updates → Open data folder** to find them. Share the release ZIP with a friend and they start with their own library.
+
+Existing profiles keep their original collection. To try the bundled openings, check **Add missing starter openings** in **App & updates** and click **Apply**. The app skips saved matches and names you already use.
+
+At launch, Companion checks GitHub for a stable release at most once per day. Disable this or check manually in **App & updates**. Public imports and tournament downloads use the network on request. Local replays stay on your PC. There are no accounts or analytics.
+
+To update, open **Download update**, download the new ZIP and right-click the tray icon → **Quit SC2 Companion**. Extract into a fresh folder and run the new executable. Your profile loads automatically. The close button normally hides the window in the tray.
+
+The Windows build is unsigned. [Windows may display a warning](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation). Use the official release page and [compare the ZIP checksum](docs/releases.md#verify-a-download).
+
+## Run from source
+
+On Windows with [uv](https://docs.astral.sh/uv/), run these commands from the repository root.
+
+```powershell
+uv sync --locked --python 3.12
+uv run --locked python launch.pyw
+```
+
+Maintainers can [build a shareable ZIP](docs/releases.md#build-locally) or follow the [release checklist](docs/releases.md#release-checklist) to publish from GitHub Actions.
+
+[Architecture and storage](docs/architecture.md) · [Local API](docs/api.md) · [Replay processing](docs/replays.md) · [Benchmarks](BENCHMARKS.md) · [Testing](docs/testing.md) · [Releases](docs/releases.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+
+Independent fan project. StarCraft II belongs to Blizzard Entertainment. See the [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

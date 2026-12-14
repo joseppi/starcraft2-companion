@@ -1,0 +1,283 @@
+from time import monotonic, sleep
+
+import pytest
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QColor, QImage
+
+from companion.dialogs import ImportDialog, Preferences, Review
+from companion.imports import paste
+from companion.model import Settings, layout, seed
+from companion.timeline import Pack, Timeline, placement, trim
+from companion.window import Window
+from companion.windows import combination
+
+
+@pytest.fixture
+def window(app, service):
+    w = Window(service, False)
+    w.show()
+    app.processEvents()
+    yield w
+    w.shutdown()
+    w.close()
+    w.deleteLater()
+    app.processEvents()
+
+
+def test_geometry():
+    s = Settings()
+    assert placement(QRect(0, 0, 1920, 1080), s) == QRect(1488, 660, 408, 150)
+    assert placement(QRect(0, 0, 3840, 2160), s) == QRect(2976, 1320, 816, 300)
+    # 4K at 150% scaling is 2560 x 1440 in Qt device-independent coordinates.
+    assert placement(QRect(-2560, 0, 2560, 1440), s) == QRect(-576, 880, 544, 200)
+    assert placement(QRect(0, 0, 1920, 1080), Settings(right=1900, bottom=1060)).topLeft().isNull()
+
+
+def test_icon_pack(tmp_path, app):
+    img = QImage(80, 80, QImage.Format_ARGB32)
+    img.fill(Qt.transparent)
+    assert trim(img).isNull()
+    for x in range(13, 60):
+        for y in range(21, 62):
+            img.setPixelColor(x, y, QColor("red"))
+    img.save(str(tmp_path / "surveillancestation.png"))
+    pack = Pack(str(tmp_path))
+    icon = pack.images["Orbital Command"]
+    assert icon.width() == 47 and icon.height() == 41
+    assert "Orbital Command" not in pack.missing
+    assert len(pack.missing) == 16
+
+
+def test_layout():
+    for speed in [3, 6, 9, 16]:
+        plan = layout(seed(), speed)
+        ends = [-1, -1]
+        for x, lane, width, cue in plan:
+            assert width <= 60 and x >= ends[lane]
+            assert x - cue.at * speed == 0
+            ends[lane] = x + width
+        assert plan[0][1] == 0
+        if speed == 6:
+            assert plan[-3][2] == 34
+
+
+def test_pixels(app, tmp_path):
+    b = paste("1:00 Supply Depot")[0]
+    img = QImage(20, 20, QImage.Format_ARGB32)
+    img.fill(Qt.red)
+    img.save(str(tmp_path / "supplydepot.png"))
+    w = Timeline(True)
+    w.resize(408, 150)
+    w.load(b, Pack(str(tmp_path)), Settings())
+    assert (
+        w.windowFlags() & Qt.WindowTransparentForInput
+        and w.windowFlags() & Qt.WindowDoesNotAcceptFocus
+    )
+    assert w.testAttribute(Qt.WA_ShowWithoutActivating)
+    for t in (60, 30, 20, 100, 60):
+        w.seek(t)
+        pix = w.grab().toImage()
+        if t == 60:
+            assert pix.pixelColor(205, 105).red() == 255
+            assert pix.pixelColor(202, 105).red() < 10
+            assert 170 <= pix.pixelColor(204, 105).green() <= 185
+            assert pix.pixelColor(204, 1).alpha() > 200
+        elif t == 30:
+            assert pix.pixelColor(407, 105).red() == 255
+        elif t == 20:
+            assert pix.pixelColor(407, 105).red() < 10
+        else:
+            assert pix.pixelColor(0, 105).red() == 255
+    w.seek(300)
+    assert w.grab().toImage().pixelColor(204, 105).alpha() == 0
+
+
+def test_manual_and_scrub(window, app):
+    w = window
+    w.preview.slider.setValue(123000)
+    assert "Supply Depot" in w.preview.info.text()
+    w.preview.next.click()
+    assert w.preview.canvas.t == 132
+    w.preview.prev.click()
+    assert w.preview.canvas.t == 123
+    w.preview.play.click()
+    assert w.preview.timer.isActive()
+    w.start.click()
+    assert not w.preview.timer.isActive()
+    assert w.overlay.isVisible() and w.start.text() == "Pause"
+    w.start.click()
+    assert w.start.text() == "Resume"
+    w.control("visibility")
+    assert not w.overlay.isVisible()
+    w.show_overlay.click()
+    assert w.overlay.isVisible()
+    w.retry.click()
+    assert w.service.snapshot()["elapsed"] < 1
+    w.exit.click()
+    assert not w.service.snapshot()["manual"]
+    w.disarm.click()
+    assert w.activate.isEnabled()
+    w.activate.click()
+    assert w.service.active == 1
+
+
+def test_library(window, service):
+    w = window
+    key = service.save(paste("0:33 Depot")[0])
+    w.tick()
+    assert w.list.count() == 2
+    w.fav()
+    w.tick()
+    w.star.click()
+    assert w.list.count() == 1 and w.list.item(0).data(Qt.UserRole) == key
+    w.search.setText("abc")
+    assert w.clear.isVisible()
+    w.reset_filter()
+    w.filter.setCurrentText("TvZ")
+    assert w.list.count() == 1
+    w.list.setCurrentRow(0)
+    assert service.selected == 1
+    service.delete(key)
+    service.delete(1)
+    w.tick()
+    assert w.empty.isVisible()
+
+
+def test_tag_filters_compose_and_clear(window, service, monkeypatch):
+    from companion.planning.benchmarks import fingerprint
+    from companion.planning.catalog import CATALOG
+
+    w = window
+    proxy = paste("0:33 Depot")[0]
+    proxy.matchup = "TvP"
+    proxy.player = "Sample"
+    monkeypatch.setitem(CATALOG, fingerprint(proxy), (proxy.name, "2 Marauders", "Proxy"))
+    key = service.save(proxy)
+    w.tick()
+    assert w.title.text() == "2 Marauders" and w.tag.text() == "Proxy"
+    w.tag_filters["Timing"].click()
+    assert w.list.count() == 1 and w.list.item(0).data(Qt.UserRole) == 1
+    for query in ("ByuN", "2-1-1", "16 Marines"):
+        w.search.setText(query)
+        assert w.list.item(0).data(Qt.UserRole) == 1
+    w.search.clear()
+    w.tag_filters["Proxy"].click()
+    assert w.list.count() == 2
+    w.filter.setCurrentText("TvP")
+    w.search.setText("sample")
+    assert w.list.count() == 1 and w.list.item(0).data(Qt.UserRole) == key
+    w.star.click()
+    assert w.total.text() == "0"
+    w.reset_filter()
+    assert w.list.count() == 2 and not any(chip.isChecked() for chip in w.tag_filters.values())
+
+
+def test_review(window, service, app):
+    b = service.get(1)
+    dlg = Review(window, [b], 1)
+    dlg.show()
+    app.processEvents()
+    dlg.table.item(0, 0).setCheckState(Qt.Unchecked)
+    dlg.cut.setText("0:30")
+    assert not dlg.save.isEnabled()
+    dlg.cut.setText("0:65")
+    assert not dlg.save.isEnabled()
+    dlg.cut.setText("2:10")
+    dlg.seek(2, 2)
+    assert dlg.preview.canvas.t == 44
+    assert len(service.get(1).visible) == 21
+    dlg.name.setText("Short")
+    dlg.match.setCurrentText("TvT")
+    dlg.activate.click()
+    result = service.get(1)
+    assert result.matchup == "TvT" and result.name == "Short"
+    assert len(result.visible) == 7 and len(result.cues) == 21
+    assert result.cutoff == 130 and not result.cues[0].enabled
+    assert b.cues[0].enabled
+
+
+def test_review_ambiguous(window, app):
+    b = paste("0:10 Depot\n0:10 Factory\n0:10 Refinery\n0:10 Barracks\n0:11 Reactor")[0]
+    dlg = Review(window, [seed(), b])
+    dlg.players.setCurrentIndex(1)
+    assert not dlg.save.isEnabled()
+    assert "dense" in dlg.alert.text()
+    assert not dlg.table.item(4, 0).flags() & Qt.ItemIsEnabled
+    dlg.table.item(0, 0).setCheckState(Qt.Unchecked)
+    assert dlg.save.isEnabled()
+    dlg.reject()
+
+
+def test_async_import(window, app):
+    dlg = ImportDialog(window)
+    dlg.show()
+    dlg.tabs.setCurrentIndex(2)
+    dlg.text.setPlainText("0:17 Depot")
+    dlg.start()
+    dlg.text.setPlainText("0:27 Barracks")
+    dlg.start()
+    end = monotonic() + 2
+    while dlg.isVisible() and monotonic() < end:
+        app.processEvents()
+        sleep(0.01)
+    assert dlg.choices[0].visible[0].structure == "Barracks"
+
+
+def test_settings(window, service):
+    dlg = Preferences(window)
+    dlg.fields["scale"].setValue(1.5)
+    dlg.apply()
+    assert service.settings.scale == 1.5
+    dlg.defaults()
+    dlg.apply()
+    assert service.settings.scale == 1
+    assert combination("Ctrl+Alt+F8") == (0x4003, 119)
+    for key in ["", "A", "Ctrl+A, Alt+B", "F1, F2"]:
+        with pytest.raises(ValueError):
+            combination(key)
+
+
+def test_paste_html(window, app):
+    from PySide6.QtCore import QMimeData
+
+    data = QMimeData()
+    html = """<table>
+    <tr><td>19</td><td>1:26</td><td>Reaper,&nbsp;<b>Orbital Command</b></td><td>Factory</td></tr>
+    <tr><td>22</td><td>2:00</td><td>Marine x2, Barracks Reactor</td><td>also, Factory</td></tr>
+    <tr><td>25</td><td></td><td>Starport</td></tr></table>"""
+    data.setHtml(html)
+    dialog = ImportDialog(window)
+    dialog.text.insertFromMimeData(data)
+    assert [c.label for c in paste(dialog.text.toPlainText())[0].visible] == [
+        "Orbital Command",
+        "Barracks Reactor",
+    ]
+    dialog.text.clear()
+    data.setHtml(html + html)
+    dialog.text.insertFromMimeData(data)
+    assert not dialog.text.toPlainText() and "one player" in dialog.error.text()
+    dialog.reject()
+
+
+def test_pack_variants(tmp_path, app):
+    img = QImage(20, 20, QImage.Format_ARGB32)
+    img.fill(Qt.red)
+    for name in ("Tech_Lab", "Supply Depot", "orbital-command", "barracksreactor"):
+        img.save(str(tmp_path / (name + ".png")))
+    img.fill(Qt.blue)
+    img.save(str(tmp_path / "surveillancestation.png"))
+    pack = Pack(str(tmp_path))
+    assert "Tech Lab" not in pack.missing and "Supply Depot" not in pack.missing
+    assert "Reactor" in pack.missing
+    assert pack.images["Orbital Command"].pixelColor(0, 0) == QColor("blue")
+
+
+def test_hidden_rate(window, monkeypatch):
+    monkeypatch.setattr("companion.window.bounds", lambda *_: None)
+    window.control("start")
+    window.tick()
+    assert not window.overlay.isVisible() and window.timer.interval() == 100
+    monkeypatch.setattr("companion.window.bounds", lambda *_: QRect(0, 0, 1920, 1080))
+    window.tick()
+    window.tick()
+    assert window.overlay.isVisible() and window.timer.interval() == 16

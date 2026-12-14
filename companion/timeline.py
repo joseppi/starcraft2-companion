@@ -1,0 +1,484 @@
+import math
+from pathlib import Path
+
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap, QPolygonF, QTransform
+from PySide6.QtWidgets import QWidget
+
+from .artwork import default_icon
+from .model import STRUCTURES, groups, layout, precise, stamp
+from .planning.catalog import timeline_goals
+from .planning.spec import CC, MOVES, UNITS
+from .research import RESEARCH
+from .research import key as research_key
+
+CC_ACCENT = "#d1adff"
+ARMY_SLOT = 72
+
+
+def expansion_numbers(cues):
+    """A Terran opening already has its first base. Count only new foundations."""
+    starts = (cue for cue in cues if cue.structure == CC)
+    return {id(cue): number for number, cue in enumerate(starts, 2)}
+
+
+def emblem():
+    pix = QPixmap(128, 128)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#102436"))
+    p.drawRoundedRect(2, 2, 124, 124, 29, 29)
+    for x, y, h, color in [
+        (24, 62, 35, "#52e6ca"),
+        (47, 32, 65, "#52e6ca"),
+        (70, 47, 50, "#8cb9ff"),
+        (93, 20, 77, "#f0f9ff"),
+    ]:
+        p.setBrush(QColor(color))
+        p.drawRoundedRect(x, y, 12, h, 5, 5)
+    p.end()
+    return QIcon(pix)
+
+
+def trim(image):
+    if image.isNull():
+        return image
+    alpha = image.convertToFormat(QImage.Format_RGBA8888)
+    data = bytes(alpha.constBits())[3::4]
+    width = alpha.width()
+    top, left = alpha.height(), width
+    bottom = right = -1
+    for y in range(alpha.height()):
+        line = data[y * width : (y + 1) * width]
+        visible = line.lstrip(b"\0")
+        if visible:
+            left = min(left, width - len(visible))
+            right = max(right, len(line.rstrip(b"\0")))
+            top = min(top, y)
+            bottom = y
+    if bottom < 0:
+        return QImage()
+    return image.copy(left, top, right - left, bottom - top + 1).convertToFormat(
+        QImage.Format_ARGB32_Premultiplied
+    )
+
+
+class Pack:
+    def __init__(self, folder):
+        self.folder = folder
+        self.missing = []
+        self.custom = set()
+        self.images = {}
+        self.armies = {}
+        variants = {}
+        if folder:
+            try:
+                for path in Path(folder).glob("*.png"):
+                    key = path.stem.casefold().translate(str.maketrans("", "", " _-"))
+                    variants.setdefault(key, path)
+            except OSError:
+                pass
+        for move in MOVES:
+            self.images[move] = default_icon(move)
+        for name in (*STRUCTURES, *RESEARCH, *UNITS, "MULE", "Minerals", "Gas", "Hellbat"):
+            base = name.lower().replace(" ", "")
+            files = ["surveillancestation", base] if name == "Orbital Command" else [base]
+            if name == "Viking":
+                files.append("vikingfighter")
+            if name == "Hellbat":
+                files.extend(("helliontank", "hellionbattlemode", "btnunitterranhellionbattlemode"))
+            if name in RESEARCH:
+                _, _, tracker, aliases = RESEARCH[name]
+                files = [research_key(s) for s in (name, tracker, *aliases)]
+            image = QImage()
+            if folder:
+                for file in files:
+                    path = Path(folder) / (file + ".png")
+                    if not path.is_file() and file in variants:
+                        path = variants[file]
+                    if path.is_file():
+                        raw = QImage(str(path))
+                        if max(raw.width(), raw.height()) <= 1024:
+                            image = trim(raw)
+                            if not image.isNull():
+                                break
+            if not image.isNull():
+                self.custom.add(name)
+            elif name == "Hellbat" and "Hellion" in self.custom:
+                # The Terran Hotkeys grid has one button for both modes.
+                image = self.images["Hellion"]
+            else:
+                if folder and name in STRUCTURES:
+                    self.missing.append(name)
+                image = default_icon(name)
+            self.images[name] = image
+
+    def warning(self, build=None):
+        needed = {c.structure for c in build.visible} if build else set(STRUCTURES)
+        missing = [s for s in self.missing if s in needed]
+        if not missing:
+            return ""
+        return f"Using built-in artwork for {len(missing)} missing custom building icons."
+
+    def army_strip(self, units):
+        if units not in self.armies:
+            strip = QPixmap(ARMY_SLOT * len(units), ARMY_SLOT)
+            strip.fill(Qt.transparent)
+            with QPainter(strip) as painter:
+                for index, kind in enumerate(units):
+                    image = self.images[kind].scaled(
+                        ARMY_SLOT - 4, ARMY_SLOT - 4, Qt.KeepAspectRatio, Qt.SmoothTransformation
+                    )
+                    painter.drawImage(
+                        index * ARMY_SLOT + (ARMY_SLOT - image.width()) // 2,
+                        (ARMY_SLOT - image.height()) // 2,
+                        image,
+                    )
+            self.armies[units] = strip
+        return self.armies[units]
+
+    def icon(self, cue):
+        image = self.images.get(cue if isinstance(cue, str) else cue.structure)
+        return QIcon(QPixmap.fromImage(image)) if image else QIcon()
+
+
+class Timeline(QWidget):
+    inspected = Signal(object)
+    picked = Signal(object)
+    scrubbed = Signal(float)
+    axis_changed = Signal()
+
+    def __init__(self, overlay=False, *, fit=False):
+        super().__init__()
+        self.plan = []
+        self.cutoff = 0
+        self.t = 0
+        self.overlay = overlay
+        self.fit = fit and not overlay
+        self.ruler = False
+        self.clusters = {}
+        self.expansions = {}
+        self.rows = 2
+        self.show_end = not overlay
+        self.drag_axis = None
+        self.benchmark = None
+        self.goals = ()
+        self.pointer = None
+        self.hovered = None
+        if overlay:
+            self.setWindowFlags(
+                Qt.Tool
+                | Qt.FramelessWindowHint
+                | Qt.WindowStaysOnTopHint
+                | Qt.WindowTransparentForInput
+                | Qt.WindowDoesNotAcceptFocus
+            )
+            self.setAttribute(Qt.WA_TranslucentBackground)
+            self.setAttribute(Qt.WA_ShowWithoutActivating)
+            self.setAttribute(Qt.WA_TransparentForMouseEvents)
+            self.setFocusPolicy(Qt.NoFocus)
+        else:
+            self.setMinimumSize(340, 125)
+            self.setAccessibleName("Timing preview")
+            self.setMouseTracking(True)
+            self.setCursor(Qt.SizeHorCursor)
+
+    def load(self, build, pack, settings):
+        self.drag_axis = None
+        self.clear_hover()
+        self.pack = pack
+        self.speed = settings.speed
+        self.cutoff = build.cutoff
+        self.goals = () if self.overlay else timeline_goals(build)
+        self.benchmark = self.goals[0].at if self.goals else None
+        self.expansions = {} if self.overlay else expansion_numbers(build.visible)
+        self.plan = []
+        self.update()
+        grouped = groups(build)
+        self.clusters = {id(c): group for group in grouped if len(group) > 1 for c in group}
+        self.build = build
+        self.grouped = grouped
+        # Validate at the configured game speed even if the desktop has room to spread out.
+        self.plan = layout(build, self.speed, clusters=grouped)
+        self.plan_speed = None
+        self.reflow()
+
+    def reflow(self):
+        if self.fit:
+            # A fourth distinct start must reuse one of the three lanes. Keep icons
+            # at least 32 px wide, unless the original strip is already denser.
+            times = [group[0].at for group in self.grouped]
+            span = min((b - a for a, b in zip(times, times[3:])), default=math.inf)
+            minimum = 34.01 / span
+            speed = max((self.track_width - 88) / self.cutoff, min(self.speed, minimum))
+            if speed != self.plan_speed:
+                self.plan = layout(
+                    self.build, speed, clusters=self.grouped, min_gap=34 if speed >= minimum else 18
+                )
+        else:
+            speed = self.speed
+        self.plan_speed = speed
+        self.rows = 3 if any(lane == 2 for _, lane, _, _ in self.plan) else 2
+        if self.pointer is not None:
+            self.inspect(self.pointer)
+        self.update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.fit and self.plan:
+            self.reflow()
+            self.axis_changed.emit()
+
+    def group_description(self, cue):
+        members = self.clusters.get(id(cue))
+        if not members:
+            if number := self.expansions.get(id(cue)):
+                return f"Command Center #{number} starts at {precise(cue.at)}"
+            return ""
+        return "\n".join(f"{precise(c.at)}   {c.label}" for c in members)
+
+    def seek(self, t):
+        self.t = t
+        if self.pointer is not None:
+            self.inspect(self.pointer)
+        self.update()
+
+    @property
+    def track_width(self):
+        return 408 if self.overlay else self.width()
+
+    def set_ruler(self, enabled):
+        if self.overlay or self.ruler == enabled:
+            return
+        self.ruler = enabled
+        self.setFixedHeight(174 if enabled else 150)
+        self.update()
+
+    def axis(self):
+        """Return the playhead and pixels per second. Keep the game strip centered."""
+        if self.drag_axis is not None:
+            origin, speed = self.drag_axis
+            return origin + self.t * speed, speed
+        width = self.track_width
+        if not self.fit or not self.cutoff:
+            return width / 2, self.speed
+        # Leave room for the first tick and the last icon. Pan only when necessary.
+        speed = self.plan_speed
+        left = 20 + self.t * speed
+        right = width - 68 - (self.cutoff - self.t) * speed
+        return min(left, max(width / 2, right)), speed
+
+    def draw_ruler(self, p, head, speed):
+        font = p.font()
+        font.setPixelSize(12)
+        p.setFont(font)
+        step = next(
+            (s for s in (5, 10, 15, 30, 60, 120, 300) if s * speed >= 68),
+            60 * math.ceil(68 / (60 * speed)),
+        )
+        first = max(0, math.ceil((self.t - head / speed) / step) * step)
+        for sec in range(first, self.cutoff + 1, step):
+            x = round(head + speed * (sec - self.t))
+            if x > self.width():
+                break
+            p.fillRect(x, 0, 1, 154, QColor(152, 187, 225, 58 if sec % 60 == 0 else 24))
+            p.setPen(QColor("#c5d9ec" if sec % 60 == 0 else "#93acc6"))
+            p.drawText(QRect(x - 25, 154, 50, 18), Qt.AlignCenter, stamp(sec))
+
+    def transform(self):
+        if not self.overlay:
+            return QTransform()
+        scale = min(self.width() / 408, self.height() / 150)
+        return (
+            QTransform.fromScale(scale, scale)
+            if not scale
+            else QTransform()
+            .translate((self.width() - 408 * scale) / 2, (self.height() - 150 * scale) / 2)
+            .scale(scale, scale)
+        )
+
+    def sprites(self):
+        if self.t >= self.cutoff and not self.show_end:
+            return
+        width = self.track_width
+        head, speed = self.axis()
+        for offset, lane, size, cue in self.plan:
+            x = head + (cue.at - self.t) * speed if self.fit else head + offset - self.t * speed
+            if x >= width:
+                break
+            if x + size <= 0:
+                continue
+            image = self.pack.images[cue.structure]
+            ratio = size / max(image.width(), image.height())
+            w, h = image.width() * ratio, image.height() * ratio
+            if x + w > 0:
+                y = 150 - (lane + 0.5) * 150 / self.rows
+                yield cue, QRectF(x, y - h / 2, w, h), image
+
+    def hit(self, point):
+        if self.overlay:
+            return None
+        if not QRectF(self.rect()).contains(point):
+            return None
+        for cue, rect, _ in self.sprites():
+            if id(cue) in self.expansions:
+                rect = rect.adjusted(0, -3, 0, 4)
+            if rect.contains(point):
+                return cue
+        return None
+
+    def inspect(self, position):
+        self.pointer = position
+        cue = self.hit(position) if position is not None else None
+        if self.hovered is not cue:
+            self.hovered = cue
+            self.setToolTip(self.group_description(cue))
+            self.setCursor(Qt.PointingHandCursor if cue else Qt.SizeHorCursor)
+            self.inspected.emit(cue)
+            self.update()
+
+    def clear_hover(self):
+        self.inspect(None)
+
+    def mouseMoveEvent(self, event):
+        if self.drag_axis is not None and event.buttons() & Qt.LeftButton:
+            self.scrub(event.position().x())
+            event.accept()
+        elif not self.overlay:
+            if self.drag_axis is not None:
+                self.drag_axis = None
+                self.axis_changed.emit()
+            self.inspect(event.position())
+
+    def leaveEvent(self, event):
+        self.clear_hover()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if self.overlay or not self.plan or event.button() != Qt.LeftButton:
+            super().mousePressEvent(event)
+            return
+        self.clear_hover()
+        if cue := self.hit(event.position()):
+            self.picked.emit(cue)
+        else:
+            # Freeze the visible time range while dragging, even on a panning grid.
+            head, speed = self.axis()
+            self.drag_axis = (head - self.t * speed, speed)
+            self.scrub(event.position().x())
+        event.accept()
+
+    def scrub(self, x):
+        origin, speed = self.drag_axis
+        self.scrubbed.emit(max(0.0, min(self.cutoff, (x - origin) / speed)))
+
+    def mouseReleaseEvent(self, event):
+        if self.drag_axis is not None and event.button() == Qt.LeftButton:
+            self.drag_axis = None
+            self.axis_changed.emit()
+            self.update()
+            event.accept()
+        else:
+            super().mouseReleaseEvent(event)
+
+    def draw_expansion(self, p, rect, image, number, hovered):
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        accent = QColor("#f0deff" if hovered else CC_ACCENT)
+        p.setPen(QPen(accent, 2 if hovered else 1.5))
+        p.setBrush(QColor("#30234b"))
+        p.drawRoundedRect(rect.adjusted(0.75, -3, -0.75, 3), 5, 5)
+        p.drawImage(rect, image)
+        font = p.font()
+        font.setBold(True)
+        font.setPixelSize(12 if self.rows == 2 else 10)
+        p.setFont(font)
+        text = f"CC {number}"
+        if p.fontMetrics().horizontalAdvance(text) + 2 > rect.width():
+            text = str(number)
+        w = min(rect.width(), p.fontMetrics().horizontalAdvance(text) + 9)
+        h = font.pixelSize() + 3
+        badge = QRectF(rect.center().x() - w / 2, rect.bottom() + 4 - h, w, h)
+        p.setPen(Qt.NoPen)
+        p.setBrush(accent)
+        p.drawRoundedRect(badge, 3, 3)
+        p.setPen(QColor("#211331"))
+        p.drawText(badge, Qt.AlignCenter, text)
+        p.restore()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        try:
+            if self.t >= self.cutoff and not self.show_end:
+                return
+            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.setWorldTransform(self.transform())
+            width = self.track_width
+            track = QRectF(0, 0, width, 174 if self.ruler else 150)
+            p.setClipRect(track)
+            p.fillRect(track, QColor(2, 9, 20, 142 if self.overlay else 202))
+            if not self.plan:
+                return
+            head, speed = self.axis()
+            if self.ruler:
+                self.draw_ruler(p, head, speed)
+            for i in range(1, self.rows):
+                p.fillRect(
+                    QRectF(0, i * 150 / self.rows - 0.5, width, 1), QColor(170, 213, 233, 34)
+                )
+            markers = [
+                (head + speed * (mark.at - self.t), QColor(mark.color)) for mark in self.goals
+            ]
+            for goal, color in markers:
+                shade = QColor(color)
+                shade.setAlpha(42)
+                p.fillRect(QRectF(goal - 8, 0, 16, 150), shade)
+                p.fillRect(QRectF(goal - 1.5, 0, 3, 150), color)
+            for cue, rect, image in self.sprites():
+                if number := self.expansions.get(id(cue)):
+                    self.draw_expansion(p, rect, image, number, cue is self.hovered)
+                else:
+                    if cue is self.hovered:
+                        p.setPen(QPen(QColor("#69e3cb"), 1.5))
+                        p.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), 5, 5)
+                    p.drawImage(rect, image)
+                if members := self.clusters.get(id(cue)):
+                    p.save()
+                    p.setRenderHint(QPainter.Antialiasing)
+                    font = p.font()
+                    font.setBold(True)
+                    font.setPixelSize(13 if self.rows == 2 else 11)
+                    p.setFont(font)
+                    text = f"×{len(members)}"
+                    size = p.fontMetrics().horizontalAdvance(text) + 7
+                    badge = QRectF(rect.right() - size, max(0, rect.top() - 5), size, 17)
+                    p.setBrush(QColor("#69e3cb"))
+                    p.setPen(Qt.NoPen)
+                    p.drawRoundedRect(badge, 5, 5)
+                    p.setPen(QColor("#06201e"))
+                    p.drawText(badge, Qt.AlignCenter, text)
+                    p.restore()
+            p.fillRect(QRectF(head - 1, 0, 2, 150), QColor(255, 255, 255, 179))
+            for goal, color in markers:
+                p.setRenderHint(QPainter.Antialiasing)
+                p.setBrush(color)
+                p.setPen(Qt.NoPen)
+                for y, h in ((0, 10), (150, -10)):
+                    p.drawPolygon(
+                        QPolygonF(
+                            [QPointF(goal - 9, y), QPointF(goal + 9, y), QPointF(goal, y + h)]
+                        )
+                    )
+        finally:
+            p.end()
+
+
+def placement(rect, settings):
+    factor = min(rect.width() / 1920, rect.height() / 1080)
+    w = round(408 * factor * settings.scale)
+    h = round(150 * factor * settings.scale)
+    x = max(rect.x(), rect.x() + rect.width() - round(settings.right * factor) - w)
+    y = max(rect.y(), rect.y() + rect.height() - round(settings.bottom * factor) - h)
+    return QRect(x, y, w, h)

@@ -1,0 +1,46 @@
+name: Bug report
+description: Report a crash, incorrect timing, import issue or display problem
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Remove names and personal paths from screenshots.
+        Never attach your profile, API token, private replay files or downloaded archives.
+  - type: input
+    id: version
+    attributes:
+      label: Companion version
+      description: Open Settings → App & updates or mention the source revision.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Windows and display setup
+      placeholder: Windows 11, 1920 × 1080 at 125%, Windowed (Fullscreen)
+  - type: dropdown
+    id: feature
+    attributes:
+      label: Where did this happen?
+      options:
+        - Launch or update
+        - Library or settings
+        - Manual practice
+        - Automatic overlay
+        - Import or review
+        - Discover or replay visualizer
+        - Other
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: Include an opening name, public source or tournament, patch and game time if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened and what did you expect?
+    validations:
+      required: true

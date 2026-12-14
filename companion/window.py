@@ -1,0 +1,817 @@
+import sqlite3
+from time import perf_counter as monotonic
+
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtWidgets import (
+    QApplication,
+    QButtonGroup,
+    QInputDialog,
+    QLineEdit,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QSizePolicy,
+    QSystemTrayIcon,
+    QWidget,
+)
+
+from .dialogs import ImportDialog, Preferences, Review
+from .discover_ui import Discover
+from .geometry import WindowGeometry
+from .maps_ui import Maps
+from .match_ui import MatchOverlay
+from .model import MATCHES, stamp
+from .planning.catalog import TAGS, opening, presentation
+from .sidebar import OpeningList, OpeningTitle, SidebarSplit, build_summary
+from .timeline import Pack, Timeline, emblem, placement
+from .updates import Updates
+from .version import VERSION
+from .widgets import STYLE, Preview, box, button, card, combo, label, row, set_badge
+from .windows import Hotkeys, bounds, find_game
+
+AUTO_HELP = {
+    "Waiting for SC2": "Start SC2 and enter a Faster match, or use Manual practice offline.",
+    "Menu / loading": "SC2 connected. The strip starts when the match clock advances.",
+    "SC2 disconnected": "Clock lost. Reconnecting automatically. Manual practice starts from zero.",
+    "Replay": "Replays are skipped. Start a Faster match or use Manual practice.",
+    "Game paused": "Waiting for the SC2 clock to advance. Timing resumes automatically.",
+    "Complete": "Opening complete. Restart the match to repeat it, or use Manual practice.",
+    "In game": "Following the SC2 clock. Switch to SC2 to see the strip.",
+}
+
+
+class Window(QWidget):
+    def __init__(self, service, native=True):
+        super().__init__()
+        self.service = service
+        self.updates = Updates(self, service.folder)
+        self.native = native
+        self.pack = Pack(service.settings.icons)
+        self.issue = ""
+        self.api_issue = ""
+        self.keys = None
+        self.tray = None
+        self.last_revision = -1
+        self.last_status = None
+        self.current_plan = None
+        self.trial = None
+        self.closing = False
+        self.next_bounds = 0
+        self.next_search = 0
+        self.game = None
+        self.target = None
+        self.overlay_area = None
+        self.overlay = Timeline(True)
+        self.match_overlay = MatchOverlay(self)
+        self.setWindowTitle(f"SC2 Companion {VERSION}")
+        self.setWindowIcon(emblem())
+        available = QApplication.primaryScreen().availableGeometry()
+        compact = native and available.height() < 790
+        self.setMinimumSize(900, 600 if compact else 680)
+        self.setStyleSheet(STYLE)
+        self.setAcceptDrops(True)
+        root = box(self, 14 if compact else 22, 10 if compact else 18)
+        logo = label()
+        logo.setPixmap(self.windowIcon().pixmap(36, 36))
+        self.settings = button(
+            "Settings",
+            self.preferences,
+            "flat",
+            "Overlay, shortcuts, icons, updates and local data",
+        )
+        self.discover = None
+        self.maps = None
+        self.nav = QButtonGroup(self)
+        self.library_tab = button("Library", self.show_library)
+        self.discover_tab = button("Discover", self.show_discover)
+        self.maps_tab = button("Maps", self.show_maps)
+        for tab in (self.library_tab, self.discover_tab, self.maps_tab):
+            tab.setCheckable(True)
+            self.nav.addButton(tab)
+        self.library_tab.setChecked(True)
+        self.import_button = button("+  Import opening", self.import_build, "primary")
+        root.addLayout(
+            row(
+                logo,
+                label("SC2 Companion", "brand"),
+                6,
+                self.library_tab,
+                self.discover_tab,
+                self.maps_tab,
+                None,
+                self.settings,
+                self.import_button,
+            )
+        )
+        self.update_bar, update_layout = card(6, 0)
+        self.update_title = label("", "good")
+        update_layout.addLayout(
+            row(
+                5,
+                self.update_title,
+                None,
+                button("What's new", lambda: self.updates.show_notes(self), "flat"),
+                button(
+                    "Download update",
+                    self.updates.open_release,
+                    "primary",
+                    "Open the official release on GitHub",
+                ),
+                button("Later", self.defer_update, "flat"),
+            )
+        )
+        self.update_bar.hide()
+        root.addWidget(self.update_bar)
+        self.updates.changed.connect(self.update_notice)
+        left = box(gap=12)
+        self.total = label("", "hint")
+        left.addLayout(row(label("LIBRARY", "small"), None, self.total))
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText("Search openings")
+        self.filter = combo(["All matchups"] + MATCHES)
+        self.star = button("☆  Favorites", self.populate, tip="Show favorites only")
+        self.star.setCheckable(True)
+        left.addWidget(self.search)
+        left.addLayout(row(self.filter, self.star))
+        self.tag_filters = {}
+        filters = box(gap=5)
+        for index, (tag, (color, bg, tip)) in enumerate(TAGS.items()):
+            if index % 3 == 0:
+                line = row(gap=5)
+                filters.addLayout(line)
+            chip = button(tag, self.populate, tip=tip + " Select multiple tags to match any.")
+            chip.setCheckable(True)
+            chip.setStyleSheet(
+                "QPushButton {font:600 12px 'Segoe UI'; padding:3px 4px; border-radius:6px;"
+                f"color:{color}; background:{bg}; border:1px solid {bg};}}"
+                f"QPushButton:hover {{border-color:{color};}}"
+                f"QPushButton:checked {{background:{color};color:#081322;border-color:{color};}}"
+            )
+            line.addWidget(chip, 1)
+            self.tag_filters[tag] = chip
+        left.addLayout(filters)
+        self.list = OpeningList()
+        self.list.setAccessibleName("Library openings")
+        self.library_rows = None
+        left.addWidget(self.list, 1)
+        self.clear = button("Clear filters", self.reset_filter, "flat")
+        left.addWidget(self.clear)
+        self.auto = OpeningTitle("good")
+        left.addWidget(label("ARMED FOR SC2", "small"))
+        left.addWidget(self.auto)
+        self.disarm = button(
+            "Disarm",
+            lambda: self.control("disarm"),
+            "flat",
+            "Stop automatic practice for future matches",
+        )
+        left.addLayout(row(self.disarm, None))
+        sidebar = QWidget()
+        self.sidebar = sidebar
+        sidebar.setMinimumWidth(254)
+        sidebar.setLayout(left)
+        self.detail = QWidget()
+        main = box(self.detail, gap=8 if compact else 13)
+        self.title = OpeningTitle("title", wrap=True)
+        self.tag = label()
+        self.meta = label("", "hint")
+        self.meta.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.favorite = button("☆", self.fav, tip="Toggle favorite")
+        self.options = button("•••", self.menu, tip="Rename or delete")
+        self.edit = button("Review / Edit", self.review)
+        headline = row(self.tag, self.title, self.favorite, self.edit, self.options)
+        headline.setStretch(1, 1)
+        main.addLayout(headline)
+        main.addWidget(self.meta)
+        panel, inside = card(10 if compact else 16, 7 if compact else 10)
+        self.preview = Preview(overview=self.pack)
+        inside.addWidget(self.preview, 1)
+        main.addWidget(panel, 1)
+        self.warning = label("", "warn", True)
+        self.warning.setMaximumWidth(650)
+        main.addWidget(self.warning)
+        practice, controls = card(10 if compact else 16, 7 if compact else 10)
+        self.status = OpeningTitle("good")
+        self.elapsed = label("", "clock")
+        session_row = row(self.status, self.elapsed)
+        session_row.setStretch(0, 1)
+        controls.addLayout(session_row)
+        self.start = button(
+            "Manual practice",
+            lambda: self.control(
+                "toggle"
+                if self.service.clock.manual and self.service.manual_id == self.service.selected
+                else "start"
+            ),
+            "primary",
+        )
+        self.retry = button("Retry", lambda: self.control("start"))
+        self.exit = button("Exit manual", lambda: self.control("auto"), "flat")
+        self.activate = button(
+            "Activate", self.arm, tip="Follow this opening automatically when a match starts"
+        )
+        self.test_overlay = button(
+            "Test overlay",
+            lambda: self.preferences(test=True),
+            tip="Show a 20-second preview and adjust its position",
+        )
+        self.show_overlay = button("Show overlay", lambda: self.control("visibility"))
+        controls.addLayout(
+            row(
+                self.start,
+                self.test_overlay,
+                self.retry,
+                self.exit,
+                self.show_overlay,
+                None,
+                self.activate,
+                gap=7,
+            )
+        )
+        self.help = label("", "hint", True)
+        controls.addWidget(self.help)
+        main.addWidget(practice)
+        self.empty = QWidget()
+        blank = box(self.empty)
+        blank.addStretch()
+        blank.addWidget(label("Your first opening", "title"), 0, Qt.AlignCenter)
+        blank.addWidget(
+            label("Import a build link, a local replay or copied rows.", "hint"), 0, Qt.AlignCenter
+        )
+        blank.addWidget(button("Import opening", self.import_build, "primary"), 0, Qt.AlignCenter)
+        blank.addStretch()
+        self.library = SidebarSplit(service.folder, "library", sidebar, self.detail, self.empty)
+        root.addWidget(self.library, 1)
+        self.search.textChanged.connect(self.populate)
+        self.filter.currentIndexChanged.connect(self.populate)
+        self.list.currentItemChanged.connect(self.select)
+        self.list.itemDoubleClicked.connect(lambda *_: self.review())
+        if native:
+            self.keys = Hotkeys(self.control)
+            try:
+                self.keys.restore(service.settings)
+            except ValueError as exc:
+                self.issue = str(exc)
+            if QSystemTrayIcon.isSystemTrayAvailable():
+                self.create_tray()
+        self.timer = QTimer(self)
+        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(16)
+        self.tick()
+        self.geometry_memory = WindowGeometry(self, "library", QSize(1020, 742))
+
+    def defer_update(self):
+        self.updates.dismissed = True
+        self.update_bar.hide()
+
+    def update_notice(self):
+        release = self.updates.available
+        if release:
+            self.update_title.setText(f"Update available  ·  {release.version}")
+        state = self.service.snapshot()
+        self.update_bar.setVisible(
+            bool(
+                release
+                and self.updates.automatic
+                and not self.updates.dismissed
+                and not self.trial
+                and not state["manual"]
+                and state["status"] not in ("In game", "Game paused")
+            )
+        )
+
+    def show_discover(self):
+        self.preview.stop()
+        self.hide_maps()
+        try:
+            if self.discover is None:
+                self.discover = Discover(self)
+                self.layout().addWidget(self.discover, 1)
+            else:
+                self.discover.populate()
+        except (OSError, sqlite3.Error, ValueError):
+            self.show_library()
+            QMessageBox.warning(
+                self,
+                "Could not open Discover",
+                "Your library is still available. Check the tournament database and free disk "
+                "space in Settings → App & updates → Open data folder. "
+                "Keep a copy of the profile before trying to restore a backup.",
+            )
+            return
+        self.discover_tab.setChecked(True)
+        self.library.hide()
+        self.import_button.hide()
+        self.discover.show()
+
+    def show_library(self):
+        self.hide_maps()
+        if self.discover:
+            self.discover.preview.stop()
+            self.discover.hide()
+        self.library_tab.setChecked(True)
+        self.library.show()
+        self.import_button.show()
+
+    def show_maps(self):
+        self.preview.stop()
+        if self.discover:
+            self.discover.preview.stop()
+            self.discover.hide()
+        if self.maps is None:
+            self.maps = Maps(self)
+            self.layout().addWidget(self.maps, 1)
+        else:
+            self.maps.refresh()
+        self.maps_tab.setChecked(True)
+        self.library.hide()
+        self.import_button.hide()
+        self.maps.show()
+
+    def hide_maps(self):
+        if self.maps:
+            self.maps.hide()
+        self.match_overlay.stop_test()
+
+    def test_picker(self, arena):
+        self.match_overlay.test(arena)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # Spend extra height on margins gradually so enlarging the window
+        # never hides the unit cards at a single padding breakpoint.
+        space = max(0, min(1, (self.height() - 705) / 120))
+        pad = 8 + round(14 * space)
+        self.layout().setContentsMargins(pad, pad, pad, pad)
+        self.layout().setSpacing(6 + round(12 * space))
+        self.detail.layout().setSpacing(6 + round(7 * space))
+
+    def create_tray(self):
+        self.tray = QSystemTrayIcon(self.windowIcon(), self)
+        menu = QMenu(self)
+        self.tray_status = menu.addAction("Waiting")
+        self.tray_status.setEnabled(False)
+        menu.addAction("Show library", self.restore)
+        for text, action in [
+            ("Start / pause / resume", "toggle"),
+            ("Reset", "reset"),
+            ("Show / hide overlay", "visibility"),
+            ("Exit manual", "auto"),
+        ]:
+            menu.addAction(text, lambda checked=False, a=action: self.control(a))
+        menu.addSeparator()
+        menu.addAction("Quit SC2 Companion", lambda: QApplication.exit(0))
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(
+            lambda reason: self.restore() if reason == QSystemTrayIcon.Trigger else None
+        )
+        self.tray.show()
+        self.tray_hint_shown = False
+
+    def restore(self):
+        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def closeEvent(self, event):
+        self.preview.stop()
+        self.match_overlay.stop_test()
+        if self.trial:
+            self.trial.stop_test()
+        if self.tray:
+            event.ignore()
+            self.hide()
+            if not self.tray_hint_shown and not self.service.snapshot()["visible"]:
+                self.tray_hint_shown = True
+                self.tray.showMessage(
+                    "SC2 Companion is running in the tray",
+                    "Click the tray icon to reopen. Right-click it to quit.",
+                    QSystemTrayIcon.Information,
+                    4000,
+                )
+        else:
+            self.overlay.hide()
+            event.accept()
+
+    def shutdown(self):
+        self.closing = True
+        self.match_overlay.close()
+        if self.discover:
+            self.discover.stop()
+        if self.trial:
+            self.trial.stop_test()
+        self.timer.stop()
+        self.preview.stop()
+        self.overlay.hide()
+        if self.tray:
+            self.tray.hide()
+        if self.keys:
+            self.keys.clear()
+
+    def reset_filter(self):
+        for chip in self.tag_filters.values():
+            chip.setChecked(False)
+        self.search.clear()
+        self.filter.setCurrentIndex(0)
+        self.star.setChecked(False)
+        self.populate()
+
+    def populate(self, *args):
+        s = self.service
+        tags = {tag for tag, chip in self.tag_filters.items() if chip.isChecked()}
+        query = self.search.text().casefold().strip()
+        with s.lock, QSignalBlocker(self.list):
+            rows = []
+            for i, b in sorted(
+                s.builds.items(),
+                key=lambda item: (not item[1].favorite, item[1].name.casefold()),
+            ):
+                if self.star.isChecked() and not b.favorite:
+                    continue
+                if self.filter.currentIndex() and b.matchup != self.filter.currentText():
+                    continue
+                card_info = opening(b)
+                title, tag = card_info.title, card_info.tag
+                if tags and tag not in tags:
+                    continue
+                opponent = b.track.opponent if b.track else ""
+                search = " ".join(
+                    (
+                        b.name,
+                        b.player,
+                        title,
+                        tag,
+                        b.creator,
+                        opponent,
+                        b.map_name,
+                        card_info.original,
+                        card_info.alias,
+                        *card_info.units,
+                    )
+                )
+                if query not in search.casefold():
+                    continue
+                prefix = "★  " if b.favorite else ""
+                subtitle = (
+                    title
+                    if b.name not in (title, card_info.tournament_name(b.player))
+                    else "   ·   ".join(
+                        filter(None, [f"vs {opponent}" if opponent else "", b.map_name])
+                    )
+                )
+                meta = f"{b.matchup}  ·  {stamp(b.cutoff)}"
+                rows.append(
+                    (i, prefix + b.name, subtitle, meta, tag, card_info.units, i == s.active)
+                )
+            # Selection alone must preserve the viewport, scroll position and row data.
+            signature = (bool(s.builds), self.pack, rows)
+            if signature == self.library_rows:
+                selected = next((j for j, entry in enumerate(rows) if entry[0] == s.selected), -1)
+                if self.list.currentRow() != selected:
+                    self.list.setCurrentRow(selected)
+                return
+            self.list.clear()
+            for i, name, subtitle, meta, tag, units, armed in rows:
+                item = self.list.add_opening(
+                    self.pack, name, subtitle, meta, tag, units, key=i, armed=armed
+                )
+                item.setToolTip(build_summary(s.builds[i], opening(s.builds[i]), armed=armed))
+                if i == s.selected:
+                    self.list.setCurrentItem(item)
+            self.total.setText(str(self.list.count()))
+            self.clear.setVisible(bool(s.builds) and not self.list.count())
+            if not self.list.count() and s.builds:
+                item = QListWidgetItem("No matching openings")
+                item.setFlags(Qt.NoItemFlags)
+                self.list.addItem(item)
+            self.library_rows = signature
+
+    def select(self, current, previous):
+        if current and current.data(Qt.UserRole):
+            try:
+                self.service.choose(current.data(Qt.UserRole))
+            except KeyError:
+                self.populate()
+
+    @property
+    def goal(self):
+        return self.preview.markers.primary
+
+    def refresh(self):
+        s = self.service
+        self.populate()
+        if self.maps and self.maps.isVisible() and self.maps.revision != s.revision:
+            self.maps.refresh()
+        self.last_revision = s.revision
+        self.last_status = None
+        name = presentation(s.get(s.active))[0] if s.active else "No opening armed"
+        self.auto.setText(name)
+        self.auto.setToolTip(name)
+        self.disarm.setVisible(bool(s.active))
+        self.detail.setVisible(bool(s.selected))
+        self.empty.setVisible(not s.selected)
+        if not s.selected:
+            self.preview.stop()
+            return
+        b = s.get(s.selected)
+        self.edit.setVisible(b.plan is None)
+        title, tag = presentation(b)
+        self.title.setText(title)
+        set_badge(self.tag, tag)
+        self.title.setToolTip(title if title == b.name else f"{title}\n{b.name}")
+        self.favorite.setText("★" if b.favorite else "☆")
+        self.meta.setText(
+            f"{b.matchup}    /    {len(b.visible)} actions    /    {stamp(b.cutoff)} cutoff    /    {b.source}"
+            + (f"    /    {b.name}" if title != b.name else "")
+            + (
+                f"    /    {b.creator}    /    {b.player} vs {b.track.opponent}    /    {b.map_name}"
+                if b.track and b.creator
+                else ""
+            )
+        )
+        self.meta.setToolTip(self.meta.text())
+        previous = getattr(self, "preview_key", None)
+        self.preview_key = s.selected
+        position = self.preview.slider.value() / 1000 if previous == s.selected else b.visible[0].at
+        signature = (
+            s.selected,
+            b.origin,
+            b.player,
+            b.matchup,
+            b.cues,
+            b.cutoff,
+            s.settings.speed,
+            self.pack,
+        )
+        if signature != getattr(self, "preview_signature", None):
+            self.preview_signature = signature
+            self.preview.load(
+                b, self.pack, s.settings, position if position < b.cutoff else b.visible[0].at
+            )
+            if previous != s.selected and self.preview.slider.benchmark is not None:
+                self.preview.slider.setValue(self.preview.slider.benchmark)
+        warning = self.issue or self.api_issue or self.pack.warning(b)
+        self.warning.setText(warning)
+        self.warning.setVisible(bool(warning))
+
+    def tick(self):
+        if self.closing:
+            return
+        now = monotonic()
+        trial = self.trial
+        if trial and not trial.update_countdown(now):
+            trial.stop_test(restore=False)
+            trial = None
+        s = self.service
+        with s.lock:
+            if self.last_revision != s.revision:
+                self.refresh()
+            state = s.snapshot()
+        if (
+            self.match_overlay.testing
+            and self.native
+            and QApplication.applicationState() != Qt.ApplicationActive
+            and self.match_overlay.game_area()[1]
+        ):
+            self.match_overlay.stop_test()
+        self.match_overlay.update_picker(state, now)
+        if self.match_overlay.testing:
+            if self.timer.interval() != 100:
+                self.timer.setInterval(100)
+            self.overlay.hide()
+            self.match_overlay.update_details(state, None, None)
+            self.next_bounds = 0
+            return
+        with s.lock:
+            state = s.snapshot()
+            i = state["id"]
+            title = s.get(i).name if i else ""
+            if not trial and state["visible"] and self.current_plan != (s.revision, i):
+                self.overlay.load(s.get(i), self.pack, s.settings)
+                self.overlay.setWindowOpacity(s.settings.opacity)
+                self.current_plan = (s.revision, i)
+                self.next_bounds = 0
+        status = state["status"]
+        moving = trial or (state["visible"] and status in ("Running", "In game"))
+        # While Alt-Tabbed, only check for the game's return at the bounds cadence.
+        interval = 16 if moving and (self.target or not self.next_bounds) else 100
+        if self.timer.interval() != interval:
+            self.timer.setTimerType(Qt.PreciseTimer if interval == 16 else Qt.CoarseTimer)
+            self.timer.setInterval(interval)
+        manual = state["manual"]
+        seconds = int(state["elapsed"])
+        details = self.match_overlay.details
+        reference = bool(state["visible"] and not trial and details and details.isVisible())
+        signature = (status, manual, seconds, state["hidden"], i, bool(trial), reference)
+        if signature != self.last_status:
+            self.last_status = signature
+            if self.updates.available:
+                self.update_notice()
+            text = (
+                ("Manual" if manual else "Auto")
+                + "   ·   "
+                + ("Waiting for match" if status == "Menu / loading" else status)
+                + ("   ·   Hidden" if state["hidden"] else "")
+                + ("   ·   Reference open" if reference else "")
+            )
+            if i and i != state["selected"]:
+                text += "   ·   " + title
+            self.status.setToolTip(text)
+            self.status.setText(text)
+            self.elapsed.setText(stamp(seconds))
+            if self.tray:
+                self.tray.setToolTip((text + "  " + stamp(seconds) + "\n" + title)[:120])
+                self.tray_status.setText(text[:60])
+            same = manual and i == state["selected"]
+            self.start.setText(
+                (
+                    "Pause"
+                    if status == "Running"
+                    else "Resume"
+                    if status == "Paused"
+                    else "Retry"
+                    if status == "Complete"
+                    else "Start"
+                )
+                if same
+                else "Manual practice"
+            )
+            self.retry.setVisible(same and status in ("Running", "Paused"))
+            self.exit.setVisible(manual)
+            self.show_overlay.setVisible(state["hidden"])
+            armed = not manual and state["active"] == state["selected"]
+            self.test_overlay.setVisible(
+                not manual and not state["hidden"] and status not in ("In game", "Game paused")
+            )
+            self.activate.setText("Armed for SC2" if armed else "Arm for SC2")
+            self.activate.setEnabled(not armed)
+            k = s.settings.keys
+            self.help.setText(
+                f"{k[0]}  start / pause     {k[1]}  reset     {k[2]}  visibility     "
+                f"{s.settings.companion_key}  details"
+                if manual
+                else (
+                    AUTO_HELP.get(status, "Follow the game clock automatically.")
+                    if armed
+                    else "Arm this opening to use it in SC2. Manual practice starts the selection offline."
+                )
+            )
+        if trial or state["visible"]:
+            settings = trial.draft if trial else s.settings
+            elapsed = 123 + max(0, now - trial.started) if trial else state["elapsed"]
+            if now >= self.next_bounds or interval == 100:
+                self.next_bounds = now + 0.10
+                if self.native and (self.game or now >= self.next_search or not self.target):
+                    self.game = find_game()
+                    self.next_search = now + 1
+                hwnd = self.game if self.native else None
+                rect = (
+                    bounds(hwnd, settings.screen)
+                    if hwnd or not self.native or manual or trial
+                    else None
+                )
+                if trial:
+                    desktop = not self.native or trial.isActiveWindow()
+                    if desktop:
+                        rect = bounds(None, settings.screen)
+                    elif not hwnd:
+                        rect = None
+                    trial.show_backdrop(rect if desktop else None)
+                self.overlay_area = rect
+                self.target = placement(rect, settings) if rect else None
+                if self.target and self.target != self.overlay.geometry():
+                    self.overlay.setGeometry(self.target)
+            if self.target:
+                if self.overlay.t != elapsed:
+                    self.overlay.seek(elapsed)
+                if not self.overlay.isVisible():
+                    self.overlay.show()
+                if trial:
+                    trial.above_strip()
+                self.match_overlay.update_details(state, self.overlay_area, self.target)
+                return
+        self.match_overlay.update_details(state, None, None)
+        if self.overlay.isVisible():
+            self.overlay.hide()
+        if not (trial or state["visible"]):
+            self.next_bounds = 0
+            self.next_search = 0
+
+    def control(self, action):
+        if action == "companion":
+            self.match_overlay.shortcut()
+            return
+        s = self.service
+        try:
+            self.preview.stop()
+            s.control(action)
+            self.tick()
+        except KeyError:
+            self.restore()
+
+    def arm(self):
+        try:
+            self.service.choose(self.service.selected, True)
+        except KeyError:
+            return
+        self.tick()
+
+    def fav(self):
+        s = self.service
+        try:
+            s.patch(s.selected, {"favorite": not s.get(s.selected).favorite})
+        except KeyError:
+            return
+
+    def menu(self):
+        s = self.service
+        key = s.selected
+        menu = QMenu(self)
+        rename = menu.addAction("Rename…")
+        delete = menu.addAction("Delete…")
+        choice = menu.exec(self.options.mapToGlobal(self.options.rect().bottomLeft()))
+        try:
+            b = s.get(key)
+            if choice == rename:
+                text, ok = QInputDialog.getText(self, "Rename opening", "Name", text=b.name)
+                if ok and text.strip():
+                    s.patch(key, {"name": text.strip()[:140]})
+            elif (
+                choice == delete
+                and QMessageBox.question(
+                    self,
+                    "Delete opening",
+                    "Permanently remove this opening from your library?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                == QMessageBox.Yes
+            ):
+                s.delete(key)
+        except KeyError:
+            return
+
+    def preferences(self, *, test=False):
+        dlg = Preferences(self)
+        if test:
+            QTimer.singleShot(0, dlg.toggle_test)
+        if self.keys:
+            self.keys.clear()
+        if not dlg.exec() and self.keys:
+            try:
+                self.keys.restore(self.service.settings)
+            except ValueError as exc:
+                self.issue = str(exc)
+            self.last_revision = -1
+        dlg.deleteLater()
+        self.tick()
+        if self.discover and self.discover.isVisible():
+            self.discover.populate()
+
+    def review(self, *, resume_ms=None):
+        self.preview.stop()
+        key = self.service.selected
+        try:
+            if self.service.get(key).plan:
+                return
+            dlg = Review(self, [self.service.get(key)], key)
+        except KeyError:
+            return
+        if resume_ms is not None:
+            dlg.preview.slider.setValue(resume_ms)
+        if dlg.exec():
+            self.reset_filter()
+        dlg.deleteLater()
+        self.tick()
+
+    def import_build(self, path=""):
+        self.preview.stop()
+        dlg = ImportDialog(self)
+        if path:
+            dlg.tabs.setCurrentIndex(1)
+            dlg.file.setText(path)
+            QTimer.singleShot(0, dlg.start)
+        if dlg.exec():
+            review = Review(self, dlg.choices)
+            if review.exec():
+                self.show_library()
+                self.reset_filter()
+            review.deleteLater()
+        dlg.deleteLater()
+        self.tick()
+
+    def dragEnterEvent(self, e):
+        if e.mimeData().hasUrls() and e.mimeData().urls()[0].toLocalFile().lower().endswith(
+            ".sc2replay"
+        ):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        if not e.mimeData().hasUrls() or not e.mimeData().urls():
+            return
+        path = e.mimeData().urls()[0].toLocalFile()
+        e.acceptProposedAction()
+        QTimer.singleShot(0, lambda: self.import_build(path))

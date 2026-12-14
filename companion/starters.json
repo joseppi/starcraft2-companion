@@ -1,0 +1,1730 @@
+[
+  {
+    "name": "Proxy Marauder (ByuN)",
+    "matchup": "TvP",
+    "player": "ByuN",
+    "team": 1,
+    "map_name": "[ESL] Oceanborn",
+    "version": "5.0.13.92174",
+    "source": "Replay",
+    "origin": "e7433d75a1eb110d89bd9d5d5798be5b2ef803b6cf9266f1e23625e9c4bcb29f",
+    "cutoff": 168,
+    "cues": [
+      {
+        "at": 16.919642857142858,
+        "order": 512,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 39.82142857142858,
+        "order": 1008,
+        "structure": "Barracks"
+      },
+      {
+        "at": 43.705357142857146,
+        "order": 1047,
+        "structure": "Refinery"
+      },
+      {
+        "at": 56.16071428571429,
+        "order": 1270,
+        "structure": "Barracks"
+      },
+      {
+        "at": 87.54464285714286,
+        "order": 2035,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 96.25,
+        "order": 2218,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 102.72321428571429,
+        "order": 2300,
+        "structure": "Tech Lab",
+        "parent": "Barracks",
+        "parent_id": "#2"
+      },
+      {
+        "at": 120.93750000000001,
+        "order": 2725,
+        "structure": "Concussive Shells"
+      },
+      {
+        "at": 124.73214285714286,
+        "order": 2776,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 141.07142857142858,
+        "order": 3140,
+        "structure": "Reactor",
+        "parent": "Barracks",
+        "parent_id": "#1"
+      },
+      {
+        "at": 168.39285714285717,
+        "order": 3873,
+        "structure": "Command Center",
+        "enabled": false,
+        "warning": "Unfinished"
+      },
+      {
+        "at": 194.375,
+        "order": 4526,
+        "structure": "Bunker",
+        "enabled": false,
+        "warning": "Unfinished"
+      }
+    ]
+  },
+  {
+    "name": "3 Rax - Stim +1 (Nicoract)",
+    "matchup": "TvP",
+    "player": "Nicoract",
+    "team": 2,
+    "map_name": "[ESL] Oceanborn",
+    "version": "5.0.12.91115",
+    "source": "Replay",
+    "origin": "8cf19fabcd92093cd4c1d174005927d63af06a313ace3ede9d1fe03e3bf5fc10",
+    "cutoff": 314,
+    "cues": [
+      {
+        "at": 16.830357142857142,
+        "order": 710,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 39.0625,
+        "order": 1202,
+        "structure": "Barracks"
+      },
+      {
+        "at": 42.901785714285715,
+        "order": 1332,
+        "structure": "Refinery"
+      },
+      {
+        "at": 87.23214285714286,
+        "order": 3612,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 101.65178571428572,
+        "order": 4889,
+        "structure": "Command Center"
+      },
+      {
+        "at": 111.29464285714286,
+        "order": 5695,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 128.4375,
+        "order": 6872,
+        "structure": "Bunker"
+      },
+      {
+        "at": 139.375,
+        "order": 7736,
+        "structure": "Reactor",
+        "parent": "Barracks",
+        "parent_id": "#1"
+      },
+      {
+        "at": 140.44642857142858,
+        "order": 7800,
+        "structure": "Barracks"
+      },
+      {
+        "at": 151.1607142857143,
+        "order": 8484,
+        "structure": "Barracks"
+      },
+      {
+        "at": 162.14285714285717,
+        "order": 9423,
+        "structure": "Engineering Bay"
+      },
+      {
+        "at": 170.40178571428572,
+        "order": 10065,
+        "structure": "Refinery"
+      },
+      {
+        "at": 174.6875,
+        "order": 10252,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 187.85714285714286,
+        "order": 10844,
+        "structure": "Tech Lab",
+        "parent": "Barracks",
+        "parent_id": "#2"
+      },
+      {
+        "at": 190.625,
+        "order": 10995,
+        "structure": "Infantry Weapons Level 1"
+      },
+      {
+        "at": 200.8482142857143,
+        "order": 11555,
+        "structure": "Tech Lab",
+        "parent": "Barracks",
+        "parent_id": "#3"
+      },
+      {
+        "at": 212.14285714285717,
+        "order": 12654,
+        "structure": "Stimpack"
+      },
+      {
+        "at": 230.40178571428572,
+        "order": 13361,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 233.39285714285717,
+        "order": 13592,
+        "structure": "Combat Shield"
+      },
+      {
+        "at": 252.36607142857144,
+        "order": 14830,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 256.25,
+        "order": 15083,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 280.58035714285717,
+        "order": 16471,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 289.4642857142857,
+        "order": 16740,
+        "structure": "Concussive Shells"
+      },
+      {
+        "at": 290.3571428571429,
+        "order": 16750,
+        "structure": "Factory"
+      },
+      {
+        "at": 290.4017857142857,
+        "order": 16752,
+        "structure": "Infantry Armor Level 1"
+      },
+      {
+        "at": 299.4642857142857,
+        "order": 17266,
+        "structure": "Refinery"
+      },
+      {
+        "at": 300.5357142857143,
+        "order": 17353,
+        "structure": "Refinery"
+      },
+      {
+        "at": 308.70535714285717,
+        "order": 17926,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 353.39285714285717,
+        "order": 21531,
+        "structure": "Starport"
+      },
+      {
+        "at": 354.1071428571429,
+        "order": 21578,
+        "structure": "Reactor",
+        "parent": "Factory",
+        "parent_id": "#1"
+      },
+      {
+        "at": 361.2946428571429,
+        "order": 22020,
+        "structure": "Barracks"
+      },
+      {
+        "at": 363.1696428571429,
+        "order": 22202,
+        "structure": "Barracks"
+      },
+      {
+        "at": 372.5,
+        "order": 22842,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 376.6517857142857,
+        "order": 23144,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 376.9196428571429,
+        "order": 23168,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 401.5625,
+        "order": 25058,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 401.6071428571429,
+        "order": 25059,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 404.4196428571429,
+        "order": 25189,
+        "structure": "Reactor",
+        "parent": "Factory"
+      },
+      {
+        "at": 410.89285714285717,
+        "order": 25489,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 447.2321428571429,
+        "order": 27643,
+        "structure": "Command Center",
+        "enabled": false,
+        "warning": "Canceled or destroyed"
+      },
+      {
+        "at": 459.91071428571433,
+        "order": 28430,
+        "structure": "Tech Lab",
+        "parent": "Barracks",
+        "parent_id": "#4"
+      },
+      {
+        "at": 460.1339285714286,
+        "order": 28439,
+        "structure": "Reactor",
+        "parent": "Barracks",
+        "parent_id": "#5"
+      },
+      {
+        "at": 474.33035714285717,
+        "order": 29297,
+        "structure": "Engineering Bay"
+      },
+      {
+        "at": 475.0892857142857,
+        "order": 29325,
+        "structure": "Armory",
+        "enabled": false,
+        "warning": "Unfinished"
+      },
+      {
+        "at": 476.78571428571433,
+        "order": 29425,
+        "structure": "Supply Depot",
+        "enabled": false,
+        "warning": "Unfinished"
+      }
+    ]
+  },
+  {
+    "name": "Clem · Mine drop vs ShoWTimE",
+    "matchup": "TvP",
+    "player": "Clem",
+    "team": 2,
+    "map_name": "10000 Feet LE",
+    "version": "5.0.15.95841",
+    "source": "Replay",
+    "origin": "561c0070af1004f7138fe62b7a98d909888daf9822582fd53656345b01779efb",
+    "cutoff": 245,
+    "cues": [
+      {
+        "at": 16.919642857142858,
+        "order": 824,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 39.464285714285715,
+        "order": 1747,
+        "structure": "Barracks"
+      },
+      {
+        "at": 42.36607142857143,
+        "order": 1809,
+        "structure": "Refinery"
+      },
+      {
+        "at": 86.83035714285715,
+        "order": 3793,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 96.96428571428572,
+        "order": 4131,
+        "structure": "Command Center"
+      },
+      {
+        "at": 105.58035714285715,
+        "order": 4576,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 127.23214285714286,
+        "order": 5726,
+        "structure": "Factory"
+      },
+      {
+        "at": 132.00892857142858,
+        "order": 5900,
+        "structure": "Refinery"
+      },
+      {
+        "at": 139.375,
+        "order": 6192,
+        "structure": "Reactor",
+        "parent": "Barracks",
+        "parent_id": "#1"
+      },
+      {
+        "at": 168.52678571428572,
+        "order": 7507,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 172.67857142857144,
+        "order": 7754,
+        "structure": "Starport"
+      },
+      {
+        "at": 184.24107142857144,
+        "order": 8371,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 210.8482142857143,
+        "order": 9939,
+        "structure": "Barracks"
+      },
+      {
+        "at": 224.41964285714286,
+        "order": 10714,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 235.71428571428572,
+        "order": 11280,
+        "structure": "Barracks"
+      },
+      {
+        "at": 239.24107142857144,
+        "order": 11399,
+        "structure": "Tech Lab",
+        "parent": "Factory",
+        "parent_id": "#1"
+      },
+      {
+        "at": 242.54464285714286,
+        "order": 11535,
+        "structure": "Tech Lab",
+        "parent": "Starport",
+        "parent_id": "#1"
+      },
+      {
+        "at": 252.18750000000003,
+        "order": 11984,
+        "structure": "Engineering Bay"
+      },
+      {
+        "at": 255.26785714285717,
+        "order": 12125,
+        "structure": "Refinery"
+      },
+      {
+        "at": 271.3392857142857,
+        "order": 13056,
+        "structure": "Reactor",
+        "parent": "Factory"
+      },
+      {
+        "at": 271.5625,
+        "order": 13071,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 282.9017857142857,
+        "order": 13662,
+        "structure": "Stimpack"
+      },
+      {
+        "at": 285.26785714285717,
+        "order": 13783,
+        "structure": "Reactor",
+        "parent": "Starport"
+      },
+      {
+        "at": 286.74107142857144,
+        "order": 13910,
+        "structure": "Infantry Weapons Level 1"
+      },
+      {
+        "at": 290.2232142857143,
+        "order": 14128,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 290.58035714285717,
+        "order": 14146,
+        "structure": "Refinery"
+      },
+      {
+        "at": 291.2946428571429,
+        "order": 14179,
+        "structure": "Combat Shield"
+      },
+      {
+        "at": 308.4375,
+        "order": 15032,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 336.51785714285717,
+        "order": 16265,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 338.5267857142857,
+        "order": 16341,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 366.11607142857144,
+        "order": 17735,
+        "structure": "Concussive Shells"
+      },
+      {
+        "at": 371.47321428571433,
+        "order": 17998,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 395.4464285714286,
+        "order": 19253,
+        "structure": "Command Center"
+      },
+      {
+        "at": 412.9464285714286,
+        "order": 20321,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 433.4375,
+        "order": 21623,
+        "structure": "Infantry Armor Level 1"
+      },
+      {
+        "at": 434.4642857142857,
+        "order": 21693,
+        "structure": "Barracks"
+      },
+      {
+        "at": 435.9821428571429,
+        "order": 21794,
+        "structure": "Barracks"
+      },
+      {
+        "at": 445.6696428571429,
+        "order": 22428,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 465.0892857142857,
+        "order": 23672,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 490.4464285714286,
+        "order": 25219,
+        "structure": "Tech Lab",
+        "parent": "Barracks",
+        "parent_id": "#5"
+      },
+      {
+        "at": 491.25000000000006,
+        "order": 25275,
+        "structure": "Reactor",
+        "parent": "Barracks",
+        "parent_id": "#4"
+      },
+      {
+        "at": 495.26785714285717,
+        "order": 25549,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 522.3214285714286,
+        "order": 27332,
+        "structure": "Refinery"
+      },
+      {
+        "at": 530.7142857142858,
+        "order": 27685,
+        "structure": "Armory"
+      },
+      {
+        "at": 532.5,
+        "order": 27784,
+        "structure": "Engineering Bay"
+      },
+      {
+        "at": 540.7589285714286,
+        "order": 28187,
+        "structure": "Sensor Tower"
+      },
+      {
+        "at": 542.3660714285714,
+        "order": 28243,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 551.0267857142858,
+        "order": 28630,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 561.4732142857143,
+        "order": 29050,
+        "structure": "Refinery"
+      },
+      {
+        "at": 565.7589285714286,
+        "order": 29344,
+        "structure": "Ghost Academy"
+      },
+      {
+        "at": 572.3214285714286,
+        "order": 29803,
+        "structure": "Starport"
+      },
+      {
+        "at": 586.7857142857143,
+        "order": 30622,
+        "structure": "Infantry Weapons Level 2"
+      },
+      {
+        "at": 586.8303571428572,
+        "order": 30627,
+        "structure": "Infantry Armor Level 2",
+        "enabled": false,
+        "warning": "Research start unconfirmed"
+      },
+      {
+        "at": 590.8482142857143,
+        "order": 30794,
+        "structure": "Infantry Armor Level 2",
+        "enabled": false,
+        "warning": "Research start unconfirmed"
+      },
+      {
+        "at": 595.5803571428572,
+        "order": 31008,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 608.4821428571429,
+        "order": 31580,
+        "structure": "Command Center"
+      },
+      {
+        "at": 621.5625,
+        "order": 32182,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 621.875,
+        "order": 32200,
+        "structure": "Ship Weapons Level 1"
+      },
+      {
+        "at": 631.5178571428572,
+        "order": 32744,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 631.9196428571429,
+        "order": 32774,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 640.6696428571429,
+        "order": 33208,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 649.2857142857143,
+        "order": 33715,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 652.1428571428572,
+        "order": 33862,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 659.7321428571429,
+        "order": 34190,
+        "structure": "Barracks"
+      },
+      {
+        "at": 659.8214285714287,
+        "order": 34209,
+        "structure": "Barracks"
+      },
+      {
+        "at": 662.0535714285714,
+        "order": 34335,
+        "structure": "Barracks"
+      },
+      {
+        "at": 662.5892857142858,
+        "order": 34361,
+        "structure": "Bunker"
+      },
+      {
+        "at": 667.2321428571429,
+        "order": 34544,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 669.5535714285714,
+        "order": 34646,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 679.375,
+        "order": 35105,
+        "structure": "Sensor Tower"
+      },
+      {
+        "at": 701.1607142857143,
+        "order": 36297,
+        "structure": "Planetary Fortress"
+      },
+      {
+        "at": 710.9821428571429,
+        "order": 36701,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 712.9910714285714,
+        "order": 36853,
+        "structure": "Tech Lab",
+        "parent": "Barracks",
+        "parent_id": "#8"
+      },
+      {
+        "at": 713.125,
+        "order": 36860,
+        "structure": "Tech Lab",
+        "parent": "Barracks",
+        "parent_id": "#7"
+      },
+      {
+        "at": 713.2589285714287,
+        "order": 36868,
+        "structure": "Reactor",
+        "parent": "Barracks",
+        "parent_id": "#6"
+      },
+      {
+        "at": 715.9375,
+        "order": 37062,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 723.4821428571429,
+        "order": 37474,
+        "structure": "Infantry Weapons Level 3",
+        "enabled": false,
+        "warning": "Research start unconfirmed"
+      }
+    ]
+  },
+  {
+    "name": "HeroMarine · 3 CC vs Serral",
+    "matchup": "TvZ",
+    "player": "HeroMarine",
+    "team": 1,
+    "map_name": "10000 Feet LE",
+    "version": "5.0.15.95841",
+    "source": "Replay",
+    "origin": "bc62710191d8a55a30743f949ddf01e6517c04dde2fa87e8c139e54e8fb1aedc",
+    "cutoff": 270,
+    "cues": [
+      {
+        "at": 17.544642857142858,
+        "order": 959,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 39.955357142857146,
+        "order": 1791,
+        "structure": "Barracks"
+      },
+      {
+        "at": 43.75,
+        "order": 1970,
+        "structure": "Refinery"
+      },
+      {
+        "at": 87.45535714285715,
+        "order": 3682,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 98.25892857142858,
+        "order": 4298,
+        "structure": "Command Center"
+      },
+      {
+        "at": 106.83035714285715,
+        "order": 4985,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 129.46428571428572,
+        "order": 6556,
+        "structure": "Factory"
+      },
+      {
+        "at": 142.63392857142858,
+        "order": 7678,
+        "structure": "Reactor",
+        "parent": "Barracks",
+        "parent_id": "#1"
+      },
+      {
+        "at": 156.69642857142858,
+        "order": 8502,
+        "structure": "Command Center"
+      },
+      {
+        "at": 169.9107142857143,
+        "order": 9184,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 178.6607142857143,
+        "order": 9801,
+        "structure": "Starport"
+      },
+      {
+        "at": 184.01785714285717,
+        "order": 10069,
+        "structure": "Refinery"
+      },
+      {
+        "at": 200.49107142857144,
+        "order": 10907,
+        "structure": "Tech Lab",
+        "parent": "Barracks"
+      },
+      {
+        "at": 230.58035714285717,
+        "order": 12833,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 235.93750000000003,
+        "order": 13246,
+        "structure": "Cloaking Field"
+      },
+      {
+        "at": 245.80357142857144,
+        "order": 13924,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 248.61607142857144,
+        "order": 14092,
+        "structure": "Tech Lab",
+        "parent": "Barracks"
+      },
+      {
+        "at": 271.875,
+        "order": 15680,
+        "structure": "Concussive Shells",
+        "enabled": false,
+        "warning": "Research start unconfirmed"
+      },
+      {
+        "at": 278.3482142857143,
+        "order": 16079,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 283.0357142857143,
+        "order": 16311,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 283.9732142857143,
+        "order": 16372,
+        "structure": "Refinery"
+      },
+      {
+        "at": 285.3125,
+        "order": 16472,
+        "structure": "Refinery"
+      },
+      {
+        "at": 297.3214285714286,
+        "order": 17388,
+        "structure": "Factory"
+      },
+      {
+        "at": 299.7321428571429,
+        "order": 17552,
+        "structure": "Factory"
+      },
+      {
+        "at": 302.2321428571429,
+        "order": 17736,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 306.5625,
+        "order": 18021,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 322.9017857142857,
+        "order": 19347,
+        "structure": "Hyperflight Rotors"
+      },
+      {
+        "at": 339.0625,
+        "order": 20361,
+        "structure": "Tech Lab",
+        "parent": "Barracks"
+      },
+      {
+        "at": 342.3214285714286,
+        "order": 20545,
+        "structure": "Infernal Pre-Igniter"
+      },
+      {
+        "at": 355.53571428571433,
+        "order": 21281,
+        "structure": "Factory"
+      },
+      {
+        "at": 356.9196428571429,
+        "order": 21333,
+        "structure": "Factory"
+      },
+      {
+        "at": 369.7767857142857,
+        "order": 22062,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 381.6517857142857,
+        "order": 22669,
+        "structure": "Refinery"
+      },
+      {
+        "at": 381.9196428571429,
+        "order": 22689,
+        "structure": "Refinery"
+      },
+      {
+        "at": 391.3392857142857,
+        "order": 23194,
+        "structure": "Mag-Field Accelerator"
+      },
+      {
+        "at": 394.375,
+        "order": 23300,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 399.1071428571429,
+        "order": 23497,
+        "structure": "Command Center"
+      },
+      {
+        "at": 406.78571428571433,
+        "order": 24081,
+        "structure": "Tech Lab",
+        "parent": "Factory",
+        "parent_id": "#5"
+      },
+      {
+        "at": 407.41071428571433,
+        "order": 24154,
+        "structure": "Reactor",
+        "parent": "Factory",
+        "parent_id": "#4"
+      },
+      {
+        "at": 431.6964285714286,
+        "order": 25836,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 431.9642857142857,
+        "order": 25858,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 432.41071428571433,
+        "order": 25900,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 440.17857142857144,
+        "order": 26387,
+        "structure": "Armory"
+      },
+      {
+        "at": 440.89285714285717,
+        "order": 26425,
+        "structure": "Armory"
+      },
+      {
+        "at": 442.2767857142857,
+        "order": 26520,
+        "structure": "Factory"
+      },
+      {
+        "at": 443.7946428571429,
+        "order": 26608,
+        "structure": "Factory"
+      },
+      {
+        "at": 470.17857142857144,
+        "order": 28413,
+        "structure": "Engineering Bay"
+      },
+      {
+        "at": 473.08035714285717,
+        "order": 28606,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 488.5714285714286,
+        "order": 29656,
+        "structure": "Tech Lab",
+        "parent": "Factory",
+        "parent_id": "#7"
+      },
+      {
+        "at": 490.17857142857144,
+        "order": 29740,
+        "structure": "Vehicle and Ship Plating Level 1"
+      },
+      {
+        "at": 490.17857142857144,
+        "order": 29741,
+        "structure": "Vehicle Weapons Level 1"
+      },
+      {
+        "at": 495.17857142857144,
+        "order": 30006,
+        "structure": "Drilling Claws"
+      },
+      {
+        "at": 496.74107142857144,
+        "order": 30139,
+        "structure": "Planetary Fortress"
+      },
+      {
+        "at": 509.55357142857144,
+        "order": 30811,
+        "structure": "Refinery"
+      },
+      {
+        "at": 509.59821428571433,
+        "order": 30812,
+        "structure": "Refinery"
+      },
+      {
+        "at": 515.2678571428572,
+        "order": 31063,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 518.3035714285714,
+        "order": 31249,
+        "structure": "Sensor Tower"
+      },
+      {
+        "at": 519.0178571428572,
+        "order": 31309,
+        "structure": "Command Center"
+      },
+      {
+        "at": 531.1160714285714,
+        "order": 32035,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 531.5178571428572,
+        "order": 32059,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 533.125,
+        "order": 32141,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 535.7142857142858,
+        "order": 32284,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 540.8482142857143,
+        "order": 32592,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 546.1607142857143,
+        "order": 32855,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 549.375,
+        "order": 33026,
+        "structure": "Sensor Tower"
+      },
+      {
+        "at": 550.4017857142858,
+        "order": 33070,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 581.875,
+        "order": 35482,
+        "structure": "Tech Lab",
+        "parent": "Starport"
+      },
+      {
+        "at": 582.8571428571429,
+        "order": 35540,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 583.6160714285714,
+        "order": 35562,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 586.0714285714286,
+        "order": 35678,
+        "structure": "Factory"
+      },
+      {
+        "at": 587.6339285714286,
+        "order": 35767,
+        "structure": "Command Center"
+      },
+      {
+        "at": 590.6696428571429,
+        "order": 35963,
+        "structure": "Factory"
+      },
+      {
+        "at": 636.5625,
+        "order": 39695,
+        "structure": "Tech Lab",
+        "parent": "Factory",
+        "parent_id": "#8"
+      },
+      {
+        "at": 643.125,
+        "order": 40076,
+        "structure": "Vehicle and Ship Plating Level 2"
+      },
+      {
+        "at": 643.125,
+        "order": 40077,
+        "structure": "Vehicle Weapons Level 2",
+        "enabled": false,
+        "warning": "Research start unconfirmed"
+      },
+      {
+        "at": 647.2321428571429,
+        "order": 40361,
+        "structure": "Vehicle Weapons Level 2",
+        "enabled": false,
+        "warning": "Research start unconfirmed"
+      },
+      {
+        "at": 648.4375,
+        "order": 40436,
+        "structure": "Tech Lab",
+        "parent": "Factory",
+        "parent_id": "#9"
+      },
+      {
+        "at": 649.1964285714287,
+        "order": 40482,
+        "structure": "Refinery"
+      },
+      {
+        "at": 651.6071428571429,
+        "order": 40610,
+        "structure": "Refinery"
+      },
+      {
+        "at": 681.1607142857143,
+        "order": 42673,
+        "structure": "Planetary Fortress"
+      },
+      {
+        "at": 688.5714285714287,
+        "order": 43053,
+        "structure": "Smart Servos"
+      },
+      {
+        "at": 703.2142857142858,
+        "order": 43953,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 705.8928571428572,
+        "order": 44147,
+        "structure": "Starport"
+      },
+      {
+        "at": 745.2232142857143,
+        "order": 46999,
+        "structure": "Reactor",
+        "parent": "Starport",
+        "parent_id": "#2"
+      },
+      {
+        "at": 746.6071428571429,
+        "order": 47070,
+        "structure": "Command Center"
+      },
+      {
+        "at": 812.6339285714287,
+        "order": 52237,
+        "structure": "Command Center"
+      },
+      {
+        "at": 813.6160714285714,
+        "order": 52326,
+        "structure": "Command Center"
+      },
+      {
+        "at": 828.4375,
+        "order": 53330,
+        "structure": "Starport"
+      },
+      {
+        "at": 833.3928571428572,
+        "order": 53627,
+        "structure": "Refinery"
+      },
+      {
+        "at": 835.7589285714287,
+        "order": 53767,
+        "structure": "Sensor Tower"
+      },
+      {
+        "at": 836.9642857142858,
+        "order": 53826,
+        "structure": "Refinery"
+      },
+      {
+        "at": 837.4553571428572,
+        "order": 53848,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 838.9732142857143,
+        "order": 53964,
+        "structure": "Vehicle Weapons Level 3"
+      },
+      {
+        "at": 838.9732142857143,
+        "order": 53965,
+        "structure": "Vehicle and Ship Plating Level 3"
+      },
+      {
+        "at": 859.5982142857143,
+        "order": 55322,
+        "structure": "Planetary Fortress"
+      },
+      {
+        "at": 889.9553571428572,
+        "order": 57089,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 911.4285714285714,
+        "order": 58391,
+        "structure": "Command Center"
+      },
+      {
+        "at": 911.5625000000001,
+        "order": 58402,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 912.5446428571429,
+        "order": 58442,
+        "structure": "Command Center"
+      },
+      {
+        "at": 915.0446428571429,
+        "order": 58629,
+        "structure": "OrbitalCommand",
+        "enabled": false,
+        "warning": "Completion only · start uncertain"
+      },
+      {
+        "at": 944.3750000000001,
+        "order": 60552,
+        "structure": "Ship Weapons Level 1"
+      },
+      {
+        "at": 1101.607142857143,
+        "order": 71358,
+        "structure": "Reactor",
+        "parent": "Starport",
+        "parent_id": "#3"
+      },
+      {
+        "at": 1112.544642857143,
+        "order": 72126,
+        "structure": "Ship Weapons Level 2"
+      },
+      {
+        "at": 1238.2589285714287,
+        "order": 81706,
+        "structure": "Fusion Core"
+      },
+      {
+        "at": 1245.1785714285716,
+        "order": 82119,
+        "structure": "Refinery"
+      },
+      {
+        "at": 1246.25,
+        "order": 82197,
+        "structure": "Refinery"
+      },
+      {
+        "at": 1246.6517857142858,
+        "order": 82227,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 1246.7857142857144,
+        "order": 82236,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 1257.0089285714287,
+        "order": 82897,
+        "structure": "Planetary Fortress"
+      },
+      {
+        "at": 1390.2678571428573,
+        "order": 92496,
+        "structure": "Engineering Bay"
+      },
+      {
+        "at": 1413.75,
+        "order": 94186,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 1418.9732142857144,
+        "order": 94505,
+        "structure": "Sensor Tower"
+      },
+      {
+        "at": 1419.6428571428573,
+        "order": 94536,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 1420.1339285714287,
+        "order": 94554,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 1422.544642857143,
+        "order": 94695,
+        "structure": "Missile Turret",
+        "enabled": false,
+        "warning": "Canceled or destroyed"
+      },
+      {
+        "at": 1438.125,
+        "order": 95704,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 1448.2589285714287,
+        "order": 96452,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 1450.2232142857144,
+        "order": 96638,
+        "structure": "Missile Turret"
+      },
+      {
+        "at": 1450.4910714285716,
+        "order": 96660,
+        "structure": "Missile Turret"
+      }
+    ]
+  },
+  {
+    "name": "Maru · Raven vs Cure",
+    "matchup": "TvT",
+    "player": "Maru",
+    "team": 2,
+    "map_name": "Tokamak LE",
+    "version": "5.0.14.94137",
+    "source": "Replay",
+    "origin": "a296d97a7b4b4fc246784c94ff276339147c995e00d238aeae308156af1ce9b0",
+    "cutoff": 282,
+    "cues": [
+      {
+        "at": 17.41071428571429,
+        "order": 570,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 39.6875,
+        "order": 1094,
+        "structure": "Barracks"
+      },
+      {
+        "at": 42.63392857142858,
+        "order": 1158,
+        "structure": "Refinery"
+      },
+      {
+        "at": 87.45535714285715,
+        "order": 2027,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 100.04464285714286,
+        "order": 2322,
+        "structure": "Command Center"
+      },
+      {
+        "at": 116.07142857142858,
+        "order": 2680,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 129.41964285714286,
+        "order": 2992,
+        "structure": "Factory"
+      },
+      {
+        "at": 134.95535714285714,
+        "order": 3133,
+        "structure": "Bunker"
+      },
+      {
+        "at": 143.48214285714286,
+        "order": 3341,
+        "structure": "Refinery"
+      },
+      {
+        "at": 173.79464285714286,
+        "order": 4203,
+        "structure": "Tech Lab",
+        "parent": "Factory",
+        "parent_id": "#1"
+      },
+      {
+        "at": 175.40178571428572,
+        "order": 4233,
+        "structure": "Starport"
+      },
+      {
+        "at": 175.98214285714286,
+        "order": 4245,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 211.60714285714286,
+        "order": 5235,
+        "structure": "Tech Lab",
+        "parent": "Starport",
+        "parent_id": "#1"
+      },
+      {
+        "at": 219.41964285714286,
+        "order": 5482,
+        "structure": "Command Center"
+      },
+      {
+        "at": 228.9732142857143,
+        "order": 5705,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 231.65178571428572,
+        "order": 5784,
+        "structure": "Refinery"
+      },
+      {
+        "at": 258.125,
+        "order": 6657,
+        "structure": "Refinery"
+      },
+      {
+        "at": 269.64285714285717,
+        "order": 6942,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 270.7142857142857,
+        "order": 6966,
+        "structure": "Mag-Field Accelerator"
+      },
+      {
+        "at": 281.20535714285717,
+        "order": 7202,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 291.74107142857144,
+        "order": 7442,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 293.6607142857143,
+        "order": 7495,
+        "structure": "Interference Matrix",
+        "enabled": false,
+        "warning": "Research start unconfirmed"
+      },
+      {
+        "at": 312.8125,
+        "order": 7971,
+        "structure": "Factory"
+      },
+      {
+        "at": 316.25,
+        "order": 8065,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 322.8571428571429,
+        "order": 8242,
+        "structure": "Factory"
+      },
+      {
+        "at": 340.0446428571429,
+        "order": 8738,
+        "structure": "Reactor",
+        "parent": "Barracks",
+        "parent_id": "#1"
+      },
+      {
+        "at": 343.70535714285717,
+        "order": 8825,
+        "structure": "Engineering Bay"
+      },
+      {
+        "at": 381.3392857142857,
+        "order": 10370,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 388.97321428571433,
+        "order": 10523,
+        "structure": "Factory"
+      },
+      {
+        "at": 390.4464285714286,
+        "order": 10548,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 392.5892857142857,
+        "order": 10604,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 392.76785714285717,
+        "order": 10607,
+        "structure": "Refinery"
+      },
+      {
+        "at": 401.25,
+        "order": 10812,
+        "structure": "Factory"
+      },
+      {
+        "at": 403.30357142857144,
+        "order": 10853,
+        "structure": "Tech Lab",
+        "parent": "Starport"
+      },
+      {
+        "at": 404.4196428571429,
+        "order": 10887,
+        "structure": "Refinery"
+      },
+      {
+        "at": 406.0714285714286,
+        "order": 10924,
+        "structure": "Reactor",
+        "parent": "Barracks"
+      },
+      {
+        "at": 406.42857142857144,
+        "order": 10936,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 419.33035714285717,
+        "order": 11145,
+        "structure": "Armory"
+      },
+      {
+        "at": 434.55357142857144,
+        "order": 11584,
+        "structure": "Armory"
+      },
+      {
+        "at": 438.61607142857144,
+        "order": 11664,
+        "structure": "Infernal Pre-Igniter"
+      },
+      {
+        "at": 456.6071428571429,
+        "order": 12468,
+        "structure": "Tech Lab",
+        "parent": "Starport"
+      },
+      {
+        "at": 457.18750000000006,
+        "order": 12482,
+        "structure": "Command Center"
+      },
+      {
+        "at": 460.89285714285717,
+        "order": 12601,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 477.0089285714286,
+        "order": 13311,
+        "structure": "Vehicle Weapons Level 1"
+      },
+      {
+        "at": 478.8839285714286,
+        "order": 13382,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 478.8839285714286,
+        "order": 13383,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 483.66071428571433,
+        "order": 13541,
+        "structure": "Vehicle and Ship Plating Level 1"
+      },
+      {
+        "at": 485.89285714285717,
+        "order": 13608,
+        "structure": "Factory"
+      },
+      {
+        "at": 497.50000000000006,
+        "order": 14013,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 497.81250000000006,
+        "order": 14021,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 520.1785714285714,
+        "order": 14702,
+        "structure": "Factory"
+      },
+      {
+        "at": 532.5892857142858,
+        "order": 15147,
+        "structure": "Tech Lab",
+        "parent": "Factory",
+        "parent_id": "#6"
+      },
+      {
+        "at": 547.7678571428572,
+        "order": 15686,
+        "structure": "Orbital Command"
+      },
+      {
+        "at": 555.0446428571429,
+        "order": 15878,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 566.9196428571429,
+        "order": 16251,
+        "structure": "Tech Lab",
+        "parent": "Factory",
+        "parent_id": "#7"
+      },
+      {
+        "at": 576.4285714285714,
+        "order": 16463,
+        "structure": "Command Center"
+      },
+      {
+        "at": 580.3571428571429,
+        "order": 16568,
+        "structure": "Supply Depot"
+      },
+      {
+        "at": 644.6428571428572,
+        "order": 19610,
+        "structure": "Refinery"
+      },
+      {
+        "at": 644.8214285714287,
+        "order": 19625,
+        "structure": "Refinery"
+      },
+      {
+        "at": 645.2678571428572,
+        "order": 19654,
+        "structure": "Command Center",
+        "enabled": false,
+        "warning": "Unfinished"
+      }
+    ]
+  }
+]

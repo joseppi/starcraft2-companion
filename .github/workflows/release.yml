@@ -1,0 +1,107 @@
+name: Release
+run-name: Release v${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: MAJOR.MINOR.PATCH (without v)
+        required: true
+        type: string
+      reviewed_changes:
+        description: I reviewed the version and changes in this release
+        type: boolean
+        default: false
+      reviewed_files:
+        description: I checked for private files and verified permission to share the contents
+        type: boolean
+        default: false
+      expected_sha:
+        description: Optional main commit from release.ps1
+        type: string
+        default: ''
+
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/windows.yml
+    with:
+      version: ${{ inputs.version }}
+      expected_sha: ${{ inputs.expected_sha }}
+      reviewed_changes: ${{ inputs.reviewed_changes }}
+      reviewed_files: ${{ inputs.reviewed_files }}
+
+  publish:
+    needs: verify
+    if: >-
+      needs.verify.result == 'success' &&
+      inputs.reviewed_changes && inputs.reviewed_files &&
+      github.repository == 'joseppi/starcraft2-companion' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-release
+      - name: Verify the tested commit, tag history and checksum before publishing
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          PREVIOUS: ${{ needs.verify.outputs.previous }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = 'SC2Companion-Windows-x64.zip'
+          $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
+          $checksum = (Get-Content -LiteralPath "$archive.sha256" -Raw).TrimEnd()
+          if ($checksum -ne "$digest  $archive") { throw 'Checksum mismatch.' }
+          $version = $env:VERSION
+          if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Invalid version.' }
+
+          $repo = "repos/$env:GITHUB_REPOSITORY"
+          $current = gh api "$repo/git/ref/heads/main" --jq '.object.sha'
+          if ($LASTEXITCODE -or $current -ne $env:GITHUB_SHA) { throw 'main changed during verification.' }
+          $tags = @(gh api --paginate "$repo/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+          if ($LASTEXITCODE) { throw 'Cannot read releases.' }
+          $existing = @(gh api "$repo/git/matching-refs/tags/v$version" --jq '.[].ref')
+          if ($LASTEXITCODE -or $existing -ccontains "refs/tags/v$version") { throw 'Cannot confirm tag is unused.' }
+          $latest = $tags | Where-Object {
+            $_ -cmatch '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z'
+          } | Sort-Object { [version]$_.Substring(1) } -Descending | Select-Object -First 1
+          if ("$latest" -cne "$env:PREVIOUS") { throw 'Release history changed.' }
+
+          $snapshot = "refs/heads/release-v$version"
+          $branches = @(gh api "$repo/git/matching-refs/heads/release" --jq '.[].ref')
+          if ($LASTEXITCODE) { throw 'Cannot inspect release branches.' }
+          if ($branches -ccontains $snapshot) { throw "$snapshot already exists." }
+
+          $options = @('--repo', $env:GITHUB_REPOSITORY, '--target', $env:GITHUB_SHA, '--latest',
+                       '--title', "SC2 Companion $version", '--generate-notes')
+          if ($latest) { $options += @('--notes-start-tag', $latest) }
+          $notes = "Windows x64 · Download $archive and extract the entire folder. Quit Companion from the tray before updating. Your library stays on this PC."
+          gh release create "v$version" $archive "$archive.sha256" @options --notes $notes
+          if ($LASTEXITCODE) { throw 'GitHub could not publish the release.' }
+
+          $published = gh api "$repo/commits/refs/tags/v$version" --jq '.sha'
+          if ($LASTEXITCODE -or $published -ne $env:GITHUB_SHA) { throw 'Published tag does not match the tested commit.' }
+          gh api --method POST "$repo/git/refs" -f "ref=$snapshot" -f "sha=$published" --silent
+          if ($LASTEXITCODE) { throw "Published v$version but could not create $snapshot." }
+          if ($branches -ccontains 'refs/heads/release') {
+            gh api --method PATCH "$repo/git/refs/heads/release" -f "sha=$published" -F force=false --silent
+          } else {
+            gh api --method POST "$repo/git/refs" -f ref=refs/heads/release -f "sha=$published" --silent
+          }
+          if ($LASTEXITCODE) { throw "Published v$version but could not advance release." }

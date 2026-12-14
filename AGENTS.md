@@ -1,0 +1,9 @@
+# SC2 Companion workflow
+
+- Reserve the primary checkout on `main` for integration and releases. Before editing, inspect `git status --short --branch`, `git worktree list` and existing branches. If main has no commit, report the missing baseline before starting feature work.
+- Use one linked worktree and one `codex/<feature>` branch per independent feature or fix, even for one feature. Reuse its worktree for follow-ups. For N independent features use N worktrees. Start from current, reviewed `main`, checking against `origin/main` when configured. Never switch another task's checkout, discard its changes or share a development profile.
+- Run `git worktree add -b codex/<feature> <path> main` with a separate path under `~/.codex/worktrees/<feature>/starcraft2-companion`. Follow CONTRIBUTING.md and docs/testing.md in each worktree. Give each worktree a unique SC2_COMPANION_HOME outside the repository.
+- Integrate one branch at a time into clean `main`. Resolve overlaps in the feature worktree first. Use `git merge --no-ff` locally and push each merge separately so CI sees the merge at the tip. Never force-push. Remove only clean, merged worktrees after confirming integration.
+- Reserve pytest for merges into `main` unless explicitly requested. During feature work use focused manual checks, lint and formatting. Confirm Windows CI passed on the merged SHA before releasing.
+- Never stage, commit, merge, push or publish without explicit user authorization for the relevant action. This workflow grants no standing permission.
+- Publish from verified `main` via docs/releases.md. The workflow maintains `release` at the latest stable commit and creates a permanent `release-vX.Y.Z` at each tag's commit. Never develop on these branches or move a versioned branch. Route fixes through main and publish a new patch.
