@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
     QSlider,
     QVBoxLayout,
@@ -22,6 +23,7 @@ from .planning.catalog import TAGS
 from .planning.counts import counts_for
 from .planning.production import Production
 from .planning.tiles import Tile, Tiles
+from .sidebar import PreviewSplit
 from .timeline import CC_ACCENT, Timeline
 
 STYLE = """
@@ -224,7 +226,7 @@ def preview_section(title, content, hint):
 class Preview(QWidget):
     changed = Signal(float)
 
-    def __init__(self, compact=False, *, overview=None):
+    def __init__(self, compact=False, *, overview=None, folder=None, view="library"):
         super().__init__()
         self.setStyleSheet("Preview { background:transparent; }")
         outer = box(self, gap=6)
@@ -249,12 +251,16 @@ class Preview(QWidget):
         self.markers = MarkerBar(self.canvas)
         self.markers.picked.connect(self.jump_time)
         self.canvas.axis_changed.connect(self.markers.arrange)
-        timeline = box(gap=0)
+        track = QWidget()
+        timeline = box(track, gap=0)
+        timeline.setSizeConstraint(QLayout.SetMinAndMaxSize)
         timeline.addWidget(self.markers)
         timeline.addWidget(self.canvas)
-        outer.addLayout(timeline, 2)
-        outer.addWidget(self.buildings_section, 1)
-        outer.addWidget(self.units_section, 1)
+        self.splitter = PreviewSplit(folder, view)
+        self.splitter.addWidget(track)
+        self.splitter.addWidget(self.buildings_section)
+        self.splitter.addWidget(self.units_section)
+        outer.addWidget(self.splitter, 2)
         self.slider = Scrub(Qt.Horizontal)
         self.slider.setMinimumHeight(28)
         self.slider.setAccessibleName("Preview time")
@@ -339,6 +345,8 @@ class Preview(QWidget):
             self.canvas.setMaximumHeight(self.canvas_limits[1])
         self.buildings.load(pack, track)
         self.buildings_section.setVisible(track is not None)
+        if track is not None:
+            self.splitter.fit()
         if self.overview is not None:
             self.overview.pack = pack
         self.slider.marks = [round(c.at * 1000) for c in self.cues]

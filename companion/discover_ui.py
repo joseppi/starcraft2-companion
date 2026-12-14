@@ -127,7 +127,7 @@ class Discover(QWidget):
         self.warning = label("", "warn", True)
         right.addWidget(self.warning)
         panel, inside = card(10, 5)
-        self.preview = Preview(overview=host.pack)
+        self.preview = Preview(overview=host.pack, folder=self.service.folder, view="discover")
         inside.addWidget(self.preview, 1)
         right.addWidget(panel, 1)
         self.blank = label("", "head", True)
