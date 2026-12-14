@@ -180,7 +180,7 @@ class Timeline(QWidget):
             self.setAttribute(Qt.WA_TransparentForMouseEvents)
             self.setFocusPolicy(Qt.NoFocus)
         else:
-            self.setMinimumSize(340, 125)
+            self.setMinimumSize(340, 90 if fit else 125)
             self.setAccessibleName("Timing preview")
             self.setMouseTracking(True)
             self.setCursor(Qt.SizeHorCursor)
@@ -249,11 +249,14 @@ class Timeline(QWidget):
     def track_width(self):
         return 408 if self.overlay else self.width()
 
+    @property
+    def track_height(self):
+        return 150 if self.overlay else self.height() - (24 if self.ruler else 0)
+
     def set_ruler(self, enabled):
         if self.overlay or self.ruler == enabled:
             return
         self.ruler = enabled
-        self.setFixedHeight(174 if enabled else 150)
         self.update()
 
     def axis(self):
@@ -279,13 +282,14 @@ class Timeline(QWidget):
             60 * math.ceil(68 / (60 * speed)),
         )
         first = max(0, math.ceil((self.t - head / speed) / step) * step)
+        label_y = self.track_height + 4
         for sec in range(first, self.cutoff + 1, step):
             x = round(head + speed * (sec - self.t))
             if x > self.width():
                 break
-            p.fillRect(x, 0, 1, 154, QColor(152, 187, 225, 58 if sec % 60 == 0 else 24))
+            p.fillRect(x, 0, 1, label_y, QColor(152, 187, 225, 58 if sec % 60 == 0 else 24))
             p.setPen(QColor("#c5d9ec" if sec % 60 == 0 else "#93acc6"))
-            p.drawText(QRect(x - 25, 154, 50, 18), Qt.AlignCenter, stamp(sec))
+            p.drawText(QRect(x - 25, label_y, 50, 18), Qt.AlignCenter, stamp(sec))
 
     def transform(self):
         if not self.overlay:
@@ -304,7 +308,10 @@ class Timeline(QWidget):
             return
         width = self.track_width
         head, speed = self.axis()
+        lane_height = self.track_height / self.rows
         for offset, lane, size, cue in self.plan:
+            if self.fit:
+                size = min(size, lane_height - 8)
             x = head + (cue.at - self.t) * speed if self.fit else head + offset - self.t * speed
             if x >= width:
                 break
@@ -314,7 +321,7 @@ class Timeline(QWidget):
             ratio = size / max(image.width(), image.height())
             w, h = image.width() * ratio, image.height() * ratio
             if x + w > 0:
-                y = 150 - (lane + 0.5) * 150 / self.rows
+                y = self.track_height - (lane + 0.5) * lane_height
                 yield cue, QRectF(x, y - h / 2, w, h), image
 
     def hit(self, point):
@@ -416,7 +423,8 @@ class Timeline(QWidget):
             p.setRenderHint(QPainter.SmoothPixmapTransform)
             p.setWorldTransform(self.transform())
             width = self.track_width
-            track = QRectF(0, 0, width, 174 if self.ruler else 150)
+            height = self.track_height
+            track = QRectF(0, 0, width, height + (24 if self.ruler else 0))
             p.setClipRect(track)
             p.fillRect(track, QColor(2, 9, 20, 142 if self.overlay else 202))
             if not self.plan:
@@ -426,7 +434,7 @@ class Timeline(QWidget):
                 self.draw_ruler(p, head, speed)
             for i in range(1, self.rows):
                 p.fillRect(
-                    QRectF(0, i * 150 / self.rows - 0.5, width, 1), QColor(170, 213, 233, 34)
+                    QRectF(0, i * height / self.rows - 0.5, width, 1), QColor(170, 213, 233, 34)
                 )
             markers = [
                 (head + speed * (mark.at - self.t), QColor(mark.color)) for mark in self.goals
@@ -434,8 +442,8 @@ class Timeline(QWidget):
             for goal, color in markers:
                 shade = QColor(color)
                 shade.setAlpha(42)
-                p.fillRect(QRectF(goal - 8, 0, 16, 150), shade)
-                p.fillRect(QRectF(goal - 1.5, 0, 3, 150), color)
+                p.fillRect(QRectF(goal - 8, 0, 16, height), shade)
+                p.fillRect(QRectF(goal - 1.5, 0, 3, height), color)
             for cue, rect, image in self.sprites():
                 if number := self.expansions.get(id(cue)):
                     self.draw_expansion(p, rect, image, number, cue is self.hovered)
@@ -460,12 +468,12 @@ class Timeline(QWidget):
                     p.setPen(QColor("#06201e"))
                     p.drawText(badge, Qt.AlignCenter, text)
                     p.restore()
-            p.fillRect(QRectF(head - 1, 0, 2, 150), QColor(255, 255, 255, 179))
+            p.fillRect(QRectF(head - 1, 0, 2, height), QColor(255, 255, 255, 179))
             for goal, color in markers:
                 p.setRenderHint(QPainter.Antialiasing)
                 p.setBrush(color)
                 p.setPen(Qt.NoPen)
-                for y, h in ((0, 10), (150, -10)):
+                for y, h in ((0, 10), (height, -10)):
                     p.drawPolygon(
                         QPolygonF(
                             [QPointF(goal - 9, y), QPointF(goal + 9, y), QPointF(goal, y + h)]

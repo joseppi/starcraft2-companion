@@ -138,7 +138,10 @@ def test_responsive_inline_replay(replay_preview, studio, app, size):
         p.canvas.mapTo(studio, p.canvas.rect().bottomLeft()).y()
         < p.slider.mapTo(studio, p.slider.rect().topLeft()).y()
     )
-    assert p.production.isVisible() == (p.height() >= 385)
+    assert p.production.isVisible()
+    assert abs(p.buildings_section.height() - p.units_section.height()) <= 1
+    timeline_height = p.markers.height() + p.canvas.height()
+    assert abs(timeline_height - p.buildings_section.height() - p.units_section.height()) <= 2
     assert p.markers.primary.isVisible()
 
 
