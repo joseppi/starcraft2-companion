@@ -1,6 +1,6 @@
 # Contributing to SC2 Companion
 
-Use a separate branch and Git worktree for each independent feature or fix. Keep the primary checkout on `main` for integration. See the [project workflow](AGENTS.md). Replace the example profile name below with a unique name per worktree.
+Work directly on `main` in the primary checkout. Check the current branch and working tree before editing, and keep unrelated changes out of your commit. See the [project workflow](AGENTS.md). Replace the example profile name below with a unique name for your task.
 
 Use Windows x64, Python 3.12 and [uv](https://docs.astral.sh/uv/). Start with an isolated profile so experiments cannot change your regular builds.
 
@@ -22,4 +22,4 @@ uv run --locked python launch.pyw
 
 Before sharing changes, review `git status --short --untracked-files=all` and the staged diff locally. Keep credentials in the OS credential store or environment. [Git ignores untracked paths](https://git-scm.com/docs/gitignore), so it cannot detect secrets pasted into source or protect a file already tracked. With [Gitleaks](https://github.com/gitleaks/gitleaks) installed, use `gitleaks git --staged --redact` before committing. Revoke any credential that has already been exposed.
 
-Before opening a pull request, lint and manually check the changed behavior. Report what you checked. [Windows CI](docs/testing.md) runs pytest after integration into main. Maintainers handle [tagged releases](docs/releases.md) separately.
+Lint and manually check the changed behavior during development. Run the full suite before an authorized push to `main` and report what you checked. [Windows CI](docs/testing.md) runs on every push to `main`. Maintainers handle [tagged releases](docs/releases.md) separately.

@@ -1,8 +1,8 @@
 # Testing on Windows
 
-Reserve pytest for merges into `main`. Push each local merge separately using a merge commit (`git merge --no-ff`). GitHub squash and rebase merges are identified through their merged pull request. Feature pushes and open pull requests do not start CI. A direct push to main only checks merge eligibility. A local fast-forward has no merge record and skips the suite.
+Work directly on `main`. During development, use focused manual checks, lint and formatting. Run local pytest before an authorized push to `main` or when explicitly requested.
 
-During development, use lint, formatting and manual checks. The commands below include the full suite for reproducing a merge run and the packaging checks for releases.
+[Windows CI](../.github/workflows/windows.yml) runs Ruff and pytest on every push to `main`, including direct commits. The commands below cover the local checks and the separate packaging checks for releases.
 
 Use Windows x64, Python 3.12 and [uv](https://docs.astral.sh/uv/). Run these commands in PowerShell at the repository root. Quit any local build first.
 

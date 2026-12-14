@@ -18,6 +18,18 @@ WINDOWS = (WORKFLOWS / "windows.yml").read_text(encoding="utf-8")
 COMMIT = "e8" * 20
 
 
+def test_direct_main_push_runs_all_windows_checks():
+    assert "  push:\n    branches: [main]" in WINDOWS
+    steps = WINDOWS.split("\n      - ")[1:]
+    for setup in ("uses: astral-sh/setup-uv@", "run: uv sync --locked"):
+        step = next(s for s in steps if s.startswith(setup))
+        assert "\n        if:" not in step
+    for command in ("ruff check", "ruff format --check", "pytest -q"):
+        step = next(s for s in steps if s.startswith(f"run: uv run --locked {command}"))
+        assert step.splitlines()[1].strip() == "if: github.event_name == 'push'"
+    assert "pull-requests:" not in WINDOWS + RELEASE
+
+
 def test_only_successful_manual_main_builds_can_publish():
     before, publish = RELEASE.split("\n  publish:\n")
     assert "workflow_dispatch:" in before
@@ -43,10 +55,20 @@ def test_only_successful_manual_main_builds_can_publish():
 
 
 @pytest.mark.parametrize(
-    ("changes", "files"),
-    [("", ""), ("true", "false"), ("false", "true"), ("invalid", "true"), ("true", "true")],
+    ("changes", "files", "conclusion"),
+    [
+        ("", "", "success"),
+        ("true", "false", "success"),
+        ("false", "true", "success"),
+        ("invalid", "true", "success"),
+        ("true", "true", ""),
+        ("true", "true", "failure"),
+        ("true", "true", "success"),
+    ],
 )
-def test_actions_rejects_an_incomplete_checklist_before_building(tmp_path, changes, files):
+def test_release_requires_both_reviews_and_a_passing_main_push(
+    tmp_path, changes, files, conclusion
+):
     shell = shutil.which("pwsh") or shutil.which("powershell")
     validation = WINDOWS.split("id: version", 1)[1].split("        run: |\n", 1)[1]
     validation = validation.split("\n      - uses:", 1)[0]
@@ -57,8 +79,10 @@ def test_actions_rejects_an_incomplete_checklist_before_building(tmp_path, chang
     function gh {
         $global:LASTEXITCODE = 0
         if ($args[1] -like '*/windows.yml/runs*') {
-            if ($args[1] -notlike "*head_sha=$env:GITHUB_SHA&*") { throw 'Wrong commit' }
-            return 'success'
+            if ($args[1] -notlike "*branch=main&event=push&head_sha=$env:GITHUB_SHA&*") {
+                throw 'Expected a main push for the exact release commit.'
+            }
+            return $env:CONCLUSION
         }
         'v1.9.9'
     }
@@ -74,6 +98,7 @@ def test_actions_rejects_an_incomplete_checklist_before_building(tmp_path, chang
         GITHUB_OUTPUT=str(output),
         REVIEWED_CHANGES=changes,
         REVIEWED_FILES=files,
+        CONCLUSION=conclusion,
     )
     run = subprocess.run(
         [shell, "-NoProfile", "-NonInteractive", "-Command", script],
@@ -83,7 +108,7 @@ def test_actions_rejects_an_incomplete_checklist_before_building(tmp_path, chang
         timeout=15,
         check=False,
     )
-    ready = changes == files == "true"
+    ready = changes == files == "true" and conclusion == "success"
     assert (run.returncode == 0) == ready, run.stderr
     assert output.exists() == ready
     assert (b"::warning::Review" in run.stdout) == (changes != "true")
