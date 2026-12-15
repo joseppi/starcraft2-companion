@@ -122,7 +122,7 @@ def put(conn, **values):
 
 
 class Service:
-    def __init__(self, path, icons="", *, starters=()):
+    def __init__(self, path, icons="", *, starters=(), on_create=None):
         self.folder = Path(path).parent
         self.menu_check = MenuCheck(self.folder)
         migrate(Path(path), LIBRARY_MIGRATIONS, self.folder / "backups")
@@ -133,21 +133,27 @@ class Service:
         self.manual_id = 0
         with self.engine.begin() as conn:
             cfg = dict(conn.execute(select(prefs)).all())
+            self.new_profile = not cfg
             personal = self.folder / "icons"
             saved_pack = personal.is_dir() and any(personal.glob("*.png"))
-            if not cfg:
+            if self.new_profile:
+                if conn.execute(select(library.c.id).limit(1)).first():
+                    raise ValueError("Incomplete library preferences.")
                 key = conn.execute(
                     library.insert().values(data=seed().model_dump_json())
                 ).inserted_primary_key[0]
                 for build in starters:
                     conn.execute(library.insert().values(data=build.model_dump_json()))
+                # If preparation fails the seed rolls back and the next open retries.
+                if on_create is not None:
+                    on_create()
                 defaults = Settings(icons=str(personal) if saved_pack else icons)
                 put(
                     conn,
                     selected=key,
                     active=key,
                     settings=defaults.model_dump_json(),
-                    map_presets=Presets().model_dump_json(),
+                    map_presets=Presets(lists={ALL_MAPS: {DEFAULT: [key]}}).model_dump_json(),
                 )
                 cfg = dict(conn.execute(select(prefs)).all())
             self.selected = int(cfg["selected"])

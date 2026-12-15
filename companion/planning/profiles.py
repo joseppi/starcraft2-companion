@@ -14,6 +14,11 @@ class PracticeTarget(NamedTuple):
     evidence: str
 
 
+# The older timing sheet reverses the Factory and Orbital Command starts.
+# Both cue orders share the same verified recording and practice milestones.
+TANK_DROP_SHEET = "a6ecc4386a831c49fbb30af103fd0e245d43ac4817a95d04fb0e7e8b44d1ad15"
+TANK_DROP = "4b431bc47bacd0cb38ad02d7e153848bea79d6d790146743fa44a28d333c82dc"
+
 PROFILES = {
     "18a6290bae1582031027fdd8ab411bb99477f9a7a6bb50c191a5d05452dcedd0": (
         "26863f8f980a675e560468c1e1fc1b454e973607378ebc75152c624dfe3e1c14",
@@ -249,7 +254,7 @@ PROFILES = {
             (10144, "Third CC online", "Third Command Center completed."),
         ),
     ),
-    "a6ecc4386a831c49fbb30af103fd0e245d43ac4817a95d04fb0e7e8b44d1ad15": (
+    TANK_DROP_SHEET: (
         "e162007409569b33278f3c39000cfce39e044fc7e490ef821746d9daf007cf4c",
         1,
         (
@@ -389,8 +394,11 @@ PROFILES = {
     ),
 }
 
+PROFILES[TANK_DROP] = PROFILES[TANK_DROP_SHEET]
+
 # Apply the reviewed name and practice cutoff only to an exact raw replay import.
 REPLAY_DEFAULTS = {
+    TANK_DROP: ("One-Base Tank Drop", 268),
     "75d4120da4c4b0cb16d30fb02dc63f52e87e2471745b3aed8d0a9cf225a43735": (
         "Widow Mine Drop into 3 CC (Vindicta)",
         360,

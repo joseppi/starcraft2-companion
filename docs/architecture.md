@@ -23,7 +23,7 @@ flowchart LR
 ## From double-click to the first cue
 
 1. [launch.pyw](../launch.pyw) starts [app.py](../companion/app.py). Qt resolves a profile folder and takes a per-profile lock. A second launch brings the existing window forward.
-2. The app checks both database schema versions before opening the library. [Service](../companion/service.py) loads saved builds and preferences. A brand new profile gets ByuN vs Dark plus five [reviewed openings](../companion/starters.json). The ByuN opening is selected and armed. Existing profiles keep their own library, including an intentionally empty one.
+2. The app checks both database schema versions before opening the library. [Service](../companion/service.py) loads saved builds and preferences. A new profile gets ByuN vs Dark alone, selected, armed and assigned to **All maps → Default**. The Getting Started panel stores visibility, width and progress separately in `windows.ini`. Existing profiles keep their own library, including an intentionally empty one.
 3. [Window](../companion/window.py) owns the library, preview and floating overlay. A Qt timer asks the service for clock state. [Timeline](../companion/timeline.py) paints the visible icons using a precomputed layout and the current time. No HTTP request runs in that paint loop.
 4. [Poller](../companion/session.py) runs on a separate thread. It reads SC2's local game and UI clocks. Manual practice uses a monotonic timer. Starting manual practice pauses polling and keeps the automatic selection for later.
 5. The optional [local API](api.md) shares the same service instance. The UI calls that instance directly. A reentrant lock protects shared state across Qt, polling and API threads. Quitting from the tray closes the server and releases the profile lock.
@@ -32,7 +32,7 @@ flowchart LR
 
 A saved build is a validated [Pydantic model](../companion/model.py) serialized as JSON in one SQLite row. Think of the in-memory library as a dictionary keyed by integer IDs. The full **personal library** stays in RAM while the process runs. This includes any replay tracks explicitly saved with those builds. A save commits its SQLite transaction before updating the dictionary.
 
-The much larger **Discover catalogue** is loaded on demand. [ReplayStore](../companion/replay_store.py) separates searchable columns in `openings` from JSON payloads in `timelines`. Searches page through up to 100 summaries. Selecting a result loads its timeline. Browsing 500 results therefore does not require decoding 500 full replays. Rebuilding an event streams candidates into a single transaction. Readers can continue using the previous version until the replacement commits.
+On first run, the bundled **Discovery catalogue** populates 1,169 openings after a SHA-256 integrity check. Existing profiles keep their catalogues. Requesting the Tank Drop shortcut can add missing groups without replacing local events, legacy JSON or saved video links. [ReplayStore](../companion/replay_store.py) separates searchable columns in `openings` from JSON payloads in `timelines`. Searches page through up to 100 summaries. Selecting a result loads its timeline. Browsing 500 results therefore does not require decoding 500 full replays. Rebuilding an event streams candidates into a single transaction. Readers can continue using the previous version until the replacement commits.
 
 | Location | Role |
 | --- | --- |
@@ -83,7 +83,7 @@ A failed step leaves the previous schema and data intact. A newer schema blocks 
 
 Library v3 and catalog v6 reserve producer rows in existing replay tracks. New imports retain creator tags while decoding each game and store chronological completions, deaths, upgrades, flights and add-on changes against the physical producer. The preview first uses matching embedded data or the reviewed recordings. An older tournament entry can recover its rows in memory on a worker thread from a hash-verified local game. A stale response is ignored when the selection changes. Opening a preview never triggers a network request.
 
-Only new profiles receive the starter collection automatically. On an existing profile, **Settings → App & updates** offers any missing starters. Applying the change inserts those openings and the new preferences together. The existing selection and armed opening are preserved. An empty library selects the first new opening and leaves automatic practice off.
+**Settings → App & updates** offers any missing [starter openings](../companion/starters.json) on both new and existing profiles. Applying the change inserts those openings and the new preferences together. The existing selection and armed opening are preserved. An empty library selects the first new opening and leaves automatic practice off.
 
 For recovery, first quit the application and copy the entire profile, including any SQLite sidecar files. Restore a verified backup into a **separate** test profile under its original filename. Use a matching app version and check the library before adopting that profile.
 

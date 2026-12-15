@@ -111,8 +111,8 @@ def test_banshee_harass_and_pressure_are_independent_targets(monkeypatch, app):
 
 
 def test_library_profiles():
-    assert len(PROFILES) == 24
-    assert sum(bool(sha) for sha, _, _ in PROFILES.values()) == 20
+    assert len(PROFILES) == 25
+    assert len({(sha, pid) for sha, pid, _ in PROFILES.values() if sha}) == 20
     for sha, player, marks in PROFILES.values():
         assert bool(sha) == bool(player)
         assert all(t > 0 and label and evidence for t, label, evidence in marks)

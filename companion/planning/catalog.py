@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from .army import ARMY, composition
 from .benchmarks import fingerprint, milestones, observed
 from .counts import counts_for
+from .profiles import TANK_DROP, TANK_DROP_SHEET
 from .reference import is_game5
 from .spec import LOOPS
 
@@ -104,7 +105,7 @@ CATALOG = {
         "Cloaked Banshee → Tank",
         "Harass",
     ),
-    "a6ecc4386a831c49fbb30af103fd0e245d43ac4817a95d04fb0e7e8b44d1ad15": (
+    TANK_DROP_SHEET: (
         "One-Base Tank Drop",
         "4 Marines + 1 Tank drop",
         "Pressure",
@@ -125,6 +126,7 @@ CATALOG = {
         "Standard",
     ),
 }
+CATALOG[TANK_DROP] = CATALOG[TANK_DROP_SHEET]
 
 
 def reviewed(build, key=None):

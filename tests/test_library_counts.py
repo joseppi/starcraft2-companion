@@ -11,6 +11,7 @@ from tools.export_counts import extract
 
 def test_tournament_armies_exist_at_gold_and_fit_practice_window():
     expected = {
+        "One-Base Tank Drop": {"Marine": 5, "Siege Tank": 1, "Medivac": 1},
         "3 Rax - Stim +1 (Nicoract)": {"Marine": 13, "Marauder": 6},
         "Proxy Marauder (ByuN)": {"Marine": 3, "Marauder": 2},
         "Clem - Hellion Liberator": {"Hellion": 6, "Liberator": 1},

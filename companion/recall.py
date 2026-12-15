@@ -146,6 +146,7 @@ class Choices(QScrollArea):
 
 class RecallDrill(QWidget):
     closed = Signal(object)
+    finished = Signal()
 
     def __init__(self, cues, pack):
         from .widgets import box, button, label, row
@@ -229,6 +230,8 @@ class RecallDrill(QWidget):
             )
             self.history.reveal(session.index - 1)
         self.refresh()
+        if session.finished:
+            self.finished.emit()
 
     def refresh(self):
         session = self.session

@@ -19,6 +19,7 @@
 !/companion/**/
 !/companion/**/*.py
 !/companion/starters.json
+!/companion/openings.jsonl.gz
 !/companion/loading-space.png
 !/companion/loading-arena.png
 !/companion/loading-portraits.png

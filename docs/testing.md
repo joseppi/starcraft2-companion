@@ -30,7 +30,7 @@ Run `uv run --locked python -m tools.planner_check` for the offline reconstructi
 
 ## Public screenshots
 
-Extract a release ZIP outside the checkout. Run its executable with `--smoke` and an empty output folder. Use a standard display scale and leave the optional environment variables unset. Check that the library shows the six bundled openings with original pictograms. Copy `library.png`, `benchmark.png` and `overlay-example.png` to `docs/images/` as `library.png`, `visualizer.png` and `overlay.png` respectively. Do not use a personal profile or external icon pack.
+Extract a release ZIP outside the checkout. Run its executable with `--smoke` and an empty output folder. Use a standard display scale and leave the optional environment variables unset. Check for ByuN as the only opening, the Getting Started panel and the original pictograms. Check that the guide can find One-Base Tank Drop offline, then add it without changing the active opening until **Use this Build Order** is chosen. Copy `library.png`, `benchmark.png` and `overlay-example.png` to `docs/images/` as `library.png`, `visualizer.png` and `overlay.png` respectively. Do not use a personal profile or external icon pack.
 
 ## Clock accuracy
 

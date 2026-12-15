@@ -6,7 +6,7 @@ from zipfile import ZipFile
 import pytest
 from PySide6.QtGui import QColor, QImage
 
-from companion.app import unsaved
+from companion.app import open_profile, unsaved
 from companion.dialogs import Preferences
 from companion.discovery import EVENTS
 from companion.model import STRUCTURES, seed
@@ -100,17 +100,17 @@ def test_readable_builtins_and_individual_external_overrides(app, tmp_path):
 
 
 def test_first_launch_distinguishes_selected_and_armed(app, tmp_path):
-    service = Service(tmp_path / "library.sqlite", starters=starter_openings())
+    service = open_profile(tmp_path)
     window = Window(service, False)
     try:
         window.show()
         app.processEvents()
-        assert window.list.count() == 6
+        assert window.list.count() == 1 and window.guide.panel.isVisible()
         assert window.settings.isVisible() and not hasattr(window, "test_overlay")
         assert not window.warning.isVisible()
         assert VERSION in window.windowTitle()
-        assert window.activate.text() == "Use this Build Order"
-        service.choose(2)
+        assert window.activate.text() == "Using as default"
+        service.save(next(starter_openings()))
         window.tick()
         assert service.active == 1
         assert window.activate.text() == "Use this Build Order"
@@ -120,7 +120,9 @@ def test_first_launch_distinguishes_selected_and_armed(app, tmp_path):
         assert window.activate.text() == "Using as default"
         window.discover_tab.click()
         app.processEvents()
-        assert window.discover.event_picker.currentData() == "hsc28"
+        assert window.discover.event_picker.currentData() is None
+        assert window.discover.rows and not window.discover.fetch.isVisible()
+        window.discover.event_picker.setCurrentIndex(window.discover.event_picker.findData("hsc28"))
         assert window.discover.fetch.isVisible() and window.discover.fetch.isEnabled()
         assert not (tmp_path / "discover" / "files").exists()
     finally:

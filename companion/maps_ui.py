@@ -414,6 +414,7 @@ class Maps(QWidget):
                 keys.insert(len(keys) if at is None else at, key)
                 cfg.replace(arena, target, keys)
             s.set_presets(cfg)
+        self.host.guide.check_matchups()
         self.refresh()
         if target:
             view = self.lists[target]
@@ -438,6 +439,7 @@ class Maps(QWidget):
         elif self.service.selected:
             defaults = self.service.presets.entries(ALL_MAPS, DEFAULT)
             self.service.enable_practice(defaults[0] if defaults else self.service.selected)
+            self.host.guide.check_matchups()
             self.host.tick()
         self.refresh()
 

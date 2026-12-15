@@ -25,10 +25,11 @@ TOURNAMENTS = {
 
 
 def sources(event, build):
-    page, listing = TOURNAMENTS[event]
-    yield "Liquipedia", f"https://liquipedia.net/starcraft2/{page}#VODs"
-    if listing:
-        yield "SC2Links", f"https://www.sc2links.com/tournament/?t_id={listing}"
+    if event in TOURNAMENTS:
+        page, listing = TOURNAMENTS[event]
+        yield "Liquipedia", f"https://liquipedia.net/starcraft2/{page}#VODs"
+        if listing:
+            yield "SC2Links", f"https://www.sc2links.com/tournament/?t_id={listing}"
     tournament = build.creator.replace(" · ", " ")
     if event == "hangzhou26":
         tournament = "Thunderfire All-Star 2025"

@@ -26,10 +26,9 @@ from .loading_preview import LoadingPreview
 from .maps import ALL_MAPS, DEFAULT
 from .migrations import preflight
 from .model import BYUN, Build, stamp
-from .replay_store import CATALOG_MIGRATIONS
+from .replay_store import CATALOG_MIGRATIONS, ReplayStore
 from .service import LIBRARY_MIGRATIONS, Service
 from .session import Poller
-from .starters import starter_openings
 from .window import Window
 
 
@@ -70,6 +69,8 @@ def unsaved(dialog):
                 or dialog.auto_updates.isChecked() != dialog.host.updates.automatic
                 or dialog.menu_test.isChecked() != dialog.was_enabled
                 or dialog.add_starters.isChecked()
+                or dialog.show_guide.isChecked() != dialog.host.guide.enabled
+                or dialog.reset_guide.isChecked()
             )
         except ValueError:
             return True
@@ -211,8 +212,11 @@ def smoke(app, window, api, token, output):
         assert client.get("/session").status_code == 401
         client.headers.update({"Authorization": "Bearer " + token})
         builds = client.get("/builds").raise_for_status().json()
-        assert len(builds) == 6 and len(builds[0]["cues"]) == 21
+        assert len(builds) == 1 and len(builds[0]["cues"]) == 21
         assert window.service.selected == window.service.active == 1
+        assert window.service.presets.lists == {ALL_MAPS: {DEFAULT: [1]}}
+        if not os.getenv("SC2_SMOKE_DISCOVER"):
+            assert ReplayStore(window.service.folder / "discover").page().total == 1169
         assert not window.updates.busy
         reference = window.service.get(1)
         if os.getenv("SC2_SMOKE_ICONS") == "1":
@@ -297,6 +301,7 @@ def smoke(app, window, api, token, output):
         # A reproducible full library view for the public screenshots, regardless of desktop size.
         window.resize(1280, 1000)
         app.processEvents()
+        assert window.guide.panel.isVisible() and window.guide.enabled
         window.goal.click()
         assert window.preview.production.alive["Marine"] == 16
         assert window.preview.production.alive["Medivac"] == 2
@@ -315,6 +320,7 @@ def smoke(app, window, api, token, output):
             else:
                 drill.choices.buttons[cue.label].click()
         assert drill.session.finished and set(drill.session.misses) == {0}
+        assert "drill" in window.guide.done
         drill.exit.click()
         app.processEvents()
         assert window.preview.slider.value() == 273527
@@ -336,6 +342,7 @@ def smoke(app, window, api, token, output):
         app.processEvents()
         picker = window.match_overlay.preview
         assert picker.isVisible() and picker.list.count() == 1
+        assert "picker" in window.guide.done
         assert window.match_overlay.scene.sample.name == reference.name
         scene = window.match_overlay.scene
         assert (
@@ -406,14 +413,44 @@ def smoke(app, window, api, token, output):
             assert window.overlay.grab().save(str(output / (name + ".png")))
         window.control("toggle")
         assert client.get("/session").json()["status"] == "Paused"
+        if not dataset:
+            window.control("auto")
+            window.show()
+            app.processEvents()
+            window.show_discover(find_tank=True)
+            page = window.discover
+            assert page.list.count() == 1 and page.current is None
+            page.list.setCurrentRow(0)
+            assert page.add.text() == "Add to Library" and "find" not in window.guide.done
+            page.add.click()
+            assert window.service.active == 1 and "find" in window.guide.done
+            assert window.guide.shortcuts["default"].isEnabled()
+            window.activate.click()
+            assert "default" in window.guide.done and maps.isVisible()
+            assert window.service.presets.entries(ALL_MAPS, DEFAULT) == [window.service.selected, 1]
+            app.processEvents()
+            maps.finish_transfer()
+            window.hide()
     (output / "result.txt").write_text("PASS")
 
 
-def run(app, folder, output=None):
+def open_profile(folder, *, preload=True):
+    """Check both schemas before changing either database."""
     folder.mkdir(exist_ok=True, parents=True)
-    preflight(folder / "library.sqlite", len(LIBRARY_MIGRATIONS))
-    preflight(folder / "discover" / "catalog.sqlite", len(CATALOG_MIGRATIONS))
-    service = Service(folder / "library.sqlite", icon_folder(), starters=starter_openings())
+    library = folder / "library.sqlite"
+    discover = folder / "discover"
+    preflight(library, len(LIBRARY_MIGRATIONS))
+    preflight(discover / "catalog.sqlite", len(CATALOG_MIGRATIONS))
+
+    def prepare_discover():
+        ReplayStore(discover).install_bundled()
+
+    return Service(library, icon_folder(), on_create=prepare_discover if preload else None)
+
+
+def run(app, folder, output=None):
+    # A legacy catalog supplied for the smoke test must be exercised on its own.
+    service = open_profile(folder, preload=not (output and os.getenv("SC2_SMOKE_DISCOVER")))
     window = Window(service, native=output is None)
     poller = Poller(service)
     api = None

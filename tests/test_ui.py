@@ -1,8 +1,9 @@
 from time import monotonic, sleep
+from unittest.mock import Mock
 
 import pytest
-from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtCore import QRect, QSize, Qt
+from PySide6.QtGui import QColor, QImage, QScreen
 
 from companion.dialogs import ImportDialog, Preferences, Review
 from companion.imports import paste
@@ -222,6 +223,41 @@ def test_async_import(window, app):
         app.processEvents()
         sleep(0.01)
     assert dlg.choices[0].visible[0].structure == "Barracks"
+
+
+@pytest.mark.parametrize(
+    "area, expected, sidebar",
+    [
+        ((1280, 672), (1250, 624), 326),
+        ((1366, 720), (1320, 672), 326),
+        ((1536, 816), (1320, 742), 326),
+        ((1920, 1032), (1632, 877), 326),
+        ((2560, 1392), (2176, 1183), 454),
+        ((3072, 1680), (2611, 1428), 470),
+        ((3840, 2112), (3264, 1795), 470),
+    ],
+)
+def test_first_run_layout(app, service, monkeypatch, area, expected, sidebar):
+    monkeypatch.setattr(QScreen, "availableSize", lambda _: QSize(*area))
+    monkeypatch.setattr(QScreen, "availableGeometry", lambda _: QRect(0, 0, *area))
+    monkeypatch.setattr("companion.window.Hotkeys", Mock())
+    monkeypatch.setattr("companion.window.find_game", lambda: None)
+    monkeypatch.setattr("companion.window.QSystemTrayIcon.isSystemTrayAvailable", lambda: False)
+    w = Window(service)
+    try:
+        w.show()
+        app.processEvents()
+        assert w.size() == QSize(*expected)
+        assert w.guide.panel.isVisible() and w.guide.panel.width() == 280
+        assert w.library.sizes()[0] == sidebar
+        assert w.preview.splitter.preferred == [45, 55]
+        assert w.preview.lower.preferred == [36, 64]
+        assert w.preview.left.preferred == [69, 31]
+        assert w.settings.font().pixelSize() == 14
+    finally:
+        w.shutdown()
+        w.close()
+        w.deleteLater()
 
 
 def test_settings(window, service):

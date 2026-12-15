@@ -18,12 +18,14 @@ from PySide6.QtWidgets import (
 from .dialogs import ImportDialog, Preferences, Review
 from .discover_ui import Discover
 from .geometry import WindowGeometry
+from .getting_started import GettingStarted, GuideCue, is_tank_drop
 from .macro import MacroPanel
 from .maps import ALL_MAPS, DEFAULT
 from .maps_ui import Maps
 from .match_ui import MatchOverlay
 from .model import MATCHES, stamp
 from .planning.catalog import TAGS, opening, presentation
+from .replay_store import REVIEWED_NAME
 from .sidebar import OpeningList, OpeningTitle, SidebarSplit, build_subtitle, build_summary
 from .timeline import Pack, Timeline, emblem, placement
 from .updates import Updates
@@ -87,29 +89,32 @@ class Window(QWidget):
         self.discover = None
         self.maps = None
         self.nav = QButtonGroup(self)
+        self.discover_tab = button("Discovery", self.show_discover)
         self.library_tab = button("Library", self.show_library)
-        self.discover_tab = button("Discover", self.show_discover)
         self.maps_tab = button("Game Plan", self.show_maps)
         for tab in (self.library_tab, self.discover_tab, self.maps_tab):
             tab.setCheckable(True)
             self.nav.addButton(tab)
         self.library_tab.setChecked(True)
+        self.guide = GettingStarted(service)
+        self.guide.shortcut_requested.connect(self.guide_shortcut)
         self.import_button = button("+  Import opening", self.import_build)
-        root.addLayout(
-            row(
-                logo,
-                label("SC2 Companion", "brand"),
-                6,
-                self.discover_tab,
-                label("›", "hint"),
-                self.library_tab,
-                label("›", "hint"),
-                self.maps_tab,
-                None,
-                self.import_button,
-                self.settings,
-            )
+        self.brand = label("SC2 Companion", "brand")
+        self.header = row(
+            logo,
+            self.brand,
+            6,
+            self.discover_tab,
+            label("›", "hint"),
+            self.library_tab,
+            label("›", "hint"),
+            self.maps_tab,
+            None,
+            self.import_button,
+            self.guide.toggle,
+            self.settings,
         )
+        root.addLayout(self.header)
         self.update_bar, update_layout = card(6, 0)
         self.update_title = label("", "good")
         update_layout.addLayout(
@@ -225,7 +230,9 @@ class Window(QWidget):
         self.library = SidebarSplit(
             service.folder, "library", sidebar, self.detail, self.empty, heading
         )
-        root.addWidget(self.library, 1)
+        root.addWidget(self.guide, 1)
+        self.guide.pages.addWidget(self.library)
+        self.preview.drill_finished.connect(lambda: self.guide.complete("drill"))
         self.search.textChanged.connect(self.populate)
         self.filter.currentIndexChanged.connect(self.populate)
         self.list.currentItemChanged.connect(self.select)
@@ -243,7 +250,8 @@ class Window(QWidget):
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
         self.tick()
-        self.geometry_memory = WindowGeometry(self, "library", QSize(1020, 742))
+        width = 1320 if self.guide.enabled else 1020
+        self.geometry_memory = WindowGeometry(self, "library", QSize(width, 742))
 
     def defer_update(self):
         self.updates.dismissed = True
@@ -265,14 +273,17 @@ class Window(QWidget):
             )
         )
 
-    def show_discover(self):
+    def show_discover(self, *, find_tank=False):
         self.hide_maps()
         try:
             if self.discover is None:
                 self.discover = Discover(self)
-                self.layout().addWidget(self.discover, 1)
-            else:
+                self.guide.pages.addWidget(self.discover)
+                self.discover.preview.drill_finished.connect(lambda: self.guide.complete("drill"))
+            elif not find_tank:
                 self.discover.populate()
+            if find_tank:
+                self.discover.find_tank_drop()
         except (OSError, sqlite3.Error, ValueError):
             self.show_library()
             QMessageBox.warning(
@@ -287,6 +298,14 @@ class Window(QWidget):
         self.library.hide()
         self.import_button.hide()
         self.discover.show()
+        if find_tank:
+            self.discover.highlight_result()
+        elif (
+            self.discover.current
+            and self.discover.current.creator != REVIEWED_NAME
+            and not self.discover.preview.isHidden()
+        ):
+            self.guide.complete("discover")
 
     def show_library(self):
         self.hide_maps()
@@ -301,7 +320,7 @@ class Window(QWidget):
             self.discover.hide()
         if self.maps is None:
             self.maps = Maps(self)
-            self.layout().addWidget(self.maps, 1)
+            self.guide.pages.addWidget(self.maps)
         else:
             self.maps.refresh()
         self.maps_tab.setChecked(True)
@@ -314,8 +333,18 @@ class Window(QWidget):
             self.maps.hide()
         self.match_overlay.stop_test()
 
+    def fit_header(self):
+        # Keep Settings and Getting Started readable at the largest desktop text size.
+        width = self.width()
+        scale = max(0, self.font().pixelSize() * 100 // 14 - 100)
+        compact = width < 925 + scale * 5
+        self.brand.setVisible(width >= 1080 + scale * 7)
+        self.header.setSpacing(4 if compact else 10)
+        self.import_button.setText("+ Import" if compact else "+  Import opening")
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        self.fit_header()
         # Spend extra height on margins gradually so enlarging the window
         # never hides the unit cards at a single padding breakpoint.
         space = max(0, min(1, (self.height() - 705) / 120))
@@ -387,10 +416,10 @@ class Window(QWidget):
         if self.keys:
             self.keys.clear()
 
-    def reset_filter(self):
+    def reset_filter(self, query=""):
         for chip in self.tag_filters.values():
             chip.setChecked(False)
-        self.search.clear()
+        self.search.setText(query)
         self.filter.setCurrentIndex(0)
         self.star.setChecked(False)
         self.populate()
@@ -474,6 +503,7 @@ class Window(QWidget):
     def refresh(self):
         s = self.service
         self.populate()
+        self.guide.update_use()
         if self.maps and self.maps.isVisible() and self.maps.revision != s.revision:
             self.maps.refresh()
         self.last_revision = s.revision
@@ -500,6 +530,8 @@ class Window(QWidget):
         )
         self.meta.setToolTip(self.meta.text())
         previous = getattr(self, "preview_key", None)
+        if previous != s.selected:
+            GuideCue.clear(self)
         self.preview_key = s.selected
         position = self.preview.slider.value() / 1000 if previous == s.selected else b.visible[0].at
         signature = (
@@ -716,6 +748,19 @@ class Window(QWidget):
                     self.overlay.seek(elapsed)
                 if not self.overlay.isVisible():
                     self.overlay.show()
+                if (
+                    not trial
+                    and not manual
+                    and status == "In game"
+                    and self.native
+                    and self.game
+                    and self.overlay.isVisible()
+                    and self.guide.enabled
+                    and "match" not in self.guide.done
+                ):
+                    with s.lock:
+                        if is_tank_drop(s.builds.get(i)):
+                            self.guide.complete("match")
                 if trial:
                     if trial.backdrop and trial.backdrop.isVisible():
                         trial.backdrop.arrange(self.target)
@@ -733,7 +778,10 @@ class Window(QWidget):
             return
         s = self.service
         try:
+            was_practicing = s.clock.manual and s.clock.status in ("Running", "Paused", "Complete")
             s.control(action)
+            if action == "reset" and was_practicing:
+                self.guide.complete("practice")
             self.tick()
         except KeyError:
             self.restore()
@@ -743,6 +791,9 @@ class Window(QWidget):
         old = self.service.presets.entries(ALL_MAPS, DEFAULT)[:1]
         try:
             self.service.use_default(key)
+            if is_tank_drop(self.service.get(key)):
+                self.guide.complete("default")
+            self.guide.check_matchups()
         except KeyError:
             self.tick()
             return
@@ -785,8 +836,62 @@ class Window(QWidget):
         except KeyError:
             return
 
-    def preferences(self):
+    def guide_shortcut(self, key):
+        source = self.guide.shortcuts[key]
+        target = {"find": self.discover_tab, "default": self.library_tab}.get(key, self.settings)
+        if target.isChecked() or (key == "default" and self.guide.tank_selected):
+            self.follow_shortcut(key)
+            return
+        cue = GuideCue(target, source, spotlight=False)
+        self.nav.buttonClicked.connect(cue.cancel)
+        cue.animation.finished.connect(lambda: self.follow_shortcut(key))
+        cue.start()
+
+    def follow_shortcut(self, key):
+        if self.closing or not self.guide.panel.isVisible() or QApplication.activeModalWidget():
+            return
+        if key in ("find", "default") and self.guide.compact:
+            self.guide.drawer_open = False
+            self.guide.fit()
+        if key == "find":
+            self.show_discover(find_tank=True)
+        elif key == "default":
+            self.show_library()
+            self.show_tank_drop()
+        else:
+            self.preferences(key)
+
+    def show_tank_drop(self):
+        self.tick()
+        if self.guide.tank_selected:
+            target = self.preview.drill.exit if self.preview.drill else self.activate
+            target.setFocus(Qt.ShortcutFocusReason)
+            source = self.guide.shortcuts["default"] if target is self.activate else None
+            cue = GuideCue(target, source)
+            self.list.currentRowChanged.connect(cue.cancel)
+            cue.start()
+            return
+        tank = self.guide.tank_drop
+        if not tank:
+            return
+        self.library.set_collapsed(False)
+        self.reset_filter(tank.name)
+        self.search.setFocus(Qt.ShortcutFocusReason)
+        for index in range(self.list.count()):
+            item = self.list.item(index)
+            if is_tank_drop(self.service.builds.get(item.data(Qt.UserRole))):
+                self.list.scrollToItem(item)
+                GuideCue(self.list, item=item).start()
+                return
+
+    def preferences(self, customize=None):
+        GuideCue.clear(self)
         dlg = Preferences(self)
+        if customize:
+            dlg.sections.setCurrentRow(0 if customize == "overlay" else 2)
+            target = dlg.test if customize == "overlay" else dlg.test_loading
+            target.setFocus(Qt.ShortcutFocusReason)
+            QTimer.singleShot(0, dlg, lambda: GuideCue(target).start())
         if self.keys:
             self.keys.clear()
         if not dlg.exec() and self.keys:

@@ -20,6 +20,7 @@ from tools.notices import ROOT, add_notices
 APP = "SC2Companion"
 EXE = APP + ".exe"
 LOADING_ART = ("loading-space.png", "loading-arena.png", "loading-portraits.png")
+APP_DATA = ("starters.json", "openings.jsonl.gz", *LOADING_ART)
 REQUIRED = {
     EXE,
     "LICENSE",
@@ -29,8 +30,7 @@ REQUIRED = {
     "licenses/GPL-3.0-only.txt",
     "_internal/python312.dll",
     "_internal/companion/version.txt",
-    "_internal/companion/starters.json",
-    *(f"_internal/companion/{filename}" for filename in LOADING_ART),
+    *(f"_internal/companion/{filename}" for filename in APP_DATA),
     *(f"icons/{filename}" for filename in ICON_FILES.values()),
 }
 
@@ -108,7 +108,7 @@ def freeze(stage, version):
             f"{stamp}:companion",
             *(
                 arg
-                for name in ("starters.json", *LOADING_ART)
+                for name in APP_DATA
                 for arg in ("--add-data", f"{ROOT / 'companion' / name}:companion")
             ),
             "--collect-data",

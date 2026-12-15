@@ -8,6 +8,14 @@ The close button hides the app if a system tray is available. Click the tray ico
 
 **Ctrl+R** restarts Companion while it has focus. It restores the current tab. In Library or a saved Review it restores the preview time. Save edits first. Companion asks before discarding drafts or interrupting practice. In this checkout the desktop build reloads the latest saved Python files using the project's existing virtual environment. A portable copy outside the checkout restarts its installed executable.
 
+## Getting Started
+
+Choose **Getting Started** next to **Settings** to reopen the checklist. Use **Settings → Getting Started** to turn it on or off, see the next step or reset progress. Choose **Apply** to save those changes. Hiding the panel keeps your progress and width. Drag the divider to resize it, double-click to restore its width or drag it to the right edge to hide it. In a narrow window the checklist opens over the current view.
+
+**Find One-Base Tank Drop** searches Discovery and shows a historical opening. Select the card and choose **Add to Library**. The build remains inactive until you choose **Use this Build Order**. Follow the yellow dot to the control, then put Tank Drop first in each matchup under **Game Plan → All maps**. The final first-match goal uses a regular SC2 match with the strip visible.
+
+## Overlay and automatic practice
+
 **Before your first match**, open **Settings → Customization → In-game overlay** and choose **Customize in-game overlay**. The timing strip and loading picker previews use the bundled ByuN opening, even with an empty Library. Settings stays above the moving ByuN sample, which starts at 2:03 and plays for 20 seconds. Selecting a layer keeps the desktop test running while you arrange it.
 
 - Click the timing strip or background. Drag inside the outline to move it, drag any corner to resize it proportionally, or double-click to reset that layer.
@@ -51,7 +59,7 @@ Automatic timing reads only the community `/game` and `/ui` endpoints on 127.0.0
 
 ## Recall the opening
 
-Select **Recall** beside the scrubber in **Library** or **Discover**. The timeline and counts disappear. You can practice a tournament opening before adding it to your library.
+Select **Recall** beside the scrubber in **Library** or **Discovery**. The timeline and counts disappear. You can practice a tournament opening before adding it to your library.
 
 1. Pick the enabled actions before the cutoff in order. Recall skips Reactors, Tech Labs and Orbital Command upgrades. They remain on the timeline and in the overlay. New Command Centers, repeated structures and research still count. A grouped ×3 Supply Depot takes three picks. Actions at exactly the same timestamp are accepted in either order.
 2. Pick the next icon from the same grid each time. The strip shows only steps you have already answered. There is no timer. A wrong pick leaves the step open. **Reveal** gives the answer and advances.

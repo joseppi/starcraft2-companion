@@ -1,9 +1,12 @@
 """SQLite storage for Discover. Each operation owns its thread-local connection."""
 
+import gzip
+import hashlib
 import json
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
+from pathlib import Path
 from statistics import median
 
 from .migrations import migrate
@@ -13,6 +16,10 @@ from .planning.catalog import TAGS, opening
 from .planning.spec import LOOPS
 from .vods import parse_video
 
+BUNDLED = Path(__file__).with_name("openings.jsonl.gz")
+BUNDLED_SHA256 = "0b4ee6c56c22c80fe3818bd4a82cd513b5fccbd6b45fb62307e5b4a1bc528836"
+REVIEWED = "reviewed"
+REVIEWED_NAME = "Reviewed openings"
 PAGE_SIZE = 100
 # The UI can select only these columns. Sort the index before applying LIMIT.
 SORTS = {
@@ -158,7 +165,7 @@ def cohort(b, card):
 def card_fields(b):
     t = b.track
     card = opening(b)
-    name = card.tournament_name(b.player)
+    name = b.name if b.creator == REVIEWED_NAME else card.tournament_name(b.player)
     text = " ".join(
         [
             name,
@@ -264,32 +271,65 @@ class ReplayStore:
                 errors.append(event.name)
         return errors
 
+    @staticmethod
+    def _insert(db, key, name, build):
+        if (
+            not observed(build)
+            or build.track.ready is None
+            or build.creator != name
+            or not build.visible
+            or build.team is None
+        ):
+            raise ValueError("Invalid catalog. Download the event again.")
+        cursor = db.execute(
+            """
+            INSERT OR REPLACE INTO openings
+            (event, origin, team, name, player, opponent, map_name, matchup, tag,
+             units, played, ready, disruption, compatible, cohort, search_text, version)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """,
+            index_values(key, build),
+        )
+        db.execute(
+            "INSERT INTO timelines VALUES (?,?)", (cursor.lastrowid, build.model_dump_json())
+        )
+
+    def install_bundled(self):
+        """Add missing groups atomically without replacing local events or VODs."""
+        from .discovery import EVENTS
+
+        names = {event.name: key for key, event in EVENTS.items()}
+        names[REVIEWED_NAME] = REVIEWED
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            known = {key for (key,) in db.execute("SELECT DISTINCT event FROM openings")}
+            # Keep legacy imports available to migrate() when Discover opens.
+            known.update(key for key in EVENTS if self.path.with_name(key + ".json").is_file())
+            missing = set(names.values()) - known
+            if not missing:
+                return
+            installed = set()
+            with BUNDLED.open("rb") as source:
+                if hashlib.file_digest(source, "sha256").hexdigest() != BUNDLED_SHA256:
+                    raise ValueError("Incomplete Discover catalog. Reinstall the application.")
+                source.seek(0)
+                with gzip.GzipFile(fileobj=source, mode="rb") as rows:
+                    for payload in rows:
+                        build = Build.model_validate_json(payload)
+                        key = names.get(build.creator)
+                        if key in missing:
+                            self._insert(db, key, build.creator, build)
+                            installed.add(key)
+            if installed != missing:
+                raise ValueError("Incomplete Discover catalog. Reinstall the application.")
+
     def replace(self, key, name, builds, check=lambda: None):
         """WAL readers see the previous event until the whole replacement commits."""
         with closing(self.connect()) as db, db:
             db.execute("DELETE FROM openings WHERE event=?", (key,))
             for b in builds:
                 check()
-                if (
-                    not observed(b)
-                    or b.track.ready is None
-                    or b.creator != name
-                    or not b.visible
-                    or b.team is None
-                ):
-                    raise ValueError("Invalid catalog. Download the event again.")
-                cursor = db.execute(
-                    """
-                    INSERT OR REPLACE INTO openings
-                    (event, origin, team, name, player, opponent, map_name, matchup, tag,
-                     units, played, ready, disruption, compatible, cohort, search_text, version)
-                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """,
-                    index_values(key, b),
-                )
-                db.execute(
-                    "INSERT INTO timelines VALUES (?,?)", (cursor.lastrowid, b.model_dump_json())
-                )
+                self._insert(db, key, name, b)
             count = db.execute("SELECT count(*) FROM openings WHERE event=?", (key,)).fetchone()[0]
             if not count:
                 raise ValueError("No matching professional Terran openings found.")
@@ -402,6 +442,8 @@ def patch_warning(build):
     if workers != 12:
         return f"{workers} starting SCVs recorded. Patch 5.0.17 starts with 12."
     version = build.version.split(".")[:3]
+    if build.creator == REVIEWED_NAME and version[:1] == ["4"]:
+        return f"Recorded on {build.version}. Timings may differ on 5.0.17."
     if version[:2] != ["5", "0"] or len(version) != 3 or not version[2].isdigit():
         return "Unverified replay patch."
     patch = int(version[2])

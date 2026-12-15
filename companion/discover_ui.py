@@ -1,6 +1,7 @@
 """Browse competitive openings independently of the active practice session."""
 
 import sqlite3
+from contextlib import ExitStack
 from math import ceil
 from threading import Event, Thread
 from zipfile import BadZipFile
@@ -16,10 +17,11 @@ from PySide6.QtWidgets import (
 
 from . import discovery
 from .dialogs import Review
+from .getting_started import TANK_NAME, GuideCue, is_tank_drop
 from .model import DensityError, layout, precise, stamp
 from .planning.catalog import TAGS, opening
 from .planning.spec import LOOPS
-from .replay_store import PAGE_SIZE, SORTS, ReplayStore, patch_warning
+from .replay_store import PAGE_SIZE, REVIEWED, REVIEWED_NAME, SORTS, ReplayStore, patch_warning
 from .sidebar import OpeningList, OpeningTitle, SidebarSplit
 from .vod_ui import VideoControls
 from .vods import DEFAULTS
@@ -49,6 +51,7 @@ class Discover(QWidget):
         self.offset = 0
         self.current_id = None
         self.current = None
+        self.guided_id = None
         self.cancel = None
         self.sidebar = QWidget()
         self.sidebar.setMinimumWidth(268)
@@ -56,7 +59,7 @@ class Discover(QWidget):
         self.total = label("", "hint")
         heading = row(label("TOURNAMENTS", "small"), None, self.total)
         left.addLayout(heading)
-        self.event_picker = combo(["All downloaded tournaments"])
+        self.event_picker = combo(["All openings"])
         self.event_picker.setAccessibleName("Tournament")
         self.event_picker.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.event_picker.view().setMinimumWidth(310)
@@ -153,12 +156,7 @@ class Discover(QWidget):
         self.progress.connect(self.status.setText)
         self.finished.connect(self.done)
         errors = self.store.migrate(discovery.EVENTS)
-        self.catalogs = self.store.events()
-        with QSignalBlocker(self.event_picker):
-            for key, event in discovery.EVENTS.items():
-                self.event_picker.addItem(
-                    event.name if key in self.catalogs else "↓  " + event.name, key
-                )
+        self.update_catalogs()
         if errors:
             self.status.setText("Download again · " + ", ".join(errors))
         if not self.catalogs and not errors:
@@ -166,31 +164,66 @@ class Discover(QWidget):
         else:
             self.change_event()
 
+    def update_catalogs(self):
+        self.catalogs = self.store.events()
+        with QSignalBlocker(self.event_picker):
+            self.event_picker.clear()
+            self.event_picker.addItem("All openings")
+            if REVIEWED in self.catalogs:
+                self.event_picker.addItem(REVIEWED_NAME, REVIEWED)
+            for key, event in discovery.EVENTS.items():
+                self.event_picker.addItem(
+                    event.name if key in self.catalogs else "↓  " + event.name, key
+                )
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.detail.layout().setSpacing(5 if self.height() < 660 else 10)
 
-    def reset(self):
-        for control in (self.matchup, self.strategy, self.event_picker):
-            control.setCurrentIndex(0)
-        self.search.clear()
-        self.clean.setChecked(True)
-        self.compatible.setChecked(True)
-        self.with_vod.setChecked(False)
+    def reset(self, *, find_tank=False):
+        filters = (self.matchup, self.strategy, self.event_picker)
+        with ExitStack() as stack:
+            for control in (*filters, self.search, self.clean, self.compatible, self.with_vod):
+                stack.enter_context(QSignalBlocker(control))
+            for control in filters:
+                control.setCurrentIndex(0)
+            self.search.setText(TANK_NAME if find_tank else "")
+            self.clean.setChecked(True)
+            # The reviewed Tank Drop predates the supported patch range. Keep its warning.
+            self.compatible.setChecked(not find_tank)
+            self.with_vod.setChecked(False)
+        self.change_event(0, find_tank=find_tank)
 
-    def change_event(self, index=None):
+    def find_tank_drop(self):
+        if REVIEWED not in self.catalogs:
+            # Existing profiles can opt into the guide without losing custom catalogs.
+            self.store.install_bundled()
+            self.update_catalogs()
+        self.splitter.set_collapsed(False)
+        self.reset(find_tank=True)
+
+    def highlight_result(self):
+        self.search.setFocus(Qt.ShortcutFocusReason)
+        if self.guided_id is not None:
+            index = next(i for i, row in enumerate(self.rows) if row.id == self.guided_id)
+            item = self.list.item(index)
+            self.list.scrollToItem(item)
+            GuideCue(self.list, item=item).start()
+
+    def change_event(self, index=None, *, find_tank=False):
         key = self.event_picker.currentData()
         if self.cancel is None:
             if index is not None:
                 self.status.clear()
-            self.fetch.setVisible(bool(key))
-            if key:
+            self.fetch.setVisible(key in discovery.EVENTS)
+            if key in discovery.EVENTS:
                 self.fetch.setText(
                     "Rebuild index"
                     if key in self.catalogs
                     else f"Get replays · {discovery.EVENTS[key].size}"
                 )
-        self.filter_changed()
+        self.offset = 0
+        self.populate(find_tank=find_tank)
 
     def filter_changed(self):
         self.offset = 0
@@ -226,7 +259,7 @@ class Discover(QWidget):
         self.populate()
         self.list.scrollToTop()
 
-    def populate(self):
+    def populate(self, *, find_tank=False):
         self.status.setVisible(bool(self.status.text()))
         key = self.event_picker.currentData()
         self.custom_vods = self.store.custom_vods()
@@ -253,12 +286,16 @@ class Discover(QWidget):
         self.previous.setEnabled(self.offset > 0)
         self.next_page.setEnabled(self.offset + PAGE_SIZE < page.matches)
         self.position.setText(f"{self.offset + 1}–{self.offset + len(self.rows)}")
-        selected = 0
+        self.guided_id = None
+        selected = -1 if find_tank else 0
         with QSignalBlocker(self.list):
             self.list.clear()
             for i, b in enumerate(self.rows):
-                if b.id == self.current_id:
+                if find_tank and b.event == REVIEWED and b.name == TANK_NAME:
+                    self.guided_id = b.id
+                if not find_tank and b.id == self.current_id:
                     selected = i
+                event = REVIEWED_NAME if b.event == REVIEWED else discovery.EVENTS[b.event].name
                 when = stamp(b.ready / LOOPS)
                 players = (
                     f"vs {b.opponent}"
@@ -282,13 +319,15 @@ class Discover(QWidget):
                     b.tag,
                     b.army,
                     note=(
-                        f"{discovery.EVENTS[b.event].name} · {b.played} · {b.version}\n"
+                        f"{b.player} vs {b.opponent} · {event} · {b.played} · {b.version}\n"
                         f"{b.map_name} · {b.disruption or 'No early loss flagged'}"
                         + (f"\n{video.platform} VOD · {video.clock}" if video else "")
                     ),
                 )
             self.list.setCurrentRow(selected if self.rows else -1)
-        if page.total and self.compatible.isChecked() and not page.compatible:
+        if self.guided_id is not None:
+            self.blank.setText("Select an opening to preview it.")
+        elif page.total and self.compatible.isChecked() and not page.compatible:
             self.blank.setText(
                 "These games use older rules. Uncheck Hide patch conflicts to see them."
             )
@@ -296,7 +335,7 @@ class Discover(QWidget):
             self.blank.setText("No matching recordings. Uncheck VOD to find or add a link.")
         elif page.total:
             self.blank.setText("No matching openings. Try another filter.")
-        elif key:
+        elif key in discovery.EVENTS:
             event = discovery.EVENTS[key]
             roster = "   ·   ".join(sorted(set(event.roster.values())))
             note = (
@@ -368,6 +407,8 @@ class Discover(QWidget):
                 ceil(ready / LOOPS * 1000) / 1000,
                 inspect_only=True,
             )
+            if self.isVisible() and b.creator != REVIEWED_NAME:
+                self.host.guide.complete("discover")
         except DensityError:
             self.preview.hide()
         try:
@@ -381,6 +422,9 @@ class Discover(QWidget):
             self.warning.show()
             if not self.existing():
                 self.add.setText("Review opening")
+        if row_id == self.guided_id and is_tank_drop(b):
+            self.add.setFocus(Qt.ShortcutFocusReason)
+            GuideCue(self.add).start()
 
     def existing(self):
         with self.service.lock:
@@ -397,25 +441,32 @@ class Discover(QWidget):
         b = self.current
         if not b:
             return
+        existing = self.existing()
+        reviewed = False
         try:
-            if key := self.existing():
-                self.service.choose(key)
+            if existing:
+                self.service.choose(existing)
             elif self.dense:
                 dlg = Review(self.host, [b])
                 accepted = dlg.exec()
                 dlg.deleteLater()
                 if not accepted:
                     return
-                if dlg.use_saved:
-                    self.host.reset_filter()
-                    return
+                reviewed = dlg.use_saved
             else:
                 self.service.save(b)
         except (ValueError, KeyError) as exc:
             self.warning.setText(str(exc))
             self.warning.show()
             return
-        self.host.show_library()
+        if is_tank_drop(b):
+            self.host.guide.complete("find")
+        elif not existing:
+            self.host.guide.complete("save")
+        if not reviewed:
+            self.host.show_library()
+        if self.guided_id == self.current_id:
+            self.reset()
         self.host.reset_filter()
         self.host.tick()
 
@@ -429,7 +480,7 @@ class Discover(QWidget):
             self.fetch.setEnabled(False)
             return
         key = self.event_picker.currentData()
-        if not key:
+        if key not in discovery.EVENTS:
             return
         self.event_picker.setEnabled(False)
         self.fetch.setText("Cancel")

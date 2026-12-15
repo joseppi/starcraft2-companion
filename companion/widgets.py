@@ -3,9 +3,10 @@ from math import ceil
 from threading import Thread
 from zipfile import BadZipFile
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
+from PySide6.QtCore import QRect, QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -56,7 +57,7 @@ QPushButton:hover,QPushButton#flat:hover,QComboBox:hover {background:#24374c;bor
 QPushButton#primary {background:#66e3c9;color:#09201e;border-color:#66e3c9;}
 QPushButton#primary:hover {background:#94f3dc;}
 QPushButton:checked {background:#1b403f;color:#83efd7;}
-QPushButton:disabled {background:#1b2532;color:#70839a;border-color:#263447;}
+QPushButton:disabled, QPushButton#primary:disabled {background:#1b2532;color:#70839a;border-color:#263447;}
 QPushButton:focus,QLineEdit:focus,QComboBox:focus,QPlainTextEdit:focus,QKeySequenceEdit:focus {border:1px solid #7dbbff;}
 QListWidget,QTableWidget {border:0;background:transparent;outline:0;selection-background-color:#22384d;}
 QListWidget::item {border-radius:8px;padding:8px 10px;margin-bottom:5px;border:1px solid transparent;}
@@ -250,7 +251,44 @@ def preview_section(title, content, hint, *, fold=False):
     return panel
 
 
+class Toggle(QCheckBox):
+    """Keep the native check box semantics. Provide a visible off state on dark backgrounds."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+    def sizeHint(self):
+        metrics = self.fontMetrics()
+        return QSize(43 + metrics.horizontalAdvance(self.text()), max(24, metrics.height() + 4))
+
+    def hitButton(self, point):
+        return self.rect().contains(point)
+
+    def paintEvent(self, event):
+        checked = self.isChecked()
+        with QPainter(self) as p:
+            p.setRenderHint(QPainter.Antialiasing)
+            if not self.isEnabled():
+                p.setOpacity(0.64)
+            y = (self.height() - 16) // 2
+            p.setPen(QColor("#a8e3ff") if self.hasFocus() or self.underMouse() else Qt.NoPen)
+            p.setBrush(QColor("#66e3c9" if checked else "#45576d"))
+            p.drawRoundedRect(1, y, 30, 16, 8, 8)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor("#09201e" if checked else "#dae4f1"))
+            p.drawEllipse(17 if checked else 3, y + 2, 12, 12)
+            p.setPen(QColor("#e6edf7"))
+            p.drawText(
+                QRect(39, 0, self.width() - 39, self.height()),
+                Qt.AlignVCenter | Qt.AlignLeft,
+                self.text(),
+            )
+
+
 class Preview(QWidget):
+    drill_finished = Signal()
     changed = Signal(float)
     history_ready = Signal(object, object)
 
@@ -750,6 +788,7 @@ class Preview(QWidget):
         self.clear_pin()
         self.drill = RecallDrill(self.cues, self.canvas.pack)
         self.drill.closed.connect(self.end_recall)
+        self.drill.finished.connect(self.drill_finished)
         self.layout().addWidget(self.drill, 1, Qt.AlignHCenter)
         self.splitter.hide()
         self.drill.show()

@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 from . import imports
 from .geometry import WindowGeometry
+from .getting_started import GuideSettings
 from .icon_settings import IconSettings
 from .model import (
     ADDONS,
@@ -679,6 +680,8 @@ class Preferences(QDialog):
         s = parent.service.settings
         layout = box(self, 12, 8)
         self.tabs = QTabWidget()
+        if parent.font().pixelSize() > 14:
+            self.tabs.tabBar().setStyleSheet("QTabBar::tab {padding:10px 10px;}")
         if parent.screen().availableGeometry().height() < 810:
             self.tabs.setStyleSheet("""
                 QSpinBox, QDoubleSpinBox, QKeySequenceEdit, QComboBox, QPushButton {
@@ -838,6 +841,10 @@ class Preferences(QDialog):
         self.icon_page = IconSettings(parent.service)
         self.tabs.addTab(self.icon_page, "Icons")
         self.add_application_tab()
+        self.guide_page = GuideSettings(parent)
+        self.tabs.addTab(self.guide_page, "Getting Started")
+        self.show_guide = self.guide_page.switch
+        self.reset_guide = self.guide_page.reset
         self.icons = self.icon_page.folder
         self.rejected.connect(self.icon_page.finish)
         self.icons.textChanged.connect(lambda: self.icon_delay.start(250))
@@ -847,12 +854,13 @@ class Preferences(QDialog):
         self.screen.currentIndexChanged.connect(self.update_test)
         self.refresh()
         self.tabs.currentChanged.connect(lambda _: self.stop_test())
+        self.apply_button = button("Apply", self.apply, "primary")
         layout.addLayout(
             row(
                 button("Restore defaults", self.defaults, "flat"),
                 None,
                 button("Cancel", self.reject),
-                button("Apply", self.apply, "primary"),
+                self.apply_button,
             )
         )
 
@@ -1007,6 +1015,8 @@ class Preferences(QDialog):
         self.stop_test(restore=False)
         self.refresh()
         self.host.match_overlay.test(self)
+        if self.host.match_overlay.testing:
+            self.host.guide.complete("picker")
 
     def toggle_test(self, *, macro=False):
         if self.host.trial is self:
@@ -1030,6 +1040,8 @@ class Preferences(QDialog):
             "Click a layer to edit. Drag to move, pull a corner to resize or double-click to reset. Apply saves your layout."
         )
         self.update_test()
+        if self.host.overlay.isVisible():
+            self.host.guide.complete("overlay")
 
     def update_test(self, *args):
         if self.host.trial is not self:
@@ -1198,5 +1210,12 @@ class Preferences(QDialog):
             with self.host.service.lock:
                 self.host.service.menu_check.set_enabled(self.menu_test.isChecked())
         self.host.pack = Pack(s.icons)
+        guide = self.host.guide
+        if self.reset_guide.isChecked():
+            guide.reset()
+        elif (old.right, old.bottom, old.scale) != (s.right, s.bottom, s.scale):
+            guide.complete("placement")
+        guide.enable(self.show_guide.isChecked())
+        guide.refresh()
         self.host.issue = ""
         self.accept()

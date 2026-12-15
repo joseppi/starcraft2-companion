@@ -33,14 +33,18 @@ If the strip disappears over SC2, try **Options → Graphics → Windowed (Fulls
 
 Want your in-game icons? In SC2, open **Hotkeys → Terran**, select **Engineering Bay** to include its upgrades and capture the full game window. In Companion, paste it into [**Settings → Icons**](docs/practice.md#offline-icons-and-personal-pngs), check the preview and click **Apply**.
 
+## Getting Started
+
+Open **Getting Started** beside **Settings**, or choose **Settings → Getting Started → Show the Getting Started checklist → Apply**. New profiles show the checklist automatically. Hiding it keeps your progress. Use **Reset progress** and **Apply** to clear the eleven goals without changing your builds.
+
 ## Find an opening
 
-- **Library** starts with six reviewed builds across TvZ, TvP and TvT, including Clem's Mine drop and HeroMarine's three-base opening from HomeStory Cup XXVIII. Browse by army, matchup or strategy. Save a copy to try a different timing.
-- **Discover** starts with HomeStory Cup XXVIII. Click **Get replays** once, then browse the downloaded openings offline. Filter by patch and early losses, then sort the results by date, tag, patch, benchmark, player, map, matchup or build name.
+- **Library** starts with ByuN’s 2-1-1 as the default for all maps. Browse by army, matchup or strategy. Save a copy to try a different timing.
+- **Discovery** includes 1,169 offline openings on a new profile. **Find One-Base Tank Drop** in the checklist brings up the historical recording with a patch warning. Filter by patch and early losses, then sort the results by date, tag, patch, benchmark, player, map, matchup or build name.
 - **Import opening** accepts local `.SC2Replay` files, supported Spawning Tool links and copied build orders. Review the starts and cutoff before saving.
 - **[Game Plan](docs/practice.md#game-plan-and-match-selection)** lets you drag openings from Library into Default, TvP, TvZ and TvT lists. Companion uses player races from SC2’s local API to choose a list under **All maps**. To use a map-specific list, select the map in the loading picker.
-- **Library** and **Discover** share a [timeline and production view](docs/replays.md#reading-the-timeline). In ByuN vs Dark, all 16 Marines and both Medivacs were ready at **4:33.53**. The move-out order followed at **4:35.94**.
-- **[Recall](docs/practice.md#recall-the-opening)** hides the timeline so you can practice the opening from memory. Pick the actions in order, skipping add-ons and Orbital Command upgrades, then jump back to any missed step. You can try a Discover opening before saving it.
+- **Library** and **Discovery** share a [timeline and production view](docs/replays.md#reading-the-timeline). In ByuN vs Dark, all 16 Marines and both Medivacs were ready at **4:33.53**. The move-out order followed at **4:35.94**.
+- **[Recall](docs/practice.md#recall-the-opening)** hides the timeline so you can practice the opening from memory. Pick the actions in order, skipping add-ons and Orbital Command upgrades, then jump back to any missed step. You can try an opening in Discovery before saving it.
 
 ![ByuN vs Dark in Library with surviving units and production history at the drop benchmark](docs/images/visualizer.png)
 
