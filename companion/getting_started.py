@@ -2,11 +2,20 @@
 
 from math import pi, sin
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, QSettings, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QLineF, QPointF, QRectF, QSettings, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import (
+    QColor,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPolygonF,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
+    QListWidget,
     QProgressBar,
     QScrollArea,
     QSizePolicy,
@@ -80,7 +89,7 @@ class GuideCue(QWidget):
 
     SPOTLIGHT_MS = 2600
 
-    def __init__(self, target, source=None, *, item=None, spotlight=True):
+    def __init__(self, target, source, *, item=None, spotlight=True):
         super().__init__(target.window())
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_NoSystemBackground)
@@ -96,14 +105,12 @@ class GuideCue(QWidget):
         self.animation.setStartValue(0.0)
         self.animation.setEndValue(1.0)
         self.motion = target.style().styleHint(QStyle.SH_Widget_Animate, None, target)
-        # A long diagonal across Library needs more time than a hop to the top bar.
-        self.travel = 0
-        if source and self.motion:
-            self.travel = 660 if spotlight else 400
-        if spotlight:
-            self.animation.setDuration(self.travel + self.SPOTLIGHT_MS)
-        else:
-            self.animation.setDuration(590 if self.motion else 0)
+        # Distance and paint coordinates are logical pixels. Qt applies display scaling once.
+        distance = QLineF(self.origin, self.landing(self.target_rect())).length()
+        travel = min(1250 if spotlight else 950, 440 + round(distance * 0.30))
+        self.travel = travel if self.motion else 0
+        hold = self.SPOTLIGHT_MS if spotlight else (150 if self.motion else 0)
+        self.animation.setDuration(self.travel + hold)
         self.animation.valueChanged.connect(self.update)
         self.animation.finished.connect(self.cancel)
         target.clicked.connect(self.cancel)
@@ -136,31 +143,32 @@ class GuideCue(QWidget):
         # A new command always wins over pending navigation. Never consume the input.
         kind = event.type()
         if kind in (QEvent.MouseButtonPress, QEvent.KeyPress, QEvent.Shortcut) or (
-            kind == QEvent.Hide and obj in (self.source, self.target, self.parentWidget())
+            kind == QEvent.Hide
+            and (
+                obj in (self.target, self.parentWidget())
+                or (obj is self.source and not self.spotlight)
+            )
         ):
             self.cancel()
         elif kind == QEvent.Resize and obj is self.parentWidget():
             self.setGeometry(obj.rect())
         return False
 
-    def paint_trail(self, painter, end, progress, gold):
-        start = QPointF(self.source.mapTo(self.parentWidget(), self.source.rect().center()))
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(gold)
-        for i in range(10, -1, -1):
-            u = progress - i * 0.016
-            if not 0 <= u <= 1:
-                continue
-            u = u * u * (3 - 2 * u)
-            pos = start + (end - start) * u + QPointF(40 * sin(pi * u), 0)
-            radius = 5.5 - i * 0.4
-            painter.setOpacity(1 - i * 0.09)
-            painter.drawEllipse(pos, radius, radius)
-
-    def paintEvent(self, event):
-        if not self.target.isVisible():
-            return
+    @property
+    def origin(self):
+        # A resize can move either end mid-flight. For a list, leave from the selected row.
+        source = self.source
+        if isinstance(source, QListWidget) and source.currentItem() is not None:
+            point = source.visualItemRect(source.currentItem()).center()
+            source = source.viewport()
+        else:
+            point = source.rect().center()
         host = self.parentWidget()
+        pos = source.mapTo(host, point)
+        # A previous page can be hidden and still have its pre-resize geometry.
+        return QPointF(min(host.width() - 1, pos.x()), min(host.height() - 1, pos.y()))
+
+    def target_rect(self):
         target = self.target
         if self.index is not None:
             area = target.visualRect(self.index).adjusted(0, 1, -5, -6)
@@ -168,14 +176,63 @@ class GuideCue(QWidget):
             area = area.intersected(target.rect())
         else:
             area = target.rect()
-        if area.isEmpty():
-            return
         rect = QRectF(area)
-        rect.moveTopLeft(QPointF(target.mapTo(host, area.topLeft())))
+        rect.moveTopLeft(QPointF(target.mapTo(self.parentWidget(), area.topLeft())))
+        return rect
+
+    def landing(self, rect):
+        # Just inside the hit area, clear of the label. Clicking the ball clicks the control.
+        right = self.index is not None or self.origin.x() >= rect.center().x()
+        return QPointF(rect.right() - 4 if right else rect.left() + 4, rect.center().y())
+
+    def paint_ball(self, p, rect, elapsed, gold, pulse):
+        radius = max(10, min(18, self.width() / 175))
+        end = pos = self.landing(rect)
+        p.setPen(Qt.NoPen)
+        if elapsed < self.travel:
+            u = elapsed / self.travel
+            u = u * u * (3 - 2 * u)
+            path = QLineF(self.origin, end)
+            bend = (QPointF(self.rect().center()) - path.center()) * 0.10
+            pos = path.pointAt(u) + bend * sin(pi * u)
+            # Keep the trail connected even on a full-width 4K crossing.
+            tail = QLineF(pos, path.p1())
+            if tail.length() > 1:
+                tail.setLength(min(tail.length(), 12 * radius * sin(pi * u)))
+                normal = tail.normalVector().unitVector()
+                side = (normal.p2() - pos) * (radius * 0.75)
+                trail = QLinearGradient(tail.p2(), pos)
+                trail.setColorAt(0, Qt.transparent)
+                trail.setColorAt(1, gold)
+                p.setBrush(trail)
+                p.drawPolygon(QPolygonF([tail.p2(), pos + side, pos - side]))
+        # Settle into the padding as the ball slows down, even on narrow buttons.
+        resting = min(radius * 0.72, 8 if rect.width() < 200 else 12)
+        radius = resting + (radius - resting) * min(1, max(0, self.travel - elapsed) / 140)
+        halo = radius * (2.1 + 0.6 * pulse)
+        glow = QRadialGradient(pos, halo)
+        glow.setColorAt(0.35, QColor(255, 190, 53, 175))
+        glow.setColorAt(1, Qt.transparent)
+        p.setBrush(glow)
+        p.drawEllipse(pos, halo, halo)
+        p.setPen(QPen(QColor("#0b1421"), 2))
+        p.setBrush(gold)
+        p.drawEllipse(pos, radius, radius)
+        p.setPen(QPen(QColor("#fff6d5"), 1.5))
+        p.drawEllipse(pos, radius - 1.8, radius - 1.8)
+
+    def paintEvent(self, event):
+        if not self.target.isVisible():
+            return
+        rect = self.target_rect()
+        if rect.isEmpty():
+            return
         elapsed = self.animation.currentTime()
         with QPainter(self) as p:
             p.setRenderHint(QPainter.Antialiasing)
             gold = QColor("#ffcf66")
+            pulse = 0
+            fade = 1
             arrival = min(1, max(0, (elapsed - self.travel + 90) / 110)) if self.travel else 1
             if self.spotlight:
                 # Keep the shade continuous from takeoff through the last pulse.
@@ -194,8 +251,8 @@ class GuideCue(QWidget):
                 p.setBrush(QColor(255, 207, 102, 42))
             p.setPen(QPen(gold, 3))
             p.drawRoundedRect(rect.adjusted(-3, -3, 3, 3), 9, 9)
-            if self.travel:
-                self.paint_trail(p, rect.center(), elapsed / self.travel, gold)
+            p.setOpacity(fade if elapsed >= self.travel else 1)
+            self.paint_ball(p, rect, elapsed, gold, pulse)
 
 
 class Check(QWidget):

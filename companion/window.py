@@ -167,6 +167,7 @@ class Window(QWidget):
         self.list = OpeningList()
         self.list.setAccessibleName("Library openings")
         self.library_rows = None
+        self.guided_item = None
         left.addWidget(self.list, 1)
         self.clear = button("Clear filters", self.reset_filter, "flat")
         left.addWidget(self.clear)
@@ -273,7 +274,7 @@ class Window(QWidget):
             )
         )
 
-    def show_discover(self, *, find_tank=False):
+    def show_discover(self, *, find_tank=False, source=None):
         self.hide_maps()
         try:
             if self.discover is None:
@@ -299,7 +300,7 @@ class Window(QWidget):
         self.import_button.hide()
         self.discover.show()
         if find_tank:
-            self.discover.highlight_result()
+            self.discover.highlight_result(source or self.discover_tab)
         elif (
             self.discover.current
             and self.discover.current.creator != REVIEWED_NAME
@@ -473,6 +474,7 @@ class Window(QWidget):
                 if self.list.currentRow() != selected:
                     self.list.setCurrentRow(selected)
                 return
+            self.guided_item = None
             self.list.clear()
             for i, name, subtitle, meta, tag, army, armed in rows:
                 item = self.list.add_opening(
@@ -490,11 +492,16 @@ class Window(QWidget):
             self.library_rows = signature
 
     def select(self, current, previous):
+        guided = current is self.guided_item
+        self.guided_item = None
         if current and current.data(Qt.UserRole):
             try:
                 self.service.choose(current.data(Qt.UserRole))
             except KeyError:
                 self.populate()
+                return
+            if guided and self.guide.enabled and self.guide.tank_selected:
+                self.show_tank_drop(self.list)
 
     @property
     def goal(self):
@@ -840,35 +847,34 @@ class Window(QWidget):
         source = self.guide.shortcuts[key]
         target = {"find": self.discover_tab, "default": self.library_tab}.get(key, self.settings)
         if target.isChecked() or (key == "default" and self.guide.tank_selected):
-            self.follow_shortcut(key)
+            self.follow_shortcut(key, source)
             return
         cue = GuideCue(target, source, spotlight=False)
         self.nav.buttonClicked.connect(cue.cancel)
-        cue.animation.finished.connect(lambda: self.follow_shortcut(key))
+        cue.animation.finished.connect(lambda: self.follow_shortcut(key, target))
         cue.start()
 
-    def follow_shortcut(self, key):
+    def follow_shortcut(self, key, source):
         if self.closing or not self.guide.panel.isVisible() or QApplication.activeModalWidget():
             return
         if key in ("find", "default") and self.guide.compact:
             self.guide.drawer_open = False
             self.guide.fit()
         if key == "find":
-            self.show_discover(find_tank=True)
+            self.show_discover(find_tank=True, source=source)
         elif key == "default":
             self.show_library()
-            self.show_tank_drop()
+            self.show_tank_drop(source)
         else:
             self.preferences(key)
 
-    def show_tank_drop(self):
+    def show_tank_drop(self, source):
         self.tick()
         if self.guide.tank_selected:
             target = self.preview.drill.exit if self.preview.drill else self.activate
             target.setFocus(Qt.ShortcutFocusReason)
-            source = self.guide.shortcuts["default"] if target is self.activate else None
             cue = GuideCue(target, source)
-            self.list.currentRowChanged.connect(cue.cancel)
+            self.list.currentItemChanged.connect(cue.cancel)
             cue.start()
             return
         tank = self.guide.tank_drop
@@ -881,7 +887,8 @@ class Window(QWidget):
             item = self.list.item(index)
             if is_tank_drop(self.service.builds.get(item.data(Qt.UserRole))):
                 self.list.scrollToItem(item)
-                GuideCue(self.list, item=item).start()
+                self.guided_item = item
+                GuideCue(self.list, source, item=item).start()
                 return
 
     def preferences(self, customize=None):
@@ -891,7 +898,7 @@ class Window(QWidget):
             dlg.sections.setCurrentRow(0 if customize == "overlay" else 2)
             target = dlg.test if customize == "overlay" else dlg.test_loading
             target.setFocus(Qt.ShortcutFocusReason)
-            QTimer.singleShot(0, dlg, lambda: GuideCue(target).start())
+            QTimer.singleShot(0, dlg, lambda: GuideCue(target, dlg.sections).start())
         if self.keys:
             self.keys.clear()
         if not dlg.exec() and self.keys:

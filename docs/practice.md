@@ -12,7 +12,11 @@ The close button hides the app if a system tray is available. Click the tray ico
 
 Choose **Getting Started** next to **Settings** to reopen the checklist. Use **Settings → Getting Started** to turn it on or off, see the next step or reset progress. Choose **Apply** to save those changes. Hiding the panel keeps your progress and width. Drag the divider to resize it, double-click to restore its width or drag it to the right edge to hide it. In a narrow window the checklist opens over the current view.
 
-**Find One-Base Tank Drop** searches Discovery and shows a historical opening. Select the card and choose **Add to Library**. The build remains inactive until you choose **Use this Build Order**. Follow the yellow dot to the control, then put Tank Drop first in each matchup under **Game Plan → All maps**. The final first-match goal uses a regular SC2 match with the strip visible.
+Choose a checklist step marked **↗** to see a gold ball guide you to the next control. It pauses inside the highlighted control so you can click it. With animations disabled, the ball appears directly at the destination.
+
+**Find One-Base Tank Drop** searches Discovery for a historical opening. Follow the ball to the card, then **Add to Library**. The ball points to **Use this Build Order** in Library. Your active opening stays unchanged until you click that button. Choose **Use One-Base Tank Drop** in the checklist to see the cue again.
+
+Put Tank Drop first in each matchup under **Game Plan → All maps**. The final first-match goal uses a regular SC2 match with the strip visible.
 
 ## Overlay and automatic practice
 

@@ -174,9 +174,35 @@ def test_minimum_width_leaves_room_for_both_sections(desktop, app):
 
 def finish_route(w, target):
     cue = GuideCue.current(w)
-    if cue and cue.source:
+    if cue and not cue.spotlight:
         assert cue.target is target
         cue.animation.setCurrentTime(cue.animation.duration())
+
+
+def check_landing(host, target):
+    """The ball stays on the highlighted edge, leaving the label and hit area clear."""
+    cue = GuideCue.current(host)
+    assert cue.target is target and cue.spotlight
+    if cue.motion:
+        assert cue.travel > 0
+    if cue.index is not None:
+        area = target.visualRect(cue.index).adjusted(0, 1, -5, -6)
+        target = target.viewport()
+    else:
+        area = target.rect()
+    center = target.mapTo(host, area.center())
+    assert host.childAt(center) is target
+    cue.animation.setCurrentTime(cue.travel + 600)
+    frame = cue.grab().toImage()
+    scale = cue.devicePixelRatioF()
+    assert frame.pixelColor(center * scale).alpha() == 0
+    for x in (area.left() + 4, area.right() - 4):
+        point = QPoint(x, area.center().y())
+        location = target.mapTo(host, point)
+        if frame.pixelColor(location * scale).name() == "#ffcf66":
+            assert host.childAt(location) is target
+            return point
+    pytest.fail("No gold ball inside the highlighted control")
 
 
 def test_discover_add_use_and_reopen_from_a_clean_profile(desktop, app):
@@ -197,28 +223,30 @@ def test_discover_add_use_and_reopen_from_a_clean_profile(desktop, app):
     assert s.selected == s.active == 1 and not g.done
     cue = GuideCue.current(w)
     assert cue.target is d.list and cue.testAttribute(Qt.WA_TransparentForMouseEvents)
-    pos = d.list.visualRect(cue.index).center()
-    assert w.childAt(d.list.viewport().mapTo(w, pos)) is d.list.viewport()
+    assert cue.source is w.discover_tab
+    pos = check_landing(w, d.list)
     QTest.mouseClick(d.list.viewport(), Qt.LeftButton, pos=pos)
     app.processEvents()
     assert is_tank_drop(d.current) and d.add.text() == "Add to Library"
     assert d.warning.isVisible() and "4.12.0" in d.warning.text()
-    assert GuideCue.current(w).target is d.add and not g.done
+    assert GuideCue.current(w).source is d.list and not g.done
+    pos = check_landing(w, d.add)
     assert len(s.builds) == 1 and not g.shortcuts["default"].isEnabled()
-    QTest.mouseClick(d.add, Qt.LeftButton)
+    QTest.mouseClick(d.add, Qt.LeftButton, pos=pos)
     app.processEvents()
     assert w.library.isVisible() and s.selected == 2 and is_tank_drop(s.get(2))
     assert g.done == {"find"} and s.active == 1 and g.shortcuts["default"].isEnabled()
     assert s.presets.lists == {ALL_MAPS: {DEFAULT: [1]}}
     assert not d.search.text() and d.compatible.isChecked()
     assert g.rows["default"][2].text() == "Use One-Base Tank Drop"
+    check_landing(w, w.activate)
     QTest.mouseClick(g.shortcuts["default"], Qt.LeftButton)
     app.processEvents()
     cue = GuideCue.current(w)
     assert cue.target is w.activate and w.activate.text() == "Use this Build Order"
     assert w.focusWidget() is w.activate
     assert g.done == {"find"} and s.active == 1
-    QTest.mouseClick(w.activate, Qt.LeftButton)
+    QTest.mouseClick(w.activate, Qt.LeftButton, pos=check_landing(w, w.activate))
     assert g.done == {"find", "default"} and s.selected == s.active == 2
     assert w.maps.isVisible() and GuideCue.current(w) is None
     assert s.presets.lists == {ALL_MAPS: {DEFAULT: [2, 1]}}
@@ -230,16 +258,20 @@ def test_discover_add_use_and_reopen_from_a_clean_profile(desktop, app):
     assert restored.guide.done == {"find", "default"}
 
 
-@pytest.mark.parametrize("compact,motion", [(False, True), (True, True), (False, False)])
-def test_use_cue_lands_on_button_without_changing_default(desktop, app, compact, motion):
+@pytest.mark.parametrize(
+    "width,height,motion",
+    [(1640, 960, True), (900, 680, True), (3072, 1680, True), (1640, 960, False)],
+)
+def test_use_cue_lands_on_button_without_changing_default(desktop, app, width, height, motion):
     class MotionStyle(QProxyStyle):
         def styleHint(self, hint, option=None, widget=None, returnData=None):
             if hint == QStyle.SH_Widget_Animate:
                 return int(motion)
             return super().styleHint(hint, option, widget, returnData)
 
-    w = desktop(900, 680) if compact else desktop()
+    w = desktop(width, height)
     select_tank(w)
+    compact = w.guide.compact
     if compact:
         w.maps_tab.click()
         w.guide.toggle.click()
@@ -271,12 +303,14 @@ def test_use_cue_lands_on_button_without_changing_default(desktop, app, compact,
         halfway = frame(cue.travel // 2)
         assert halfway.pixelColor(start).alpha() > 112
         assert halfway.pixelColor(end).alpha() == 0
-        assert frame(cue.travel).pixelColor(end).name() == "#ffcf66"
+        if width == 3072:
+            assert cue.travel >= 1000
     else:
         assert not cue.travel and frame(0).pixelColor(end).alpha() == 0
     held = frame(cue.travel + 400)
     assert held.pixelColor(start).alpha() > 112
     assert held.pixelColor(end).alpha() == 0
+    check_landing(w, w.activate)
     cue.animation.setCurrentTime(cue.animation.duration())
     assert GuideCue.current(w) is None
     assert w.service.active == 1 and w.guide.done == {"find"}
@@ -304,8 +338,42 @@ def test_guided_search_clears_conflicts_and_reveals_collapsed_list(desktop, app)
     assert not d.event_picker.currentIndex() and not d.strategy.currentIndex()
     assert not d.matchup.currentIndex() and not d.compatible.isChecked()
     assert GuideCue.current(w).target is d.list
+    assert GuideCue.current(w).source is g.shortcuts["find"]
+    check_landing(w, d.list)
     d.search.clear()
     assert GuideCue.current(w) is None and "find" not in g.done
+
+
+def test_cue_tracks_controls_when_resizing_during_travel(desktop, app):
+    w = desktop(1920, 1080)
+    select_tank(w)
+    shortcut = w.guide.shortcuts["default"]
+    shortcut.click()
+    cue = GuideCue.current(w)
+    cue.animation.pause()
+    w.resize(1350, 780)
+    app.processEvents()
+    assert cue.geometry() == w.rect()
+    if cue.motion:
+        cue.animation.setCurrentTime(0)
+        start = shortcut.mapTo(w, shortcut.rect().center()) * cue.devicePixelRatioF()
+        assert cue.grab().toImage().pixelColor(start).name() == "#ffcf66"
+    w.resize(900, 680)
+    app.processEvents()
+    assert not w.guide.panel.isVisible() and GuideCue.current(w) is cue
+    check_landing(w, w.activate)
+
+
+def test_hiding_getting_started_stops_follow_up_cues(desktop, app):
+    w = desktop()
+    w.guide.shortcuts["find"].click()
+    finish_route(w, w.discover_tab)
+    w.guide.dismiss.click()
+    w.discover.list.setCurrentRow(0)
+    app.processEvents()
+    assert GuideCue.current(w) is None
+    w.discover.add.click()
+    assert GuideCue.current(w) is None and w.service.active == 1
 
 
 def test_use_finds_renamed_saved_build_and_never_targets_an_impostor(desktop, app):
@@ -328,10 +396,12 @@ def test_use_finds_renamed_saved_build_and_never_targets_an_impostor(desktop, ap
     cue = GuideCue.current(w)
     assert w.sidebar.isVisible() and w.search.text() == "My TvT build"
     assert cue.target is w.list and cue.index.data(Qt.UserRole) == tank
+    pos = check_landing(w, w.list)
     assert s.selected == 1 and s.active == 1 and g.done == {"find"}
-    w.list.setCurrentRow(0)
-    g.shortcuts["default"].click()
-    assert GuideCue.current(w).target is w.activate
+    QTest.mouseClick(w.list.viewport(), Qt.LeftButton, pos=pos)
+    app.processEvents()
+    assert s.selected == tank and s.active == 1
+    check_landing(w, w.activate)
     s.delete(tank)
     w.tick()
     assert not g.shortcuts["default"].isEnabled() and GuideCue.current(w) is None
@@ -367,6 +437,7 @@ def test_use_shortcut_preserves_an_unfinished_drill(desktop, app):
     drill = w.preview.drill
     w.guide.shortcuts["default"].click()
     assert GuideCue.current(w).target is drill.exit
+    check_landing(w, drill.exit)
     assert w.preview.drill is drill and not drill.session.finished
     drill.exit.click()
     w.guide.shortcuts["default"].click()
@@ -398,12 +469,14 @@ def test_shortcuts_highlight_without_starting_preview(desktop, app, monkeypatch,
         target = dialog.test if key == "overlay" else dialog.test_loading
         cue = GuideCue.current(dialog)
         assert cue.isVisible() and cue.target is target and target.isVisible()
+        assert cue.source is dialog.sections
+        pos = check_landing(dialog, target)
         assert cue.testAttribute(Qt.WA_TransparentForMouseEvents)
         assert dialog.focusWidget() is target
         assert not w.trial and not w.match_overlay.testing and not guide.done
         opened.append(key)
         if len(opened) > 1:
-            QTest.mouseClick(target, Qt.LeftButton)
+            QTest.mouseClick(target, Qt.LeftButton, pos=pos)
             assert guide.done == {key}
         dialog.reject()
         return 0

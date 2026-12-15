@@ -202,13 +202,13 @@ class Discover(QWidget):
         self.splitter.set_collapsed(False)
         self.reset(find_tank=True)
 
-    def highlight_result(self):
+    def highlight_result(self, source):
         self.search.setFocus(Qt.ShortcutFocusReason)
         if self.guided_id is not None:
             index = next(i for i, row in enumerate(self.rows) if row.id == self.guided_id)
             item = self.list.item(index)
             self.list.scrollToItem(item)
-            GuideCue(self.list, item=item).start()
+            GuideCue(self.list, source, item=item).start()
 
     def change_event(self, index=None, *, find_tank=False):
         key = self.event_picker.currentData()
@@ -422,9 +422,9 @@ class Discover(QWidget):
             self.warning.show()
             if not self.existing():
                 self.add.setText("Review opening")
-        if row_id == self.guided_id and is_tank_drop(b):
+        if row_id == self.guided_id and is_tank_drop(b) and self.host.guide.enabled:
             self.add.setFocus(Qt.ShortcutFocusReason)
-            GuideCue(self.add).start()
+            GuideCue(self.add, self.list).start()
 
     def existing(self):
         with self.service.lock:
@@ -465,10 +465,14 @@ class Discover(QWidget):
             self.host.guide.complete("save")
         if not reviewed:
             self.host.show_library()
-        if self.guided_id == self.current_id:
+        guided = self.guided_id is not None and self.guided_id == self.current_id
+        if guided:
             self.reset()
         self.host.reset_filter()
         self.host.tick()
+        guide = self.host.guide
+        if guided and guide.enabled and guide.tank_selected and "default" not in guide.done:
+            self.host.show_tank_drop(self.add)
 
     def stop(self):
         if self.cancel:
