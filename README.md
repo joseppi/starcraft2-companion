@@ -36,7 +36,7 @@ Want your in-game icons? In SC2, open **Hotkeys → Terran**, select **Engineeri
 - **Library** starts with six reviewed builds across TvZ, TvP and TvT, including Clem's Mine drop and HeroMarine's three-base opening from HomeStory Cup XXVIII. Browse by army, matchup or strategy. Save a copy to try a different timing.
 - **Discover** starts with HomeStory Cup XXVIII. Click **Get replays** once, then browse the downloaded openings offline. Filter by patch and early losses, then sort the results by date, tag, patch, benchmark, player, map, matchup or build name.
 - **Import opening** accepts local `.SC2Replay` files, supported Spawning Tool links and copied build orders. Review the starts and cutoff before saving.
-- **[Maps](docs/practice.md#maps-and-match-selection)** lets you drag openings from the Library into Default, TvP, TvZ and TvT lists. The first entry plays automatically when armed. You can pick a different opening for one game during loading.
+- **[Game Plan](docs/practice.md#game-plan-and-match-selection)** lets you drag openings from the Library into Default, TvP, TvZ and TvT lists. The first entry plays automatically when armed. You can pick a different opening for one game during loading.
 - **Library** and **Discover** show recorded counts beside the timeline where available. In ByuN vs Dark, all 16 Marines and both Medivacs were ready at **4:33.53**. The move-out order followed at **4:35.94**.
 
 ![ByuN vs Dark in Library with army and building counts at the drop benchmark](docs/images/visualizer.png)

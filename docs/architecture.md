@@ -41,7 +41,7 @@ The much larger **Discover catalogue** is loaded on demand. [ReplayStore](../com
 | `windows.ini` | Window geometry, sidebar widths, Discover ordering, last edited map, picker and Reference placement, and both test images’ framing |
 | `menu-check.json` | Optional, single-match diagnostic of screen transitions and end-of-game fields |
 | `overlay-preview.jpg` or `overlay-preview.png` | Optional personal gameplay still for desktop placement tests |
-| `loading-preview.jpg` or `loading-preview.png` | Optional personal loading screen for Maps → Test picker |
+| `loading-preview.jpg` or `loading-preview.png` | Optional personal loading screen for Game Plan → Test picker |
 | `Terran-icons-…/` | Local PNG crops from a Hotkeys screenshot. SQLite stores the selected folder path. |
 | `updates.ini` | Automatic-check preference, last attempt and cached release information |
 | `discover/files/` | Verified tournament files downloaded on request |

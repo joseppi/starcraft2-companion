@@ -84,7 +84,7 @@ class Window(QWidget):
         self.nav = QButtonGroup(self)
         self.library_tab = button("Library", self.show_library)
         self.discover_tab = button("Discover", self.show_discover)
-        self.maps_tab = button("Maps", self.show_maps)
+        self.maps_tab = button("Game Plan", self.show_maps)
         for tab in (self.library_tab, self.discover_tab, self.maps_tab):
             tab.setCheckable(True)
             self.nav.addButton(tab)

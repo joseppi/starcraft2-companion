@@ -252,6 +252,7 @@ def drag(source, index, target, at=None, control=False):
 def test_maps_filters_drop_order_and_details(host, configured, app):
     w, s = host, configured
     w.search.setText("does-not-exist")
+    assert w.maps_tab.text() == "Game Plan"
     w.maps_tab.click()
     app.processEvents()
     page = w.maps

@@ -15,7 +15,7 @@ A single embedded FastAPI/Uvicorn server binds to 127.0.0.1 on an ephemeral port
 
 Import routes return a list of candidates and perform no writes. The desktop and API use the same locked service. The overlay renders directly from the monotonic clock and precomputed cue positions.
 
-In `GET /session`, `id` identifies the opening driving the current strip. A [map preset](practice.md#maps-and-match-selection) or a loading choice can change it for one match. `active` remains the armed Library fallback and `selected` is the opening being previewed. Disarming sets `active` to zero.
+In `GET /session`, `id` identifies the opening driving the current strip. A [map preset](practice.md#game-plan-and-match-selection) or a loading choice can change it for one match. `active` remains the armed Library fallback and `selected` is the opening being previewed. Disarming sets `active` to zero.
 
 Requests must use the loopback host and a bounded body with a known length.
 The replay limit is 16 MiB. Other requests are capped at 2,000,000 bytes.
