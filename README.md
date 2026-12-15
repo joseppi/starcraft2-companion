@@ -16,7 +16,7 @@ Practice Terran openings in StarCraft II with a moving build-order overlay. Foll
 2. Open the extracted **SC2Companion** folder and run **SC2Companion.exe**. Keep the whole folder together. The original 512×512 icons are included for offline use. You don't need Python or a GitHub account.
 3. In **Library**, pick a build. Scrub the timeline to see **Units alive** and **Production history**. Choose **Recall** to learn the order from memory.
 4. Click **Use this Build Order**. Companion opens **Setup** and places the opening first in **All maps → Default**. Matchup lists still take priority. You can override the choice for one game during loading.
-5. In **Settings**, choose **Customize in-game overlay** or **Customize loading screen**. Both use the bundled ByuN opening, even with an empty Library.
+5. In **Settings → Customization**, position the in-game overlay and loading picker. Enable **Macro cycles** for optional reminders after the opening.
 
 Start a Faster game. Begin each action when its icon’s **left edge reaches the white line**. Selecting another opening in Library only changes the preview.
 
@@ -27,7 +27,7 @@ Start a Faster game. Begin each action when its icon’s **left edge reaches the
 | Ctrl + Alt + F8 | Start, pause or resume manual practice |
 | Ctrl + Alt + F9 | Reset the manual clock |
 | Ctrl + Alt + F10 | Hide or show the overlay |
-| Ctrl + Alt + Shift + C | Choose an opening during loading or toggle reference details during practice |
+| Ctrl + Alt + Shift + C | Show or hide the loading picker |
 
 If the strip disappears over SC2, try **Options → Graphics → Windowed (Fullscreen)**. Adjust position, scale and shortcuts in **Settings**. [Practice controls and custom icons](docs/practice.md)
 

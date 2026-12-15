@@ -569,11 +569,11 @@ def strip_factor(rect):
     return min(rect.width() / 1920, rect.height() / 1080)
 
 
-def placement(rect, settings):
+def placement(rect, settings, size=(408, 150)):
     # Keep icons square, while letting the insets reach both edges of any display.
     factor = strip_factor(rect)
-    w = round(408 * factor * settings.scale)
-    h = round(150 * factor * settings.scale)
+    w = round(size[0] * factor * settings.scale)
+    h = round(size[1] * factor * settings.scale)
     x = max(rect.x(), rect.right() + 1 - round(settings.right * rect.width() / 1920) - w)
     y = max(rect.y(), rect.bottom() + 1 - round(settings.bottom * rect.height() / 1080) - h)
     return QRect(x, y, w, h)

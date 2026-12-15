@@ -8,13 +8,19 @@ The close button hides the app if a system tray is available. Click the tray ico
 
 **Ctrl+R** restarts Companion while it has focus. It restores the current tab. In Library or a saved Review it restores the preview time. Save edits first. Companion asks before discarding drafts or interrupting practice. In this checkout the desktop build reloads the latest saved Python files using the project's existing virtual environment. A portable copy outside the checkout restarts its installed executable.
 
-**Before your first match**, open **Settings → Customize in-game overlay**. Both customization tools use the bundled ByuN opening, even with an empty Library. Settings stays above the moving ByuN sample, which starts at 2:03 and plays for 20 seconds. Selecting a layer keeps the desktop test running while you arrange it.
+**Before your first match**, open **Settings → Customization → In-game overlay** and choose **Customize in-game overlay**. The timing strip and loading picker previews use the bundled ByuN opening, even with an empty Library. Settings stays above the moving ByuN sample, which starts at 2:03 and plays for 20 seconds. Selecting a layer keeps the desktop test running while you arrange it.
 
-- Click the timing strip, Reference panel or background. Drag inside the outline to move it, drag any corner to resize it proportionally, or double-click to reset that layer. **Preview Reference** toggles the sample panel.
-- **Stop test** restores your current practice strip. **Apply** saves your edits and **Cancel** discards them. The practice clock continues independently. During play the strip and Reference panel pass clicks through to SC2.
+- Click the timing strip or background. Drag inside the outline to move it, drag any corner to resize it proportionally, or double-click to reset that layer.
+- **Stop test** restores your current practice strip. **Apply** saves your edits and **Cancel** discards them. The practice clock continues independently. During play the strip and macro reminder pass clicks through to SC2.
 - Add your own `overlay-preview.jpg` or `overlay-preview.png` to the data folder to replace the bundled HUD guide. Its saved position and size only affect the test. Switching to SC2 uses the game itself.
 
 If the strip disappears over SC2, try **Options → Graphics → Windowed (Fullscreen)**. The app never changes SC2 settings. The placement test works without a match.
+
+**Terran macro cycles** are off by default. In **Settings → Customization → Macro cycles**, enable reminders and choose an interval from 10 to 120 game seconds (default 30). Turn the entrance pulse or system sound on or off separately. Use **Customize macro cycle** to loop the preview. Drag the panel to move it, resize from a corner or double-click to reset its position and scale. **Apply** saves your edits and **Cancel** discards them.
+
+The first reminder appears at the active opening’s cutoff. For ByuN, check SCVs, MULEs, production and supply at 4:35, 5:05, 5:35 and so on. Set **Duration** from 4 to 8 game seconds. The line crosses all four icons in 6 seconds by default, allowing 1.5 seconds per action. Changing the duration leaves the repeat interval unchanged. The macro panel has its own display, position, scale and opacity. Existing profiles start with a copy of the timing strip settings. Reminders follow the game clock and cannot tell which actions you completed. Companion assumes you are playing the Terran opening you armed.
+
+To practice only macro cycles, hide the build order in **In-game overlay** and keep automatic practice enabled with an active opening. Manual practice still shows the strip and stops at cutoff. Replays never trigger reminders.
 
 **First automatic run** — select an opening and click **Use this Build Order**. Check **Setup** for the opening that will play. Close the library to the tray and start a Faster match. The tray tooltip also shows the clock status.
 
@@ -25,9 +31,9 @@ If the strip disappears over SC2, try **Options → Graphics → Windowed (Fulls
 | In game | Following a positive game clock. The automatic strip requires the SC2 window in front. |
 | Game paused | The reported time stopped advancing. The strip resumes automatically. |
 | SC2 disconnected | Time frozen and strip hidden. Reconnection is automatic. |
-| Complete | Cutoff reached. Leave automatic practice on to repeat the setup next match. |
+| Complete | Cutoff reached with macro cycles disabled. Leave automatic practice on to repeat the setup next match. |
 
-1. Start with [ByuN vs Dark, Game 5](https://lotv.spawningtool.com/23543/). All 21 opening cues work offline, including Stimpack at 2:58 (27 supply). The overlay ends at the 4:35 move-out.
+1. Start with [ByuN vs Dark, Game 5](https://lotv.spawningtool.com/23543/). All 21 opening cues work offline, including Stimpack at 2:58 (27 supply). The timing strip ends at the 4:35 move-out.
 2. Hover a timeline icon to inspect the action, its time, add-on parent and known supply. Click to jump to it. Drag on the grid or scrubber to change the time. Use **Alt+Left / Right** to step through cues, including simultaneous starts.
 3. Start each action as the **left edge** of its icon reaches the white line. A ×N badge groups consecutive matching actions within two seconds of the first. Hover for all times or step through them individually. A third row fits dense bursts inside the existing overlay dimensions.
 4. For offline practice, **Ctrl+Alt+F8** starts the selected opening at zero. Use the tray menu’s **Exit manual** to return to automatic timing. The preview clock and the practice clock run independently.
@@ -37,7 +43,7 @@ If the strip disappears over SC2, try **Options → Graphics → Windowed (Fulls
 | Ctrl+Alt+F8 | Start manual, pause or resume |
 | Ctrl+Alt+F9 | Reset manual to zero, ready for F8 |
 | Ctrl+Alt+F10 | Hide or show the overlay without stopping time |
-| Ctrl+Alt+Shift+C | Show or hide the loading picker, or toggle click-through reference details during practice |
+| Ctrl+Alt+Shift+C | Show or hide the loading picker |
 
 The default follows the game client and hides when you switch away. For a window spanning displays, placement stays inside the largest visible portion. Without SC2, manual practice uses the primary display. A specific display override uses that whole screen. All pixel values are relative to 1920 × 1080. At 6 px/s the right half gives 34 seconds of notice.
 
@@ -58,7 +64,7 @@ Select **Recall** beside the scrubber in **Library** or **Discover**. The timeli
 1. Choose **Setup → All maps** to set shared lists. Filter the Library backlog by name, unit, matchup or strategy. Drag a card into **Default** for unknown or Random opponents, or into **TvP**, **TvZ** or **TvT**. The first card wins. A white badge marks the Default choice and ◆ marks each matchup’s first choice.
 2. Drag to reorder, Ctrl-drag between groups to copy, or drag back to the backlog to remove an assignment. The Library entry stays intact. Right-click a card for the same actions. Hover for a short summary or click to open the full Library timeline.
 3. For an exception, select a specific [ladder map](https://news.blizzard.com/en-us/article/24259080/starcraft-ii-5-0-16-patch-notes) and fill the relevant lists. The picker tries the map's matchup list, then the same matchup under All maps, then the map's Default and the shared Default. If all applicable lists are empty, Companion uses the automatic fallback shown in Setup.
-4. Choose **Settings → Customize loading screen**. Drag the dotted header to move the picker. Drag any corner to resize the whole picker, including cards, text and icons. With the header focused, use the arrows for fine adjustments or hold Shift for steps of 10 pixels. Size and position save automatically. **Reset** restores the default size and upper-right placement. Click **Done** or press Esc to leave. The sample leaves your presets unchanged.
+4. Choose **Settings → Customization → Loading screen → Customize loading screen**. Drag the dotted header to move the picker. Drag any corner to resize the whole picker, including cards, text and icons. With the header focused, use the arrows for fine adjustments or hold Shift for steps of 10 pixels. Size and position save automatically. **Reset** restores the default size and upper-right placement. Click **Done** or press Esc to leave. The sample leaves your presets unchanged.
 5. If practice is off, choose **Enable automatic practice** in Setup. **Use this Build Order** in Library also turns it on.
 6. On a reported loading screen, choose the map or matchup if needed. Click a build to override the automatic choice for this match only. Closing the picker keeps the current choice. The picker disappears when the game clock starts. If loading goes unreported, press **Ctrl+Alt+Shift+C** with SC2 in front to make a pending selection for up to 30 seconds.
 
@@ -68,7 +74,7 @@ The preview uses the display set in Settings, falling back to Companion's curren
 
 Each game starts with **All maps**. Companion uses the player races from SC2’s local API to select a matchup for a Terran player in a 1v1 game. While the races are unknown it shows **Default**. An opponent reported as Random keeps that list. Select a map in the loading picker to use its presets for this game only. Companion does not capture or read the loading screen.
 
-During practice, **Ctrl+Alt+Shift+C** shows the recorded reference counts where available, a goal and up to three upcoming cues. This panel ignores mouse input. Its counts describe the selected example, not your actual army. Change the shortcut in **Settings → Overlay & shortcuts**.
+Change bindings in **Settings → Shortcuts**. Disable **Show opening picker during loading** to keep automatic selection without showing the picker.
 
 ### Check the menu signal
 

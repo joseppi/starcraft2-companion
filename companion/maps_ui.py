@@ -304,7 +304,7 @@ class Maps(QWidget):
             self.action.setObjectName("flat" if s.active else "primary")
             self.action.style().unpolish(self.action)
             self.action.style().polish(self.action)
-            self.key.setText(f"{s.settings.companion_key}   ·   Picker / details")
+            self.key.setText(f"{s.settings.companion_key}   ·   Loading picker")
             defaults = s.presets.entries(ALL_MAPS, DEFAULT)
             fallback = defaults[0] if s.presets.enabled and defaults else s.active or s.selected
             state = "Automatic practice on" if s.active else "Automatic practice off"

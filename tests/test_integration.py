@@ -40,7 +40,7 @@ def test_application(app, tmp_path, monkeypatch):
         "maps",
         "loading-preview",
         "picker",
-        "details",
+        "macro-cycle",
     }
 
 

@@ -1,14 +1,13 @@
-"""A local gameplay still for desktop placement tests, underneath the real strip."""
+"""A local gameplay still for desktop placement tests, underneath the live overlay."""
 
 from ctypes import wintypes as wt
 
-from PySide6.QtCore import QRect, QRectF, Qt
+from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-from .match_ui import Details, reference_rect
 from .timeline import strip_factor
-from .transforms import Gizmo, PictureLayer, anchor, fit, gameplay_image
+from .transforms import Gizmo, PictureLayer, gameplay_image
 from .windows import user
 
 
@@ -29,7 +28,7 @@ def pin_settings(dialog, enabled):
 
 
 class GameplayBackdrop(QWidget):
-    """Desktop-only editor below the click-through strip and the Settings dialog."""
+    """Desktop-only editor below the click-through overlay and the Settings dialog."""
 
     def __init__(self, dialog):
         # Independent tool so Settings stays above it. A window-modal Settings
@@ -43,14 +42,13 @@ class GameplayBackdrop(QWidget):
         self.image = gameplay_image(dialog.host.service.folder)
         self.picture = PictureLayer(self, dialog.game_image)
         self.picture.changed.connect(self.image_changed)
-        self.reference = Details(self)
-        self.reference_box = Gizmo(self, "Reference panel")
-        self.reference_box.edited.connect(self.change_reference)
-        self.reference_box.reset.connect(self.reset_reference)
-        self.strip = Gizmo(self, "Timing strip", visual=dialog.host.overlay)
-        self.strip.edited.connect(dialog.change_strip)
-        self.strip.reset.connect(dialog.reset_strip)
-        self.layers = (self.picture, self.reference_box, self.strip)
+        macro = dialog.preview_macro
+        visual = dialog.host.macro if macro else dialog.host.overlay
+        self.base_width = visual.SIZE[0] if macro else 408
+        self.strip = Gizmo(self, "Macro cycle" if macro else "Timing strip", visual=visual)
+        self.strip.edited.connect(dialog.change_placement)
+        self.strip.reset.connect(dialog.reset_placement)
+        self.layers = (self.picture, self.strip)
         self.current = self.strip
         for layer in self.layers:
             layer.selected.connect(lambda layer=layer: self.select(layer))
@@ -70,52 +68,10 @@ class GameplayBackdrop(QWidget):
         self.dialog.game_image = self.picture.view
         self.dialog.editing("Preview image")
 
-    def change_reference(self, rect, _):
-        rect = fit(self.rect(), rect)
-        point = anchor(self.rect(), rect)
-        proposed = QRectF(point.x(), point.y(), rect.width(), rect.height())
-        target = reference_rect(self.rect(), self.strip.geometry(), proposed)
-        if target is not None:
-            # Remember the visible snap point, not a cursor position inside the strip.
-            point = anchor(self.rect(), target)
-            self.dialog.reference_view = QRectF(
-                point.x(), point.y(), target.width(), target.height()
-            )
-            self.update_reference()
-
-    def reset_reference(self):
-        self.dialog.reference_view = None
-        self.update_reference()
-
-    def update_reference(self):
-        d = self.dialog
-        if d.show_reference.isChecked():
-            self.reference.display(
-                self.rect(),
-                self.strip.geometry(),
-                d.host.overlay.t,
-                d.sample,
-                d.test_pack,
-                d.reference_view,
-            )
-        else:
-            self.reference.hide()
-        self.reference_box.setVisible(not self.reference.isHidden())
-        if self.reference.isHidden():
-            if self.current is self.reference_box:
-                self.current = self.strip
-                self.reference_box.select(False)
-                self.strip.select(True)
-            return
-        r = self.reference.geometry()
-        width = r.width() * 266 / r.height()
-        self.reference_box.sync(r, 0.8 * width, min(self.width(), width * 2.5))
-
     def arrange(self, strip):
         local = strip.translated(-self.geometry().topLeft())
-        width = 408 * strip_factor(self.rect())
+        width = self.base_width * strip_factor(self.rect())
         self.strip.sync(local, width * 0.5, width * 2)
-        self.update_reference()
 
     def showEvent(self, event):
         super().showEvent(event)

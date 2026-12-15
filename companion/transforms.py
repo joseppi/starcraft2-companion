@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QWidget
 
 LOADING_IMAGE = "maps/loadingImage"
 GAME_IMAGE = "overlay/gameImage"
-REFERENCE = "overlay/reference"
 PICKER_SCALE = "maps/pickerScale"
 
 

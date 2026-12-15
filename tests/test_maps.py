@@ -564,17 +564,8 @@ def test_loading_picker_default_and_override(host, configured, app):
     assert w.overlay.isVisible() and not picker.isVisible()
     assert w.current_plan[1] == 5 and s.active == 1
     w.control("companion")
-    details = w.match_overlay.details
-    assert details.isVisible()
-    assert details.windowFlags() & Qt.WindowTransparentForInput
-    assert not details.geometry().intersects(w.overlay.geometry())
-    assert details.name.text() == "Alternative"
-    w.tick()
-    assert "Reference open" in w.status.text()
-    w.control("companion")
-    assert not details.isVisible()
-    w.tick()
-    assert "Reference open" not in w.status.text()
+    assert w.overlay.isVisible() and not picker.isVisible()
+    assert w.match_overlay.pending is None
     report(s, 0, screens=LOADING)
     w.tick()
     assert picker.isVisible()

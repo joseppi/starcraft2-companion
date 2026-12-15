@@ -17,7 +17,7 @@ Start-Process -FilePath '.\dist\SC2Companion\SC2Companion.exe' -WindowStyle Hidd
 Get-Content .\previews\result.txt
 ```
 
-The packaging command already tests a copy extracted from the ZIP with a clean environment. The separate smoke test above uses temporary storage and saves Qt renders to the given output folder. It checks the ByuN production rows and drop benchmark, a full Recall attempt, promotion to Default in Setup, the picker, the reference panel and both placement tools. CI needs no personal files, external art or live services. Optional checks use environment variables.
+The packaging command already tests a copy extracted from the ZIP with a clean environment. The separate smoke test above uses temporary storage and saves Qt renders to the given output folder. It checks the ByuN production rows and drop benchmark, a full Recall attempt, promotion to Default in Setup, the picker, the macro reminder and both placement tools. CI needs no personal files, external art or live services. Optional checks use environment variables.
 
 The release tests exercise the PowerShell command and the workflow's publishing step with simulated Git and GitHub commands and a synthetic ZIP. They cover first and subsequent releases, automatic version increments, stale commits and tags, changed checksums and invalid input. The checklist tests verify that incomplete reviews block publication. No test creates a tag or publishes a release.
 
@@ -35,6 +35,8 @@ Extract a release ZIP outside the checkout. Run its executable with `--smoke` an
 ## Clock accuracy
 
 For live acceptance, start a Faster practice game, compare the strip with the game clock, pause, Alt-Tab, restart, and check that the strip hides at cutoff and on the score screen.
+
+With macro cycles on, check the default six-second reminder and its moving line at cutoff and again 30 game seconds later. Verify that hiding the strip preserves reminders, that Alt-Tab suppresses sound and that the score screen ends reminders.
 
 For a real-time diagnostic, run `uv run --locked python -m tools.benchmark` from the project root. Allow about five minutes. It uses a temporary library and the local pack, checks pause and retry, then paints the 816 × 300 strip offscreen for all 275 seconds. It measures each first painted crossing against elapsed time from the restart request, reports the independent Windows tick count at cutoff, and checks restart after completion. CPU percentages refer to one logical core. This measures Qt painting, excluding monitor presentation, game load and foreground switching. The diagnostic is separate from the packaged app.
 

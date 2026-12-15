@@ -1,4 +1,4 @@
-"""Foreground-only loading choices and optional, click-through reference details."""
+"""Foreground-only loading choices."""
 
 from time import perf_counter as monotonic
 
@@ -16,20 +16,15 @@ from PySide6.QtWidgets import (
 from .loading_preview import LoadingPreview
 from .maps import ALL_MAPS, DEFAULT, GROUPS, LADDER_MAPS, Match
 from .maps_ui import add_build
-from .model import stamp
-from .planning.catalog import opening, timeline_goals
-from .planning.counts import counts_for
-from .planning.production import Production
+from .planning.catalog import opening
 from .sidebar import OpeningCard, OpeningList, OpeningTitle
 from .transforms import (
     PICKER_SCALE,
-    REFERENCE,
     Gizmo,
     anchor,
     anchored,
     clamp,
     fit,
-    read_view,
     scale_style,
 )
 from .widgets import STYLE, box, button, label, row
@@ -503,149 +498,6 @@ class Picker(QWidget):
         self.note.setText("Default size and position restored")
 
 
-def reference_rect(area, strip, view, has_units=True):
-    """Preserve the user's location when possible and keep the cue strip readable."""
-    height = 266 if has_units else 194
-    if view is None:
-        width = min(max(strip.width(), 376), 560, area.width())
-        scale = 1
-    else:
-        scale = clamp(view.height() / 266, 0.8, 2.5)
-        width = clamp(view.width(), 376 * scale, 560 * scale)
-    # A size saved on a larger monitor can cover every free side. Fit it
-    # temporarily in the largest available gap without rewriting the preference.
-    free_x = max(strip.left() - area.left(), area.right() - strip.right()) - 8
-    free_y = max(strip.top() - area.top(), area.bottom() - strip.bottom()) - 8
-    w, h = round(width), round(height * scale)
-    if w < 1 or h < 1:
-        return None
-    ratio = min(1, area.width() / w, area.height() / h, max(free_x / w, free_y / h))
-    if h * ratio < height * 0.65:
-        return None
-    w, h = round(w * ratio), round(h * ratio)
-    if view is None:
-        x, y = strip.right() - w + 1, strip.top()
-    else:
-        point = QPointF(clamp(view.x(), 0, 1), clamp(view.y(), 0, 1))
-        target = anchored(area, QSize(w, h), point)
-        if not target.intersects(strip):
-            return target
-        x, y = target.x(), target.y()
-    sides = [
-        QRect(x, strip.top() - h - 8, w, h),
-        QRect(x, strip.bottom() + 9, w, h),
-        QRect(strip.left() - w - 8, y, w, h),
-        QRect(strip.right() + 9, y, w, h),
-    ]
-    if view is not None:
-        # Slide along the nearest edge while dragging instead of teleporting above.
-        sides.sort(key=lambda r: (r.topLeft() - target.topLeft()).manhattanLength())
-    for candidate in sides:
-        result = fit(area, candidate)
-        if not result.intersects(strip):
-            return result
-    return None
-
-
-class Details(QWidget):
-    """Reference data only. There are no live unit counts in the local client API."""
-
-    def __init__(self, parent=None):
-        super().__init__(
-            parent,
-            Qt.Widget
-            if parent is not None
-            else Qt.Tool
-            | Qt.WindowStaysOnTopHint
-            | Qt.FramelessWindowHint
-            | Qt.WindowTransparentForInput
-            | Qt.WindowDoesNotAcceptFocus,
-        )
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setFocusPolicy(Qt.NoFocus)
-        self.zoom = 0
-        self.setAttribute(Qt.WA_StyledBackground)
-        self.setWindowTitle("SC2 Companion · Reference")
-        layout = box(self, 12, 6)
-        self.header = label("REFERENCE", "small")
-        self.time = label("", "clock")
-        layout.addLayout(row(self.header, None, self.time))
-        self.name = OpeningTitle("head")
-        self.goal = OpeningTitle("good")
-        self.units = Production()
-        layout.addWidget(self.name)
-        layout.addWidget(self.goal)
-        layout.addWidget(self.units, 1)
-        self.actions = []
-        for _ in range(3):
-            icon, when, title = label(), label("", "good"), OpeningTitle("hint")
-            when.setMinimumWidth(45)
-            layout.addLayout(row(icon, when, title))
-            self.actions.append((icon, when, title))
-        self.signature = self.second = None
-
-    def resize_content(self, zoom):
-        if self.zoom == zoom:
-            return
-        self.zoom = zoom
-        self.setStyleSheet(scale_style(STYLE, zoom))
-        pad = round(12 * zoom)
-        self.layout().setContentsMargins(pad, pad, pad, pad)
-        self.layout().setSpacing(round((6 if self.units.enabled else 4) * zoom))
-        self.units.setMinimumHeight(round(38 * zoom))
-        for _, when, _ in self.actions:
-            when.setMinimumWidth(round(45 * zoom))
-        self.second = None
-
-    def display(self, area, strip, elapsed, build, pack, view=None):
-        if self.signature != (id(build), pack):
-            self.signature = (id(build), pack)
-            self.second = None
-            self.name.setText(build.name)
-            self.goals = timeline_goals(build)
-            self.events = build.visible
-            track = counts_for(build)
-            self.header.setText(
-                "REPLAY REFERENCE" if track and not track.sheet else "OPENING REFERENCE"
-            )
-            self.units.load(pack, track)
-            self.units.setVisible(track is not None)
-            self.zoom = 0
-        target = reference_rect(area, strip, view, self.units.enabled)
-        if target is None:
-            self.hide()
-            return
-        self.resize_content(target.height() / (266 if self.units.enabled else 194))
-        second = int(elapsed)
-        if self.second != second:
-            self.second = second
-            self.time.setText(stamp(elapsed))
-            goal = next(
-                (m for m in sorted(self.goals, key=lambda g: g.at) if m.at >= elapsed),
-                self.goals[0] if self.goals else None,
-            )
-            self.goal.setText(f"{stamp(goal.at)}    {goal.title}" if goal else opening(build).title)
-            upcoming = [event for event in self.events if event.at >= second][:3]
-            for i, controls in enumerate(self.actions):
-                for w in controls:
-                    w.setVisible(i < len(upcoming))
-                if i < len(upcoming):
-                    cue = upcoming[i]
-                    icon, when, title = controls
-                    side = round(26 * self.zoom)
-                    icon.setPixmap(pack.icon(cue).pixmap(side, side))
-                    when.setText(stamp(cue.at))
-                    title.setText(cue.label + (f"   ·   {cue.supply} supply" if cue.supply else ""))
-        self.units.highlight(elapsed)
-        if target != self.geometry():
-            # Flush stale top-level minimums before restoring a smaller size.
-            self.layout().activate()
-            self.setGeometry(target)
-        if not self.isVisible():
-            self.show()
-
-
 class MatchOverlay:
     def __init__(self, host):
         self.host = host
@@ -653,9 +505,6 @@ class MatchOverlay:
         self.picker = None
         self.preview = None
         self.scene = None
-        self.details = None
-        self.expanded = False
-        self.details_clock = None
         self.pending = None
         self.expiry = 0
 
@@ -700,15 +549,9 @@ class MatchOverlay:
         if self.picker and self.picker.isVisible():
             self.picker.close_panel()
             return
-        if state["visible"]:
-            if self.host.native and not state["manual"] and not self.game_area():
-                return
-            self.expanded = not self.expanded
-            self.details_clock = s.clock
-            self.host.tick()
-            return
         if (
-            state["manual"]
+            not s.settings.loading_enabled
+            or state["manual"]
             or state["hidden"]
             or not state["active"]
             or not s.presets.enabled
@@ -737,7 +580,8 @@ class MatchOverlay:
         s = self.service
         match = s.clock.match
         if self.pending and (
-            now >= self.expiry
+            not s.settings.loading_enabled
+            or now >= self.expiry
             or not s.active
             or state["manual"]
             or state["status"] == "Replay"
@@ -758,6 +602,7 @@ class MatchOverlay:
         candidate = match or self.pending
         if (
             candidate
+            and s.settings.loading_enabled
             and candidate.loading
             and not candidate.dismissed
             and s.active
@@ -778,40 +623,9 @@ class MatchOverlay:
         if self.picker:
             self.picker.hide()
 
-    def update_details(self, state, area, strip):
-        if self.details_clock is not self.service.clock or state["status"] in (
-            "Complete",
-            "Inactive",
-            "Replay",
-            "Waiting for SC2",
-            "Menu / loading",
-        ):
-            self.expanded = False
-        if (
-            self.expanded
-            and state["visible"]
-            and area
-            and strip
-            and not self.host.trial
-            and state["id"] in self.service.builds
-        ):
-            if self.details is None:
-                self.details = Details()
-                self.reference_view = read_view(self.host.geometry_memory.settings, REFERENCE)
-            self.details.display(
-                area,
-                strip,
-                state["elapsed"],
-                self.service.get(state["id"]),
-                self.host.pack,
-                self.reference_view,
-            )
-        elif self.details:
-            self.details.hide()
-
     def close(self):
-        for widget in (self.picker, self.scene, self.details):
+        for widget in (self.picker, self.scene):
             if widget:
                 widget.close()
                 widget.deleteLater()
-        self.scene = self.preview = self.picker = self.details = None
+        self.scene = self.preview = self.picker = None

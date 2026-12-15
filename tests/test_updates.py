@@ -221,7 +221,7 @@ def test_banner_waits_for_practice_and_respects_later(app, service):
         assert not window.update_bar.isVisible()
 
         dialog = Preferences(window)
-        dialog.tabs.setCurrentIndex(1)
+        dialog.tabs.setCurrentIndex(3)
         dialog.show()
         app.processEvents()
         assert dialog.download_update.isVisible()

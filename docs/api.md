@@ -17,6 +17,8 @@ Import routes return a list of candidates and perform no writes. The desktop and
 
 In `GET /session`, `id` identifies the opening driving the current strip. A [map preset](practice.md#setup-and-match-selection) or a loading choice can change it for one match. `active` is the Library fallback when all applicable preset lists are empty. `selected` is the opening being previewed. Disabling automatic practice sets `active` to zero.
 
+The session keeps `elapsed` capped at the opening cutoff. During automatic post-opening reminders, `macro_active` is true and `game_time` contains the confirmed SC2 clock in seconds. Otherwise `game_time` is null. `macro_cycle` is the zero-based cycle number during each configured reminder window and null between reminders. `visible` indicates that the strip or reminder is requested after applying visibility settings. The desktop also checks foreground focus before rendering. With macro cycles enabled, status follows the live game or pause state after cutoff.
+
 Requests must use the loopback host and a bounded body with a known length.
 The replay limit is 16 MiB. Other requests are capped at 2,000,000 bytes.
 An invalid token or host returns HTTP 401. Oversized requests return 413

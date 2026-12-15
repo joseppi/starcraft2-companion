@@ -8,6 +8,14 @@ import httpx
 from .maps import DEFAULT, Match
 
 
+def macro_window(sample, cutoff, interval, duration):
+    """Use confirmed SC2 timestamps for both edges, including after a missed poll."""
+    if sample < cutoff:
+        return None
+    cycle, age = divmod(sample - cutoff, interval)
+    return int(cycle) if age < duration else None
+
+
 @dataclass
 class Clock:
     base: float = 0

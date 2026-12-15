@@ -177,14 +177,25 @@ class Build(Model):
         return [c for c in self.cues if c.enabled and c.at < self.cutoff]
 
 
-class Settings(Model):
-    icons: str = Field(default="", max_length=1000)
+class OverlayLayout(Model):
     scale: float = Field(default=1, ge=0.5, le=2)
     opacity: float = Field(default=1, ge=0.2, le=1)
-    speed: float = Field(default=6, ge=3, le=16)
     right: int = Field(default=24, ge=0, le=1900)
     bottom: int = Field(default=270, ge=0, le=1060)
     screen: str = ""
+
+
+class Settings(OverlayLayout):
+    macro_layout: OverlayLayout = Field(default_factory=OverlayLayout)
+    loading_enabled: bool = True
+    strip_enabled: bool = True
+    macro_enabled: bool = False
+    macro_interval: int = Field(default=30, ge=10, le=120)
+    macro_duration: int = Field(default=6, ge=4, le=8)
+    macro_sound: bool = False
+    macro_pulse: bool = True
+    icons: str = Field(default="", max_length=1000)
+    speed: float = Field(default=6, ge=3, le=16)
     keys: tuple[str, str, str] = ("Ctrl+Alt+F8", "Ctrl+Alt+F9", "Ctrl+Alt+F10")
     companion_key: str = COMPANION_KEY
 

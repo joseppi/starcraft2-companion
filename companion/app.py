@@ -331,6 +331,7 @@ def smoke(app, window, api, token, output):
         assert window.grab().save(str(output / "maps.png"))
         preview_settings = Preferences(window)
         preview_settings.show()
+        preview_settings.sections.setCurrentRow(2)
         preview_settings.test_loading.click()
         app.processEvents()
         picker = window.match_overlay.preview
@@ -372,10 +373,19 @@ def smoke(app, window, api, token, output):
                 widget.fields["scale"].setValue(1.25)
                 assert window.trial.draft.scale == 1.25 and window.service.settings.scale == 1
                 editor = widget.backdrop
-                assert editor.strip.outline.isVisible() and editor.reference_box.isVisible()
+                assert editor.strip.outline.isVisible()
                 assert editor.strip.geometry().translated(editor.pos()) == window.overlay.geometry()
-                assert not editor.reference_box.geometry().intersects(editor.strip.geometry())
                 assert widget.grab().save(str(output / "test-overlay.png"))
+                widget.sections.setCurrentRow(1)
+                widget.test_macro.click()
+                app.processEvents()
+                assert window.macro.isVisible() and not window.overlay.isVisible()
+                assert widget.backdrop.strip.outline.isVisible()
+                assert (
+                    widget.backdrop.strip.geometry().translated(widget.backdrop.pos())
+                    == window.macro.geometry()
+                )
+                assert window.macro.grab().save(str(output / "macro-cycle.png"))
                 widget.reject()
                 assert not window.overlay.isVisible() and window.trial is None
                 assert window.service.snapshot() == before
@@ -385,11 +395,7 @@ def smoke(app, window, api, token, output):
         assert window.overlay.isVisible()
         window.control("companion")
         app.processEvents()
-        details = window.match_overlay.details
-        assert details and details.isVisible()
-        assert details.grab().save(str(output / "details.png"))
-        window.control("companion")
-        assert not details.isVisible()
+        assert window.overlay.isVisible() and not window.macro.isVisible()
         for size, t, name in [
             ((408, 150), 123, "overlay"),
             ((816, 300), 259, "overlay-4k"),

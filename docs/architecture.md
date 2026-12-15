@@ -69,11 +69,11 @@ A remote service still sees an ordinary request from your network.
 
 ## Match selection
 
-[Presets](../companion/maps.py) stores ordered Library IDs by map and matchup. A [clock](../companion/session.py) owns the transient match selection, so loading choices do not rewrite the saved armed ID. [Service](../companion/service.py) resolves the effective build for the strip and the local session endpoint. [The picker](../companion/match_ui.py) takes mouse input during loading. Each match starts with All maps and uses only the player list from SC2’s local API for automatic matchup selection. Map selection is manual. The strip and reference panel are click-through. A separate [one-match diagnostic](../companion/menu_check.py) saves only a limited set of screen IDs, clock readings and result metadata.
+[Presets](../companion/maps.py) stores ordered Library IDs by map and matchup. A [clock](../companion/session.py) owns the transient match selection, so loading choices do not rewrite the saved armed ID. [Service](../companion/service.py) resolves the effective build for the strip and the local session endpoint. [The picker](../companion/match_ui.py) takes mouse input during loading. Each match starts with All maps and uses only the player list from SC2’s local API for automatic matchup selection. Map selection is manual. The strip and macro reminder are click-through. Independent Settings switches control the loading picker, timing strip and post-opening reminders. A separate [one-match diagnostic](../companion/menu_check.py) saves only a limited set of screen IDs, clock readings and result metadata.
 
 The [loading preview](../companion/loading_preview.py) hosts the same picker as a child of a full-screen dialog, with a temporary match. Both pickers read `maps/pickerAnchor` and `maps/pickerScale` from `windows.ini`. Each anchor coordinate is a fraction of the available travel on that axis. A smaller game client can limit the displayed scale without overwriting the preference. The dialog discards the background when hidden.
 
-[Transform controls](../companion/transforms.py) exist only during placement tests. The strip uses the existing scale and 1920 × 1080 insets in the library. Each inset scales along its own axis. `overlay/reference` stores a normalized anchor and logical panel size. The separate `overlay/gameImage` and `maps/loadingImage` entries store offsets and scale relative to the preview area. These optional keys leave existing profiles and their picker anchors usable without a database migration.
+[Transform controls](../companion/transforms.py) exist only during placement tests. The timing strip and macro panel store independent displays, scales, opacity and 1920 × 1080 insets in the library. The macro preview loops while its desktop editor is open. Each inset scales along its own axis. The separate `overlay/gameImage` and `maps/loadingImage` entries store offsets and scale relative to the preview area. These optional keys leave existing profiles and their picker anchors usable without a database migration.
 
 ## Schema upgrades
 
@@ -86,3 +86,9 @@ Library v3 and catalog v6 reserve producer rows in existing replay tracks. New i
 Only new profiles receive the starter collection automatically. On an existing profile, **Settings → App & updates** offers any missing starters. Applying the change inserts those openings and the new preferences together. The existing selection and armed opening are preserved. An empty library selects the first new opening and leaves automatic practice off.
 
 For recovery, first quit the application and copy the entire profile, including any SQLite sidecar files. Restore a verified backup into a **separate** test profile under its original filename. Use a matching app version and check the library before adopting that profile.
+
+
+## Macro cycle roadmap
+
+- V2 adds an optional shortcut to acknowledge the current cycle and restart its timer.
+- V3 needs a separate design for post-match replay analysis of worker production gaps, MULE usage, production efficiency, supply blocks and improvement across matches.

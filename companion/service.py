@@ -10,7 +10,7 @@ from .maps import ALL_MAPS, DEFAULT, Presets
 from .menu_check import MenuCheck
 from .migrations import migrate
 from .model import Build, Settings, layout, seed
-from .session import Clock
+from .session import Clock, macro_window
 from .starters import missing_from
 
 meta = MetaData()
@@ -72,7 +72,46 @@ def library_v4(db):
     )
 
 
-LIBRARY_MIGRATIONS = (library_v1, library_v2, library_v3, library_v4)
+def library_v5(db):
+    """Populate overlay defaults without changing existing preferences."""
+    db.execute(
+        """UPDATE prefs SET value=json_insert(value,
+           '$.loading_enabled',json('true'), '$.strip_enabled',json('true'),
+           '$.macro_enabled',json('false'), '$.macro_interval',30,
+           '$.macro_sound',json('false'), '$.macro_pulse',json('true'))
+           WHERE name='settings' AND json_type(value,'$.macro_enabled') IS NULL"""
+    )
+
+
+def library_v6(db):
+    db.execute(
+        """UPDATE prefs SET value=json_insert(value, '$.macro_duration', 6)
+           WHERE name='settings' AND json_type(value,'$.macro_duration') IS NULL"""
+    )
+
+
+def library_v7(db):
+    """Start the independent macro overlay at the previously shared placement."""
+    db.execute(
+        """UPDATE prefs SET value=json_insert(value, '$.macro_layout', json_object(
+            'scale', coalesce(json_extract(value, '$.scale'), 1),
+            'opacity', coalesce(json_extract(value, '$.opacity'), 1),
+            'right', coalesce(json_extract(value, '$.right'), 24),
+            'bottom', coalesce(json_extract(value, '$.bottom'), 270),
+            'screen', coalesce(json_extract(value, '$.screen'), '')))
+           WHERE name='settings' AND json_type(value,'$.macro_layout') IS NULL"""
+    )
+
+
+LIBRARY_MIGRATIONS = (
+    library_v1,
+    library_v2,
+    library_v3,
+    library_v4,
+    library_v5,
+    library_v6,
+    library_v7,
+)
 
 
 def put(conn, **values):
@@ -370,28 +409,35 @@ class Service:
             if c.manual and elapsed >= cutoff:
                 c.status = "Complete"
                 c.base = elapsed = cutoff
-            visible = bool(
-                i
-                and not c.hidden
-                and elapsed < cutoff
-                and c.status != "Complete"
-                and (c.manual or c.status in ("In game", "Game paused"))
-            )
             if not i:
                 elapsed = 0
             status = c.status if i else "Inactive"
-            if (
-                i
-                and elapsed >= cutoff
-                and (visible or c.manual or status in ("In game", "Game paused"))
-            ):
+            live = status in ("In game", "Game paused")
+            macro = bool(
+                i and not c.manual and live and self.settings.macro_enabled and c.sample >= cutoff
+            )
+            cycle = (
+                macro_window(
+                    c.sample, cutoff, self.settings.macro_interval, self.settings.macro_duration
+                )
+                if macro
+                else None
+            )
+            if i and elapsed >= cutoff and (c.manual or live) and not macro:
                 status = "Complete"
+            strip = bool(
+                i and elapsed < cutoff and (c.manual or (live and self.settings.strip_enabled))
+            )
+            visible = not c.hidden and (strip or cycle is not None)
             return {
                 "id": i,
                 "active": self.active,
                 "selected": self.selected,
                 "manual": c.manual,
                 "elapsed": min(elapsed, cutoff),
+                "macro_active": macro,
+                "macro_cycle": cycle,
+                "game_time": c.sample if macro else None,
                 "visible": visible,
                 "status": status,
                 "hidden": c.hidden,

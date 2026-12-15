@@ -17,9 +17,11 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QKeySequenceEdit,
     QLineEdit,
+    QListWidget,
     QMessageBox,
     QPlainTextEdit,
     QSpinBox,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -29,12 +31,23 @@ from PySide6.QtWidgets import (
 from . import imports
 from .geometry import WindowGeometry
 from .icon_settings import IconSettings
-from .model import ADDONS, MATCHES, PARENTS, STRUCTURES, Cue, Settings, precise, seed, stamp
+from .model import (
+    ADDONS,
+    MATCHES,
+    PARENTS,
+    STRUCTURES,
+    Cue,
+    OverlayLayout,
+    Settings,
+    precise,
+    seed,
+    stamp,
+)
 from .overlay_preview import GameplayBackdrop, pin_settings
 from .planning.spec import CC, MOVES
 from .research import RESEARCH
 from .timeline import CC_ACCENT, Pack, strip_factor
-from .transforms import GAME_IMAGE, REFERENCE, clamp, fit, read_view, write_view
+from .transforms import GAME_IMAGE, clamp, fit, read_view, write_view
 from .version import VERSION
 from .widgets import Preview, box, button, card, combo, label, row
 
@@ -658,7 +671,7 @@ class Preferences(QDialog):
         self.setWindowModality(Qt.WindowModal)
         self.memory = parent.geometry_memory.settings
         self.game_image = read_view(self.memory, GAME_IMAGE)
-        self.reference_view = read_view(self.memory, REFERENCE)
+        self.preview_macro = False
         self.arranging = False
         self.backdrop = None
         self.pinned = False
@@ -674,82 +687,136 @@ class Preferences(QDialog):
                 QKeySequenceEdit QLineEdit { padding:0 6px; }
             """)
         layout.addWidget(self.tabs)
-        overlay = QWidget()
-        outer = box(overlay, 12, 7)
-        self.tabs.addTab(overlay, "Overlay && shortcuts")
+        customization = QWidget()
+        customization.setStyleSheet("""
+            QCheckBox::indicator {width:14px; height:14px; border:1px solid #6c8499; border-radius:4px; background:#142335;}
+            QCheckBox::indicator:checked {background:#65dec9; border-color:#65dec9;}
+            QCheckBox::indicator:hover {border-color:#eaf5ff;}
+        """)
+        self.tabs.addTab(customization, "Customization")
+        columns = box(customization, 10, 12, h=True)
+        self.sections = QListWidget()
+        self.sections.setAccessibleName("Customization sections")
+        self.sections.addItems(["In-game overlay", "Macro cycles", "Loading screen"])
+        self.sections.setFixedWidth(max(155, self.sections.sizeHintForColumn(0) + 18))
+        self.sections.setCurrentRow(0)
+        columns.addWidget(self.sections)
+        self.pages = QStackedWidget()
+        columns.addWidget(self.pages, 1)
+        overlay, macro, loading = QWidget(), QWidget(), QWidget()
+        for page in (overlay, macro, loading):
+            self.pages.addWidget(page)
+        self.sections.currentRowChanged.connect(self.pages.setCurrentIndex)
+        self.pages.currentChanged.connect(lambda _: self.stop_test())
+        outer = box(overlay, 6, 8)
+        self.options = {}
+
+        def option(layout, key, title):
+            field = QCheckBox(title)
+            field.setChecked(getattr(s, key))
+            layout.addWidget(field)
+            self.options[key] = field
+
+        option(outer, "strip_enabled", "Show build order in automatic practice")
         self.test = button(
             "Customize in-game overlay",
             self.toggle_test,
             "primary",
             "Show a 20-second ByuN sample with the current settings",
         )
-        self.test_loading = button(
-            "Customize loading screen",
-            self.open_loading_preview,
-            "primary",
-            "Move and resize the opening picker with the bundled ByuN sample",
-        )
-        for action in (self.test, self.test_loading):
-            action.setMinimumHeight(28)
-        actions = row(self.test, self.test_loading)
-        actions.setStretch(0, 1)
-        actions.setStretch(1, 1)
-        outer.addLayout(actions)
-        self.test_status = label(
-            "Both previews use ByuN’s 2-1-1 vs Dark. Drag a layer or resize it from a corner. Loading screen changes save automatically.",
-            "hint",
-            True,
-        )
-        self.test_status.setMaximumWidth(555)
-        self.test_status.setMinimumHeight(2 * self.test_status.fontMetrics().lineSpacing())
-        self.show_reference = QCheckBox("Show reference panel")
-        self.show_reference.setChecked(True)
-        self.show_reference.setToolTip(
-            "Show the optional reference panel during desktop testing. In a match, use the Picker / details shortcut."
-        )
-        self.show_reference.clicked.connect(self.update_test)
+        outer.addWidget(self.test)
+        self.idle_text = "Move or resize the timing strip using ByuN’s opening. Macro cycles have their own layout."
+        self.test_status = label(self.idle_text, "hint", True)
+        self.test_status.setMaximumWidth(440)
+        self.test_status.setMinimumHeight(3 * self.test_status.fontMetrics().lineSpacing())
         outer.addWidget(self.test_status)
-        outer.addLayout(row(label("In-game overlay", "head"), None, self.show_reference))
-        self.idle_text = self.test_status.text()
+
+        cycles = box(macro, 6, 8)
+        option(cycles, "macro_enabled", "Enable Terran macro cycles")
+        self.test_macro = button(
+            "Customize macro cycle", lambda: self.toggle_test(macro=True), "primary"
+        )
+        cycles.addWidget(self.test_macro)
+        cycles.addWidget(
+            label(
+                "Drag to move, resize from a corner or double-click to reset. Apply saves the layout.",
+                "hint",
+                True,
+            )
+        )
+        timing = QFormLayout()
+        timing.setSpacing(6)
+        cycles.addLayout(timing)
+
+        def seconds(title, minimum, maximum, value):
+            field = QSpinBox()
+            field.setAccessibleName(title)
+            field.setRange(minimum, maximum)
+            field.setValue(value)
+            field.setSuffix(" s")
+            field.setButtonSymbols(QAbstractSpinBox.NoButtons)
+            field.lineEdit().setMinimumWidth(128)
+            field.lineEdit().setTextMargins(10, 0, 0, 0)
+            less = button("−", field.stepDown, tip="Decrease " + title.lower())
+            more = button("+", field.stepUp, tip="Increase " + title.lower())
+            for control in (less, more):
+                control.setFixedWidth(40)
+                control.setAutoRepeat(True)
+            timing.addRow(title, row(field, less, more, gap=5))
+            return field
+
+        self.macro_interval = seconds("Repeat every", 10, 120, s.macro_interval)
+        self.macro_duration = seconds("Duration", 4, 8, s.macro_duration)
+        self.macro_screen, self.macro_fields = self.layout_controls(timing, s.macro_layout)
+        alerts = row()
+        option(alerts, "macro_pulse", "Pulse on appearance")
+        option(alerts, "macro_sound", "Play sound")
+        cycles.addLayout(alerts)
+        cycles.addWidget(
+            label(
+                "Reminders start at the opening cutoff, even when the timing strip is hidden.",
+                "hint",
+                True,
+            )
+        )
+        cycles.addStretch()
+
+        picker = box(loading, 6, 12)
+        option(picker, "loading_enabled", "Show opening picker during loading")
+        picker.addWidget(
+            label(
+                "With the picker off, automatic practice still uses your Setup presets.",
+                "hint",
+                True,
+            )
+        )
+        self.test_loading = button("Customize loading screen", self.open_loading_preview, "primary")
+        picker.addWidget(self.test_loading)
+        picker.addWidget(
+            label(
+                "Drag to move, resize from a corner or double-click to reset. Loading screen changes save immediately, even if you cancel Settings.",
+                "hint",
+                True,
+            )
+        )
+        picker.addStretch()
         self.sample = seed()
         self.icon_delay = QTimer(self)
         self.icon_delay.setSingleShot(True)
         self.icon_delay.timeout.connect(self.refresh)
         form = QFormLayout()
         form.setSpacing(6)
-        self.screen = combo(
-            ["Follow game / primary display"] + [d.name() for d in QApplication.screens()]
-        )
-        if s.screen:
-            self.screen.setCurrentText(s.screen)
-        form.addRow("Display", self.screen)
-        self.fields = {}
-        for attr, title, lo, hi, step in [
-            ("scale", "Strip scale", 0.5, 2, 0.05),
-            ("opacity", "Strip opacity", 0.2, 1, 0.05),
-            ("speed", "Scroll speed · px/s", 3, 16, 0.5),
-            ("right", "Strip right inset · px", 0, 1900, 1),
-            ("bottom", "Strip bottom inset · px", 0, 1060, 1),
-        ]:
-            field = QSpinBox() if step == 1 else QDoubleSpinBox()
-            field.setButtonSymbols(QAbstractSpinBox.NoButtons)
-            # Some Windows Qt styles collapse the editor to 1 px without native arrows.
-            field.lineEdit().setMinimumWidth(128)
-            field.lineEdit().setTextMargins(10, 0, 0, 0)
-            field.setAccessibleName(title)
-            field.setRange(lo, hi)
-            field.setSingleStep(step)
-            field.setValue(getattr(s, attr))
-            self.fields[attr] = field
-            down = button("−", field.stepDown, tip="Decrease " + title)
-            up = button("+", field.stepUp, tip="Increase " + title)
-            for control in (down, up):
-                control.setFixedWidth(40)
-                control.setAutoRepeat(True)
-            form.addRow(title, row(field, down, up, gap=5))
+        self.screen, self.fields = self.layout_controls(form, s, strip=True)
+        outer.addLayout(form)
+        shortcuts = QWidget()
+        self.tabs.addTab(shortcuts, "Shortcuts")
+        keys = box(shortcuts, 18, 12)
+        form = QFormLayout()
+        keys.addLayout(form)
+        keys.addStretch()
         self.keys = []
         for title, key in zip(
-            ("Start / pause / resume", "Reset manual", "Toggle visibility", "Picker / details"),
+            ("Start / pause / resume", "Reset manual", "Toggle visibility", "Loading picker"),
             s.shortcuts,
         ):
             w = QKeySequenceEdit()
@@ -757,7 +824,6 @@ class Preferences(QDialog):
             w.setKeySequence(key)
             self.keys.append(w)
             form.addRow(title, w)
-        outer.addLayout(form)
         outer.addWidget(
             label(
                 "Insets and speed use 1920 × 1080 pixels. If the strip is missing in SC2, try Options → Graphics → Windowed (Fullscreen).",
@@ -767,15 +833,17 @@ class Preferences(QDialog):
         )
         self.warning = label("", "warn", True)
         self.warning.setMaximumWidth(550)
-        outer.addWidget(self.warning)
-        self.add_application_tab()
+        outer.addStretch()
+        layout.addWidget(self.warning)
         self.icon_page = IconSettings(parent.service)
         self.tabs.addTab(self.icon_page, "Icons")
+        self.add_application_tab()
         self.icons = self.icon_page.folder
         self.rejected.connect(self.icon_page.finish)
         self.icons.textChanged.connect(lambda: self.icon_delay.start(250))
-        for field in self.fields.values():
+        for field in (*self.fields.values(), *self.macro_fields.values(), self.macro_duration):
             field.valueChanged.connect(self.update_test)
+        self.macro_screen.currentIndexChanged.connect(self.update_test)
         self.screen.currentIndexChanged.connect(self.update_test)
         self.refresh()
         self.tabs.currentChanged.connect(lambda _: self.stop_test())
@@ -787,6 +855,44 @@ class Preferences(QDialog):
                 button("Apply", self.apply, "primary"),
             )
         )
+
+    @staticmethod
+    def layout_controls(form, s, *, strip=False):
+        screen = combo(
+            ["Follow game / primary display"] + [d.name() for d in QApplication.screens()]
+        )
+        if s.screen:
+            screen.setCurrentText(s.screen)
+        form.addRow("Display", screen)
+        fields = {}
+        specs = [
+            ("scale", "Strip scale", 0.5, 2, 0.05),
+            ("opacity", "Strip opacity", 0.2, 1, 0.05),
+            ("right", "Strip right inset · px", 0, 1900, 1),
+            ("bottom", "Strip bottom inset · px", 0, 1060, 1),
+        ]
+        if strip:
+            specs.insert(2, ("speed", "Scroll speed · px/s", 3, 16, 0.5))
+        for attr, title, lo, hi, step in specs:
+            if not strip:
+                title = title.replace("Strip ", "").capitalize()
+            field = QSpinBox() if step == 1 else QDoubleSpinBox()
+            field.setButtonSymbols(QAbstractSpinBox.NoButtons)
+            # Some Windows Qt styles collapse the editor to 1 px without native arrows.
+            field.lineEdit().setMinimumWidth(128)
+            field.lineEdit().setTextMargins(10, 0, 0, 0)
+            field.setAccessibleName(title)
+            field.setRange(lo, hi)
+            field.setSingleStep(step)
+            field.setValue(getattr(s, attr))
+            fields[attr] = field
+            down = button("−", field.stepDown, tip="Decrease " + title)
+            up = button("+", field.stepUp, tip="Increase " + title)
+            for control in (down, up):
+                control.setFixedWidth(40)
+                control.setAutoRepeat(True)
+            form.addRow(title, row(field, down, up, gap=5))
+        return screen, fields
 
     def add_application_tab(self):
         pane = QWidget()
@@ -875,15 +981,20 @@ class Preferences(QDialog):
         self.icon_delay.stop()
         self.test_pack = Pack(self.icons.text().strip())
         self.icon_page.preview(self.test_pack)
-        self.warning.setText(
-            self.test_pack.warning()
-            or ("Custom icons loaded" if self.test_pack.folder else "Using built-in icons")
-        )
+        self.warning.setText(self.test_pack.warning())
+        self.warning.setVisible(bool(self.warning.text()))
         self.update_test()
 
     def read_settings(self):
         return Settings(
             icons=self.icons.text(),
+            macro_layout=OverlayLayout(
+                screen=self.macro_screen.currentText() if self.macro_screen.currentIndex() else "",
+                **{k: w.value() for k, w in self.macro_fields.items()},
+            ),
+            macro_interval=self.macro_interval.value(),
+            macro_duration=self.macro_duration.value(),
+            **{name: field.isChecked() for name, field in self.options.items()},
             screen=self.screen.currentText() if self.screen.currentIndex() else "",
             keys=tuple(w.keySequence().toString() for w in self.keys[:3]),
             companion_key=self.keys[3].keySequence().toString(),
@@ -897,7 +1008,7 @@ class Preferences(QDialog):
         self.refresh()
         self.host.match_overlay.test(self)
 
-    def toggle_test(self):
+    def toggle_test(self, *, macro=False):
         if self.host.trial is self:
             self.stop_test()
             return
@@ -908,6 +1019,12 @@ class Preferences(QDialog):
         self.started = monotonic()
         self.arranging = False
         self.host.trial = self
+        self.preview_macro = macro
+        self.preview_notify = macro
+        if macro:
+            self.test_macro.setText("Stop preview")
+            self.update_test()
+            return
         self.test.setToolTip("Stop the test and return to normal practice")
         self.test_status.setText(
             "Click a layer to edit. Drag to move, pull a corner to resize or double-click to reset. Apply saves your layout."
@@ -920,47 +1037,51 @@ class Preferences(QDialog):
         self.draft = self.read_settings()
         self.host.current_plan = None
         self.host.next_bounds = 0
+        if self.preview_macro:
+            self.host.tick()
+            return
         self.host.overlay.load(self.sample, self.test_pack, self.draft)
         self.host.overlay.setWindowOpacity(self.draft.opacity)
         self.host.tick()
 
     def placement_changed(self):
-        return self.game_image != read_view(
-            self.memory, GAME_IMAGE
-        ) or self.reference_view != read_view(self.memory, REFERENCE)
+        return self.game_image != read_view(self.memory, GAME_IMAGE)
 
     def editing(self, layer):
-        # A player arranging three layers should not race the initial countdown.
         self.arranging = True
+        if self.preview_macro:
+            return
         self.test.setText("Stop test")
         self.test_status.setText(
             f"{layer}   ·   Drag to move, use the corners to resize or double-click to reset. Apply saves your layout."
         )
 
-    def change_strip(self, rect, resizing):
+    def change_placement(self, rect, resizing):
         area = self.backdrop.rect()
-        scale = self.draft.scale
+        scale = self.draft.macro_layout.scale if self.preview_macro else self.draft.scale
         if resizing:
-            scale = clamp(round(rect.width() / (408 * strip_factor(area)), 2), 0.5, 2)
+            scale = clamp(
+                round(rect.width() / (self.backdrop.base_width * strip_factor(area)), 2), 0.5, 2
+            )
         rect = fit(area, rect)
         right = round((area.right() - rect.right()) * 1920 / area.width())
         bottom = round((area.bottom() - rect.bottom()) * 1080 / area.height())
-        self.set_strip(scale, right, bottom)
+        self.set_placement(scale, right, bottom)
 
-    def set_strip(self, scale, right, bottom):
+    def set_placement(self, scale, right, bottom):
         # Update the three controls as one edit. The current timeline and the
         # user's real practice clock continue without rebuilding the opening.
         for key, value in (("scale", scale), ("right", right), ("bottom", bottom)):
-            field = self.fields[key]
+            field = (self.macro_fields if self.preview_macro else self.fields)[key]
             with QSignalBlocker(field):
                 field.setValue(value)
         self.draft = self.read_settings()
         self.host.next_bounds = 0
         self.host.tick()
 
-    def reset_strip(self):
-        defaults = Settings()
-        self.set_strip(defaults.scale, defaults.right, defaults.bottom)
+    def reset_placement(self):
+        defaults = OverlayLayout()
+        self.set_placement(defaults.scale, defaults.right, defaults.bottom)
 
     def desktop_preview(self):
         return (
@@ -970,6 +1091,8 @@ class Preferences(QDialog):
         )
 
     def update_countdown(self, now):
+        if self.preview_macro:
+            return self.desktop_preview() or now - self.started < self.draft.macro_duration
         if self.arranging and self.desktop_preview():
             return True
         remaining = math.ceil(self.TEST_SECONDS - (now - self.started))
@@ -1006,6 +1129,9 @@ class Preferences(QDialog):
         if self.host.trial is not self:
             return
         self.host.trial = None
+        self.preview_macro = False
+        self.test_macro.setText("Customize macro cycle")
+        self.host.macro.hide()
         self.host.overlay.hide()
         self.show_backdrop(None)
         if self.backdrop:
@@ -1027,17 +1153,22 @@ class Preferences(QDialog):
         super().hideEvent(event)
 
     def defaults(self):
-        self.reference_view = None
         self.game_image = None
         if self.backdrop:
             self.backdrop.picture.restore()
-            self.backdrop.reset_reference()
         s = Settings()
+        for name, field in self.options.items():
+            field.setChecked(getattr(s, name))
+        self.macro_interval.setValue(s.macro_interval)
+        self.macro_duration.setValue(s.macro_duration)
         for attr, w in self.fields.items():
             w.setValue(getattr(s, attr))
         for w, k in zip(self.keys, s.shortcuts):
             w.setKeySequence(k)
         self.screen.setCurrentIndex(0)
+        self.macro_screen.setCurrentIndex(0)
+        for attr, field in self.macro_fields.items():
+            field.setValue(getattr(s.macro_layout, attr))
         self.icons.clear()
         self.auto_updates.setChecked(True)
         self.add_starters.setChecked(False)
@@ -1053,6 +1184,7 @@ class Preferences(QDialog):
         except ValueError as exc:
             self.tabs.setCurrentIndex(0)
             self.warning.setText(str(exc))
+            self.warning.show()
             if self.host.keys:
                 try:
                     self.host.keys.restore(old)
@@ -1060,8 +1192,6 @@ class Preferences(QDialog):
                     pass
             return
         write_view(self.memory, GAME_IMAGE, self.game_image)
-        write_view(self.memory, REFERENCE, self.reference_view)
-        self.host.match_overlay.reference_view = self.reference_view
         self.icon_page.finish(s.icons)
         self.host.updates.set_automatic(self.auto_updates.isChecked())
         if self.was_enabled != self.menu_test.isChecked():

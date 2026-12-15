@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from .dialogs import ImportDialog, Preferences, Review
 from .discover_ui import Discover
 from .geometry import WindowGeometry
+from .macro import MacroPanel
 from .maps import ALL_MAPS, DEFAULT
 from .maps_ui import Maps
 from .match_ui import MatchOverlay
@@ -63,6 +64,9 @@ class Window(QWidget):
         self.target = None
         self.overlay_area = None
         self.overlay = Timeline(True)
+        self.macro = MacroPanel()
+        self.last_macro = None
+        self.macro_match = None
         self.match_overlay = MatchOverlay(self)
         self.setWindowTitle(f"SC2 Companion {VERSION}")
         self.setWindowIcon(emblem())
@@ -365,6 +369,7 @@ class Window(QWidget):
                 )
         else:
             self.overlay.hide()
+            self.macro.hide()
             event.accept()
 
     def shutdown(self):
@@ -376,6 +381,7 @@ class Window(QWidget):
             self.trial.stop_test()
         self.timer.stop()
         self.overlay.hide()
+        self.macro.hide()
         if self.tray:
             self.tray.hide()
         if self.keys:
@@ -545,7 +551,7 @@ class Window(QWidget):
             if self.timer.interval() != 100:
                 self.timer.setInterval(100)
             self.overlay.hide()
-            self.match_overlay.update_details(state, None, None)
+            self.macro.hide()
             self.next_bounds = 0
             return
         with s.lock:
@@ -555,7 +561,24 @@ class Window(QWidget):
             # The saved fallback ID can differ after a manual drag in Setup.
             current = i if state["manual"] or s.clock.match else s.automatic_default
             title = s.get(current).name if current else ""
-            if not trial and state["visible"] and self.current_plan != (s.revision, i):
+            cycle = state["macro_cycle"]
+            notify = False
+            if self.macro_match is not s.clock.match:
+                self.macro_match = s.clock.match
+                self.last_macro = None
+            if cycle is not None:
+                token = (i, cycle, s.settings.macro_interval)
+                age = state["game_time"] - s.get(i).cutoff - cycle * s.settings.macro_interval
+                notify = token != self.last_macro and age < 1 and state["status"] == "In game"
+                self.last_macro = token
+                # Interpolate only the line. Confirmed samples control panel visibility.
+                age += max(0, s.clock.elapsed(now) - state["game_time"])
+            if (
+                not trial
+                and state["visible"]
+                and cycle is None
+                and self.current_plan != (s.revision, i)
+            ):
                 self.overlay.load(s.get(i), self.pack, s.settings)
                 self.overlay.setWindowOpacity(s.settings.opacity)
                 self.current_plan = (s.revision, i)
@@ -569,9 +592,17 @@ class Window(QWidget):
             self.timer.setInterval(interval)
         manual = state["manual"]
         seconds = int(state["elapsed"])
-        details = self.match_overlay.details
-        reference = bool(state["visible"] and not trial and details and details.isVisible())
-        signature = (status, manual, seconds, state["hidden"], current, bool(trial), reference)
+        if state["macro_active"]:
+            seconds = int(state["game_time"])
+        signature = (
+            status,
+            manual,
+            seconds,
+            state["hidden"],
+            current,
+            bool(trial),
+            state["macro_active"],
+        )
         if signature != self.last_status:
             self.last_status = signature
             if self.updates.available:
@@ -581,7 +612,7 @@ class Window(QWidget):
                 + "  ·  "
                 + ("Waiting for match" if status == "Menu / loading" else status)
                 + ("   ·   Hidden" if state["hidden"] else "")
-                + ("   ·   Reference open" if reference else "")
+                + ("   ·   Macro cycles" if state["macro_active"] else "")
             )
             other_build = bool(current and current != state["selected"])
             if other_build and (manual or status == "SC2 disconnected"):
@@ -620,6 +651,37 @@ class Window(QWidget):
                 help_text = AUTO_HELP.get(status, "Matchups take priority")
             self.help.setText(help_text)
             self.help.setToolTip(help_text)
+        macro_preview = trial and trial.preview_macro
+        if macro_preview or (not trial and cycle is not None and state["visible"]):
+            self.overlay.hide()
+            self.next_bounds = 0
+            settings = trial.draft if trial else s.settings
+            monitor = settings.macro_layout.screen
+            desktop = macro_preview and trial.desktop_preview()
+            if macro_preview:
+                age = (now - trial.started) % settings.macro_duration
+                notify = trial.preview_notify
+                trial.preview_notify = False
+            if desktop:
+                area = bounds(None, monitor)
+            else:
+                if self.native and now >= self.next_search:
+                    self.game = find_game()
+                    self.next_search = now + 1
+                area = bounds(self.game, monitor) if self.game or not self.native else None
+            if macro_preview:
+                trial.show_backdrop(area if desktop else None)
+            if area:
+                self.macro.display(
+                    area, settings, trial.test_pack if trial else self.pack, now, notify, age
+                )
+                if desktop:
+                    trial.backdrop.arrange(self.macro.geometry())
+                    trial.above_strip()
+            else:
+                self.macro.hide()
+            return
+        self.macro.hide()
         if trial or state["visible"]:
             settings = trial.draft if trial else s.settings
             elapsed = (
@@ -658,9 +720,7 @@ class Window(QWidget):
                     if trial.backdrop and trial.backdrop.isVisible():
                         trial.backdrop.arrange(self.target)
                     trial.above_strip()
-                self.match_overlay.update_details(state, self.overlay_area, self.target)
                 return
-        self.match_overlay.update_details(state, None, None)
         if self.overlay.isVisible():
             self.overlay.hide()
         if not (trial or state["visible"]):

@@ -1,7 +1,7 @@
 """Interaction regressions for the two desktop-only placement tests."""
 
 import pytest
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, Qt
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
@@ -9,12 +9,11 @@ from PySide6.QtWidgets import QApplication, QWidget
 from companion.app import unsaved
 from companion.dialogs import Preferences
 from companion.maps import Match
-from companion.match_ui import POSITION, Picker, reference_rect
+from companion.match_ui import POSITION, Picker
 from companion.transforms import (
     GAME_IMAGE,
     LOADING_IMAGE,
     PICKER_SCALE,
-    REFERENCE,
     image_rect,
     read_view,
 )
@@ -153,7 +152,7 @@ def test_loading_image_has_its_own_saved_transform(host, app):
     dialog.reject()
 
 
-def test_placement_apply_cancel_and_real_reference(host, app, monkeypatch):
+def test_placement_apply_cancel_and_live_strip(host, app, monkeypatch):
     w = host
     area = QRect(0, 0, 1920, 1080)
     monkeypatch.setattr("companion.window.bounds", lambda *_: area)
@@ -169,11 +168,9 @@ def test_placement_apply_cancel_and_real_reference(host, app, monkeypatch):
     d = preview()
     bg = d.backdrop
     drag(bg.strip, QPoint(-245, -20))
-    drag(bg.reference_box, QPoint(-450, 0))
     assert d.arranging and d.update_countdown(d.started + 60) and unsaved(d)
     d.reject()
     assert original == w.service.settings and not w.trial
-    assert not d.memory.contains(REFERENCE)
     d = preview()
     bg = d.backdrop
     drag(bg.strip, QPoint(-150, -45))
@@ -183,36 +180,22 @@ def test_placement_apply_cancel_and_real_reference(host, app, monkeypatch):
         w.overlay.geometry() == bg.strip.geometry()
         and w.overlay.windowFlags() & Qt.WindowTransparentForInput
     )
-    drag(bg.reference_box, QPoint(-680, -80))
-    drag(bg.reference_box, QPoint(100, 60), bg.reference_box.rect().bottomRight() - QPoint(5, 5))
     drag(bg.picture, QPoint(-200, -125), bg.picture.rect().bottomRight() - QPoint(6, 6))
-    layout = (bg.strip.geometry(), bg.reference.geometry(), bg.picture.geometry())
-    assert not layout[0].intersects(layout[1]) and layout[1].height() > 266
-    assert layout[2].width() < area.width()
+    layout = (bg.strip.geometry(), bg.picture.geometry())
+    assert layout[1].width() < area.width()
     assert original == w.service.settings and not d.memory.contains(GAME_IMAGE)
     d.apply()
     app.processEvents()
     d = preview()
     bg = d.backdrop
     assert not unsaved(d) and not d.memory.contains(LOADING_IMAGE)
-    assert layout == (bg.strip.geometry(), bg.reference.geometry(), bg.picture.geometry())
-    d.show_reference.click()
-    assert not bg.reference.isVisible() and not bg.reference_box.isVisible()
+    assert layout == (bg.strip.geometry(), bg.picture.geometry())
     d.reject()
     w.control("start")
     w.control("companion")
     w.tick()
-    ref = w.match_overlay.details
-    assert ref.geometry() == layout[1] and w.overlay.geometry() == layout[0]
-    assert ref.windowFlags() & Qt.WindowTransparentForInput
+    assert w.overlay.geometry() == layout[0]
     assert not w.trial and all(not child.isVisible() for child in w.overlay.findChildren(QWidget))
-
-
-def test_large_reference_stays_clear_of_strip_on_smaller_clients():
-    area = QRect(-1280, 0, 1280, 720)
-    strip = QRect(-338, 440, 272, 100)
-    r = reference_rect(area, strip, QRectF(1, 1, 1180, 560))
-    assert r and area.contains(r) and not r.intersects(strip)
 
 
 @pytest.mark.parametrize("area", [QRect(-3440, 0, 3440, 1440), QRect(0, -800, 800, 800)])
@@ -230,3 +213,50 @@ def test_strip_drag_reaches_all_edges(host, app, area, monkeypatch):
         drag(strip, QPoint(5000, 5000))
         assert host.overlay.geometry().bottomRight() == area.bottomRight()
     dialog.reject()
+
+
+@pytest.mark.parametrize(("x", "y"), [(-1, -1), (-1, 1), (1, -1), (1, 1)])
+def test_macro_layout_is_independent(host, app, monkeypatch, x, y):
+    area = QRect(-1920, 0, 1920, 1080)
+    monkeypatch.setattr("companion.window.bounds", lambda *_: area)
+    initial = host.service.settings
+
+    def open_editor():
+        d = Preferences(host)
+        d.show()
+        d.sections.setCurrentRow(1)
+        d.test_macro.click()
+        app.processEvents()
+        return d
+
+    d = open_editor()
+    handle = d.backdrop.strip
+    assert handle.outline.parentWidget() is host.macro
+    original = host.macro.geometry()
+    drag(handle, QPoint(-400, -160))
+    moved = host.macro.geometry()
+    assert moved == original.translated(-400, -160)
+    corner = QPoint(5 if x < 0 else handle.width() - 5, 5 if y < 0 else handle.height() - 5)
+    drag(handle, QPoint(x * 70, y * 17), corner)
+    resized = host.macro.geometry()
+    assert resized.width() == 350 and resized.height() == 85
+    assert resized.x() == moved.x() - (70 if x < 0 else 0)
+    assert resized.y() == moved.y() - (17 if y < 0 else 0)
+    assert handle.geometry().translated(area.topLeft()) == resized
+    d.macro_fields["opacity"].setValue(0.65)
+    assert host.macro.windowOpacity() == pytest.approx(0.65, abs=0.005)
+    assert d.read_settings().scale == initial.scale
+    assert d.read_settings().right == initial.right
+    assert d.read_settings().bottom == initial.bottom
+    assert d.read_settings().opacity == initial.opacity
+    assert unsaved(d)
+    d.apply()
+    assert not host.macro.isVisible()
+    d = open_editor()
+    assert host.macro.geometry() == resized
+    QTest.mouseDClick(d.backdrop.strip, Qt.LeftButton)
+    assert host.macro.geometry() == original
+    d.reject()
+    assert host.service.settings.macro_layout.scale == 1.25
+    assert not host.macro.isVisible()
+    assert all(not child.isVisible() for child in host.macro.findChildren(QWidget))
