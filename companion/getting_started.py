@@ -52,7 +52,7 @@ FIRST_MATCH = {
     ),
     "match": (
         "Play with Tank Drop",
-        "Start a regular Faster game in SC2 with Tank Drop selected.",
+        "Start a regular Faster game in SC2 with Tank Drop selected. The Play tab uses ByuN.",
     ),
 }
 EXPLORE = {
@@ -466,6 +466,7 @@ class GettingStarted(QWidget):
         self.content = QWidget(self)
         self.pages = box(self.content, gap=0)
         self.handle = Handle(self)
+        self.suspended = False
         self.drawer_open = False
         self.toggle = button("Getting Started", self.toggle_panel)
         self.toggle.setCheckable(True)
@@ -594,6 +595,13 @@ class GettingStarted(QWidget):
         else:
             self.enable(False)
 
+    def suspend(self, busy):
+        self.suspended = busy
+        if busy:
+            GuideCue.clear(self.window())
+        self.toggle.setEnabled(not busy)
+        self.fit()
+
     def enable(self, enabled):
         if self.enabled == enabled:
             return
@@ -632,7 +640,7 @@ class GettingStarted(QWidget):
         compact = self.compact
         if not compact:
             self.drawer_open = False
-        visible = self.enabled and (not compact or self.drawer_open)
+        visible = self.enabled and not self.suspended and (not compact or self.drawer_open)
         self.toggle.setChecked(visible)
         self.toggle.setToolTip(
             "Hide checklist and keep progress" if visible else "Show the Getting Started checklist"

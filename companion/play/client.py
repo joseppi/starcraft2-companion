@@ -1,0 +1,465 @@
+"""Own retail SC2 processes and expose a read-only human participant."""
+
+import ctypes
+import os
+import re
+import socket
+import subprocess
+import sys
+from contextlib import contextmanager, nullcontext, suppress
+from dataclasses import dataclass
+from hashlib import file_digest, sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import perf_counter as now
+from time import sleep
+
+import psutil
+from s2clientprotocol import common_pb2 as common
+from s2clientprotocol import sc2api_pb2 as sc
+from websockets.sync.client import connect
+
+from companion.map_depot import LADDER, cached_archive
+
+from . import ownership, profiles
+
+RACES = {"Zerg": common.Zerg, "Protoss": common.Protoss, "Terran": common.Terran}
+LEVELS = {
+    "Very Easy": sc.VeryEasy,
+    "Easy": sc.Easy,
+    "Medium": sc.Medium,
+    "Medium Hard": sc.MediumHard,
+    "Hard": sc.Hard,
+    "Harder": sc.Harder,
+    "Very Hard": sc.VeryHard,
+}
+CLIENTS = {"sc2.exe", "sc2_x64.exe", "sc2switcher.exe", "sc2switcher_x64.exe"}
+# ExecuteInfo is a discovery hint. Only launch the reviewed, signed Windows build.
+SUPPORTED_BUILD = 98745
+RETAIL_SHA256 = "2400f6a90e082320238c01c9f812649366b6597ea528cd4c79372eade5fd5aa8"
+COMMANDS = frozenset(
+    {
+        "ping",
+        "create_game",
+        "join_game",
+        "game_info",
+        "data",
+        "observation",
+        "restart_game",
+        "quit",
+    }
+)
+
+
+@dataclass(frozen=True)
+class MatchSpec:
+    arena: str = "Fear and Faith LE"
+    opponent: str = "Zerg"
+    difficulty: str = "Very Easy"
+    use_hotkeys: bool = True
+
+    def __post_init__(self):
+        if (
+            self.arena not in LADDER
+            or self.opponent not in RACES
+            or self.difficulty not in LEVELS
+            or type(self.use_hotkeys) is not bool
+        ):
+            raise ValueError("Choose a cached ladder map, a race and a standard AI difficulty.")
+
+
+def documents():
+    path = ctypes.create_unicode_buffer(260)
+    if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, path) == 0:
+        return Path(path.value) / "StarCraft II"
+    return Path.home() / "Documents" / "StarCraft II"
+
+
+def versions(root):
+    return {
+        int(path.parent.name[4:]): path
+        for path in (root / "Versions").glob("Base*/SC2_x64.exe")
+        if re.fullmatch(r"Base[0-9]+", path.parent.name) and path.is_file()
+    }
+
+
+def locate():
+    candidates = []
+    try:
+        info = (documents() / "ExecuteInfo.txt").read_text(encoding="utf-8-sig")
+        for line in info.splitlines():
+            key, _, value = line.partition("=")
+            if key.strip().lower() == "executable":
+                path = Path(value.strip(' \t\0"'))
+                if (
+                    path.is_absolute()
+                    and not path.drive.startswith("\\")
+                    and path.name.lower() in CLIENTS
+                    and path.parent.parent.name.lower() == "versions"
+                ):
+                    candidates.append(path.parent.parent.parent)
+    except (OSError, UnicodeError):
+        pass
+    candidates.extend(
+        Path(os.environ[k]) / "StarCraft II"
+        for k in ("ProgramFiles(x86)", "ProgramFiles")
+        if k in os.environ
+    )
+    for root in candidates:
+        builds = versions(root)
+        if builds and (root / "Support64").is_dir():
+            if max(builds) != SUPPORTED_BUILD:
+                raise RuntimeError(
+                    f"This version of Play supports SC2 build {SUPPORTED_BUILD} only."
+                )
+            return builds[SUPPORTED_BUILD]
+    raise FileNotFoundError("Open StarCraft II normally once, then close it and retry.")
+
+
+def verify_binary(exe):
+    with exe.open("rb") as stream:
+        if file_digest(stream, "sha256").hexdigest() != RETAIL_SHA256:
+            raise RuntimeError("The installed SC2 executable does not match the tested version.")
+
+
+def map_bytes(arena):
+    data = cached_archive(LADDER[arena])
+    if not data:
+        raise ValueError(f"{arena} is missing or changed. Choose another cached map.")
+    return data
+
+
+def ensure_idle():
+    for process in psutil.process_iter(["name"]):
+        if (process.info["name"] or "").lower() in CLIENTS:
+            raise RuntimeError("StarCraft II is already open. Close it before starting practice.")
+
+
+def external_environment(bundle):
+    """Keep PyInstaller's private DLLs and Qt plugins out of the game's environment."""
+    env = os.environ.copy()
+    for key in ("PATH", "QT_PLUGIN_PATH", "QML2_IMPORT_PATH", "PYTHONPATH"):
+        if key in env:
+            parts = env[key].split(os.pathsep)
+            env[key] = os.pathsep.join(
+                part for part in parts if not Path(part.strip('"')).is_relative_to(bundle)
+            )
+    return env
+
+
+def launch(args, cwd, **options):
+    # Reload can switch from PyInstaller to pythonw.exe while inheriting
+    # _internal as the DLL directory. SC2 needs its own Support64 working
+    # directory in the standard search order in both launch paths.
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.SetDllDirectoryW.argtypes = [ctypes.c_wchar_p]
+    saved = ctypes.create_unicode_buffer(32768)
+    if kernel.GetDllDirectoryW(len(saved), saved) >= len(saved):
+        raise RuntimeError("Cannot read the practice runtime path.")
+    bundle = getattr(sys, "_MEIPASS", None) or saved.value
+    env = external_environment(Path(bundle)) if bundle else None
+    if not kernel.SetDllDirectoryW(None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        return subprocess.Popen(args, cwd=cwd, env=env, **options)
+    finally:
+        kernel.SetDllDirectoryW(saved.value or None)
+
+
+def configuration():
+    """Fingerprint settings and key bindings without recording their actual contents."""
+    root = documents()
+    files = [
+        root / "Variables.txt",
+        *root.glob("Accounts/**/*.SC2Hotkeys"),
+        *root.glob("Hotkeys/*.SC2Hotkeys"),
+    ]
+    return {
+        str(path.relative_to(root)): sha256(path.read_bytes()).hexdigest()
+        for path in files
+        if path.is_file()
+    }
+
+
+@contextmanager
+def shared_settings():
+    """Keep the original file readable. Retail overwrites window positions on exit.
+
+    An ordinary Windows file handle with FILE_SHARE_READ. No changes to contents,
+    file attributes, directory permissions, registry, or the game installation.
+    """
+    from ctypes import wintypes as wt
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [
+        wt.LPCWSTR,
+        wt.DWORD,
+        wt.DWORD,
+        wt.LPVOID,
+        wt.DWORD,
+        wt.DWORD,
+        wt.HANDLE,
+    ]
+    kernel.CreateFileW.restype = wt.HANDLE
+    kernel.CloseHandle.argtypes = [wt.HANDLE]
+    path = documents() / "Variables.txt"
+    handle = kernel.CreateFileW(str(path), 0x80000000, 1, None, 3, 0, None)
+    if handle == wt.HANDLE(-1).value:
+        raise RuntimeError("Cannot protect SC2 settings. Open SC2 normally once, then close it.")
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def wait_for_socket(child, port, cancelled):
+    deadline = now() + 55
+    while now() < deadline:
+        if cancelled():
+            raise InterruptedError("Start cancelled.")
+        if child.poll() is not None:
+            raise RuntimeError(
+                "SC2 closed during startup. Check that the display is active and SC2 opens normally."
+            )
+        process = psutil.Process(child.pid)
+        if any(
+            c.status == psutil.CONN_LISTEN and c.laddr == ("127.0.0.1", port)
+            for c in process.net_connections(kind="tcp4")
+        ):
+            try:
+                ws = connect(
+                    f"ws://127.0.0.1:{port}/sc2api",
+                    proxy=None,
+                    compression=None,
+                    open_timeout=4,
+                    close_timeout=1,
+                    ping_interval=None,
+                    max_size=32 * 1024 * 1024,
+                )
+            except OSError:
+                sleep(0.1)
+                continue
+            if child.poll() is None and any(
+                c.laddr == ("127.0.0.1", port) and c.raddr == ws.local_address
+                for c in process.net_connections(kind="tcp4")
+            ):
+                return ws
+            ws.close()
+            raise RuntimeError("SC2 session could not be verified.")
+        sleep(0.075)
+    raise TimeoutError("SC2 did not open its local API in time.")
+
+
+class LocalGame:
+    def __init__(self, child, ws, spec, cancelled=lambda: False):
+        self.cancelled = cancelled
+        self.child = child
+        self.ws = ws
+        self.spec = spec
+        self.player = None
+        self.status = sc.unknown
+        self.serial = 0
+        self.expected_keys = {}
+
+    def request(self, name, **values):
+        if name not in COMMANDS or (name == "observation" and values):
+            raise ValueError("Outside the practice request list.")
+        response = self._exchange(name, values)
+        if response is not None:
+            return getattr(response, name)
+
+    def _exchange(self, name, values):
+        if name != "quit" and self.cancelled():
+            raise InterruptedError("Practice cancelled.")
+        if self.child.poll() is not None:
+            raise RuntimeError("StarCraft II closed.")
+        self.serial += 1
+        req = sc.Request(id=self.serial, **{name: values})
+        self.ws.send(req.SerializeToString())
+        if name == "quit":
+            return
+        timeout = 65 if name in {"create_game", "join_game", "restart_game"} else 10
+        deadline = now() + timeout
+        while not self.cancelled():
+            try:
+                response = sc.Response.FromString(self.ws.recv(timeout=0.25))
+                break
+            except TimeoutError:
+                if now() >= deadline:
+                    raise TimeoutError(f"SC2 timed out during {name}.") from None
+        else:
+            raise InterruptedError("Practice cancelled.")
+        self.status = response.status
+        if response.HasField("id") and response.id != self.serial:
+            raise RuntimeError("SC2 replied out of sequence.")
+        if response.error or not response.HasField(name):
+            raise RuntimeError(f"SC2 rejected {name}: {' '.join(response.error)[:180]}")
+        answer = getattr(response, name)
+        if hasattr(answer, "error") and answer.HasField("error"):
+            raise RuntimeError(f"{name}: {answer.Error.Name(answer.error)} {answer.error_details}")
+        return response
+
+    def profile(self):
+        return profiles.temporary(documents()) if self.spec.use_hotkeys else nullcontext({})
+
+    def create(self, data):
+        if self.status != sc.launched:
+            raise RuntimeError("Expected a fresh local SC2 instance.")
+        with self.profile() as self.expected_keys:
+            self.join(data)
+        self.verify()
+
+    def join(self, data):
+        self.request(
+            "create_game",
+            local_map={"map_data": data},
+            player_setup=[
+                {"type": sc.Participant},
+                {
+                    "type": sc.Computer,
+                    "race": RACES[self.spec.opponent],
+                    "difficulty": LEVELS[self.spec.difficulty],
+                },
+            ],
+            disable_fog=False,
+            realtime=True,
+        )
+        self.player = self.request(
+            "join_game",
+            race=common.Terran,
+            options={
+                "raw": True,
+                "score": False,
+                "raw_affects_selection": False,
+                "show_cloaked": False,
+                "show_burrowed_shadows": False,
+                "show_placeholders": False,
+            },
+        ).player_id
+
+    def check_keys(self):
+        if not self.expected_keys:
+            return
+        abilities = self.request("data", ability_id=True).abilities
+        actual = {(a.button_name, a.hotkey) for a in abilities}
+        if not all(item in actual for item in self.expected_keys.items()):
+            raise RuntimeError(
+                "SC2 did not load your custom hotkeys. Check the profile or use offline defaults."
+            )
+
+    def verify(self):
+        info = self.request("game_info")
+        slots = info.player_info
+        if (
+            self.status != sc.in_game
+            or info.map_name != self.spec.arena
+            or info.options.raw_affects_selection
+            or not self.player
+            or len(slots) != 2
+            or not any(
+                p.type == sc.Participant
+                and p.player_id == self.player
+                and p.race_actual == common.Terran
+                for p in slots
+            )
+            or not any(
+                p.type == sc.Computer
+                and p.race_requested == RACES[self.spec.opponent]
+                and p.difficulty == LEVELS[self.spec.difficulty]
+                for p in slots
+            )
+        ):
+            raise RuntimeError("Practice requires one human Terran and the selected built-in AI.")
+        self.check_keys()
+        return info.map_name
+
+    def restart(self):
+        # A restart reads the profile again, even if the same client stays open.
+        with self.profile() as self.expected_keys:
+            self.request("restart_game")
+        self.verify()
+
+    def observe(self):
+        if self.player is None or self.status not in (sc.in_game, sc.ended):
+            raise RuntimeError("No verified practice match.")
+        return self.request("observation")
+
+
+@contextmanager
+def open_client(exe, folder, port, spec, cancelled, *, bot=False):
+    """Only the bot gets a window override. Terran inherits SC2's saved display settings."""
+    root = exe.parents[2]
+    with TemporaryDirectory(dir=folder, prefix="match-", ignore_cleanup_errors=True) as temp:
+        args = [
+            str(exe),
+            "-listen",
+            "127.0.0.1",
+            "-port",
+            str(port),
+            "-dataDir",
+            root.as_posix() + "/",
+            "-tempDir",
+            Path(temp).as_posix() + "/",
+        ]
+        options = {}
+        if bot:
+            args.extend(["-displayMode", "0", "-windowwidth", "800", "-windowheight", "600"])
+            startup = subprocess.STARTUPINFO()
+            startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startup.wShowWindow = 7  # SW_SHOWMINNOACTIVE
+            options["startupinfo"] = startup
+        if cancelled():
+            raise InterruptedError("Start cancelled.")
+        child = launch(args, root / "Support64", **options)
+        game = None
+        try:
+            ws = wait_for_socket(child, port, cancelled)
+            game = LocalGame(child, ws, spec, cancelled)
+            ping = game.request("ping")
+            if game.status != sc.launched or ping.base_build != int(exe.parent.name[4:]):
+                raise RuntimeError("The installed client and SC2 API build differ.")
+            yield game
+        finally:
+            close_client(child, game)
+
+
+@contextmanager
+def session(spec, folder, progress, cancelled):
+    """Own one verified retail game for the lifetime of a built-in AI match."""
+    ensure_idle()
+    data = map_bytes(spec.arena)
+    exe = locate()
+    verify_binary(exe)
+    with ownership.claim(), shared_settings():
+        with socket.socket() as reserve:
+            reserve.bind(("127.0.0.1", 0))
+            port = reserve.getsockname()[1]
+        ensure_idle()
+        progress("Starting SC2")
+        with open_client(exe, folder, port, spec, cancelled) as game:
+            progress("Loading map")
+            game.create(data)
+            yield game
+
+
+def close_client(child, game):
+    if game:
+        with suppress(Exception):
+            game.request("quit")
+    # SC2 can drop a queued quit if we close its socket immediately.
+    # Keep the connection alive until the game has shut itself down.
+    try:
+        if child.poll() is None:
+            child.wait(timeout=12 if game else 1)
+    except subprocess.TimeoutExpired:
+        # Only the child we launched, by held process handle. Never a name/PID search.
+        child.terminate()
+        child.wait(timeout=10)
+        if game:
+            raise RuntimeError(
+                "The practice client was unresponsive and had to be closed."
+            ) from None
+    finally:
+        if game:
+            with suppress(Exception):
+                game.ws.close()

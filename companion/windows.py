@@ -11,16 +11,26 @@ user.ClientToScreen.argtypes = [wt.HWND, ct.POINTER(wt.POINT)]
 user.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
 user.IsWindowVisible.argtypes = [wt.HWND]
 user.IsIconic.argtypes = [wt.HWND]
+user.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
+user.ShowWindowAsync.argtypes = [wt.HWND, ct.c_int]
 callback = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
 
-def find_game():
+def owns(handle, pid):
+    if not handle or not pid:
+        return False
+    actual = wt.DWORD()
+    user.GetWindowThreadProcessId(handle, ct.byref(actual))
+    return actual.value == pid
+
+
+def find_game(pid=None):
     found = []
     foreground = user.GetForegroundWindow()
 
     @callback
     def check(hwnd, param):
-        if user.IsWindowVisible(hwnd):
+        if user.IsWindowVisible(hwnd) and (pid is None or owns(hwnd, pid)):
             title = ct.create_unicode_buffer(256)
             user.GetWindowTextW(hwnd, title, len(title))
             if title.value.strip().casefold() in (

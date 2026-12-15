@@ -10,7 +10,7 @@ from companion.planning.production import unit_cards
 from companion.planning.reference import original
 from companion.sidebar import OpeningCard, OpeningList
 from companion.timeline import CC_ACCENT
-from companion.window import Window
+from companion.window import Window, WorkflowArrow
 
 
 @pytest.fixture
@@ -261,6 +261,22 @@ def test_preview_dividers_remember_sizes_and_reset(library, service, app):
     finally:
         restored.shutdown()
         restored.close()
+
+
+def test_workflow_arrows_stay_between_steps_in_a_compact_window(library, app):
+    library.resize(900, 680)
+    steps = [library.discover_tab, library.library_tab, library.maps_tab, library.play_tab]
+    arrows = sorted(library.findChildren(WorkflowArrow), key=lambda arrow: arrow.x())
+    assert len(arrows) == 3
+    for i, tab in enumerate(steps, 1):
+        tab.click()
+        app.processEvents()
+        assert tab.isChecked() and tab.accessibleDescription().startswith(f"Step {i} of 4")
+        for left, arrow, right in zip(steps, arrows, steps[1:]):
+            assert arrow.isVisible() and arrow.focusPolicy() == Qt.NoFocus
+            assert left.geometry().right() < arrow.x()
+            assert arrow.geometry().right() < right.x()
+            assert abs(arrow.geometry().center().y() - left.geometry().center().y()) <= 1
 
 
 def test_fitting_and_collapsing_leave_fixed_navigation_and_playhead(library, service, app):

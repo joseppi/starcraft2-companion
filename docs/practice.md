@@ -16,7 +16,24 @@ Choose a checklist step marked **↗** to see a gold ball guide you to the next 
 
 **Find One-Base Tank Drop** searches Discovery for a historical opening. Follow the ball to the card, then **Add to Library**. The ball points to **Use this Build Order** in Library. Your active opening stays unchanged until you click that button. Choose **Use One-Base Tank Drop** in the checklist to see the cue again.
 
-Put Tank Drop first in each matchup under **Game Plan → All maps**. The final first-match goal uses a regular SC2 match with the strip visible.
+Put Tank Drop first in each matchup under **Game Plan → All maps**. The final first-match goal uses a regular SC2 match with the strip visible. Private **Play** uses the ByuN opening and hides the checklist during the session.
+
+## Play against the AI
+
+The private Windows build includes **Play** beside **Game Plan**. It uses the installed StarCraft II client (build 98745) and an existing local map. It always starts you as Terran with ByuN’s 2-1-1. Your Library selection and Game Plan stay unchanged.
+
+1. Close SC2 and choose **Play**. Select a cached ladder map, the computer’s race and a difficulty from Very Easy to Very Hard. If the map is missing, open it in SC2 once, close SC2 and click **Check again**.
+2. **Use my hotkeys** starts on when Play finds a single compatible active SC2 profile. Play shows its name and uses a temporary copy at launch and restart. Your original stays unchanged. Turn the switch off to use offline controls for this session. If the profile is unavailable or ambiguous, Play uses SC2’s offline controls and leaves existing files alone.
+3. Click **Start match**. You control the game with normal fog at Faster speed. Companion shows the build timeline while the practice game has focus. The overlay toggle and **Ctrl+Alt+F10** control its visibility.
+4. **Alt+Tab** back to Play to see your resources, worker count and the first observed starts of your Supply Depot, Barracks and Refinery. Choose **Return to game**, **Restart match** for a fresh attempt, or **End practice** to close the practice client. Display changes made in this session won’t be saved.
+
+With the optional [QueenBot pilot](queenbot.md) installed, choose **Play → QueenBot → Play QueenBot**. The map and Zerg opening are fixed for this opponent. **Built-in AI** restores your previous map, race and difficulty. Both modes use real time, normal fog and your saved SC2 display settings. To play borderless, choose **Windowed (Fullscreen)** in SC2 before starting practice.
+
+QueenBot uses a second SC2 client. Play keeps that window minimized and directs **Return to game** to Terran. **Restart match** closes both clients and starts a fresh opponent, so expect a loading screen. **End practice** closes both clients and the bot.
+
+Play uses the local SC2 API only for a match it launches. You control Terran. Only QueenBot can send commands to the Zerg participant. Play needs no LLM and never attaches to an existing game. During practice, only Play can show an in-game overlay. The normal timing strip, loading picker and automatic reminders stay hidden even if you have another Companion profile open. Turning off the Play overlay keeps the game clear. Your normal settings take effect again when practice ends.
+
+If SC2 closes during startup, check that your monitor is connected and awake. Open SC2 normally to check the display and any pending game updates, then close it and retry **Start match**.
 
 ## Overlay and automatic practice
 

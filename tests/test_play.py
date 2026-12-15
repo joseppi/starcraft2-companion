@@ -1,0 +1,841 @@
+"""No SC2 process, networking, private replays or file changes outside temporary profiles."""
+
+import os
+from contextlib import nullcontext
+from pathlib import Path
+from time import perf_counter as now
+from types import SimpleNamespace
+from unittest.mock import Mock, call
+from uuid import uuid4
+
+import pytest
+from PySide6.QtCore import QRect, Qt
+from s2clientprotocol import raw_pb2 as raw
+
+from companion.play import client, hud, ownership, profiles, runner, screen
+from companion.play.client import COMMANDS, LocalGame, MatchSpec, common, sc
+from companion.play.telemetry import Event, Sample, Tracker
+from companion.session import Poller
+from companion.window import Window
+
+
+def building(tag, kind=19, progress=0.03, owner=1, ally=raw.Self, display=raw.Visible):
+    return raw.Unit(
+        tag=tag,
+        unit_type=kind,
+        owner=owner,
+        alliance=ally,
+        display_type=display,
+        build_progress=progress,
+    )
+
+
+def frame(loop, *units, dead=(), pid=1):
+    return sc.ResponseObservation(
+        observation={
+            "game_loop": loop,
+            "player_common": {
+                "player_id": pid,
+                "minerals": 110,
+                "vespene": 23,
+                "food_used": 18,
+                "food_cap": 23,
+                "food_workers": 16,
+                "idle_worker_count": 1,
+                "army_count": 2,
+            },
+            "raw_data": {"units": units, "event": {"dead_units": dead}},
+        }
+    )
+
+
+@pytest.fixture
+def tracker():
+    return Tracker(
+        1, {19: "Supply Depot", 47: "Supply Depot", 20: "Refinery", 21: "Barracks", 46: "Barracks"}
+    )
+
+
+def test_self_only_and_no_hidden_placeholder_or_foreign_death(tracker):
+    snap = tracker.read(
+        frame(
+            10,
+            building(1, owner=2),
+            building(2, ally=raw.Enemy),
+            building(3, display=raw.Placeholder),
+            building(4, display=raw.Snapshot),
+            building(5, display=raw.Hidden),
+            building(6, ally=raw.Ally),
+            building(0),
+            building(7, kind=99),
+            dead=[1, 4, 99],
+        )
+    )
+    assert snap == Sample(10, 110, 23, 18, 23, 16, ())
+    assert tracker.seen == {}
+    assert not hasattr(snap, "raw_data")
+    with pytest.raises(ValueError):
+        tracker.read(frame(20, pid=2))
+
+
+def test_two_starts_same_tick_reordering_completion_and_lowering(tracker):
+    assert tracker.read(frame(380, building(100), building(101))).events == (
+        Event(380, "Supply Depot", 1, "started"),
+        Event(380, "Supply Depot", 2, "started"),
+    )
+    assert not tracker.read(frame(381, building(101), building(100))).events
+    assert tracker.read(frame(891, building(101, progress=1))).events == (
+        Event(891, "Supply Depot", 2, "complete"),
+    )
+    assert not tracker.read(frame(903, building(101, 47, 1))).events
+    assert tracker.read(frame(904, dead=[100, 101])).events == (
+        Event(904, "Supply Depot", 1, "interrupted"),
+        Event(904, "Supply Depot", 2, "lost"),
+    )
+    assert tracker.read(frame(905, building(102))).events == (
+        Event(905, "Supply Depot", 3, "started"),
+    )
+
+
+def test_completed_initial_unit_is_never_an_invented_start(tracker):
+    assert tracker.read(frame(10, building(1, 21, 1))).events == (
+        Event(10, "Barracks", 1, "present"),
+    )
+    assert not tracker.read(frame(11, building(1, 46, 1))).events
+    assert tracker.read(frame(12, building(2, 20))).events == (Event(12, "Refinery", 1, "started"),)
+    with pytest.raises(ValueError):
+        tracker.read(frame(8))
+
+
+def test_only_own_terminal_result_and_no_end_stub_clock_jump(tracker):
+    tracker.read(frame(1944))
+    end = sc.ResponseObservation(
+        observation={"game_loop": 0xFFFFFFFF},
+        player_result=[
+            {"player_id": 2, "result": sc.Victory},
+            {"player_id": 1, "result": sc.Defeat},
+        ],
+    )
+    last = tracker.read(end)
+    assert last.result == "Defeat" and last.loop == 1944 and not last.events
+
+
+def test_worker_resets_first_starts_after_restart_and_reports_result(tmp_path, monkeypatch):
+    game = Mock(player=1, expected_keys={}, status=sc.in_game)
+    game.child.pid = 5
+    game.request.return_value.units = [
+        SimpleNamespace(unit_id=i, name=n)
+        for i, n in [(19, "SupplyDepot"), (20, "Refinery"), (21, "Barracks")]
+    ]
+    final = frame(410, building(1))
+    final.player_result.add(player_id=1, result=sc.Victory)
+    game.observe.side_effect = [frame(412, building(1)), final]
+    monkeypatch.setattr(runner, "session", lambda *args: nullcontext(game))
+    monkeypatch.setattr(runner, "configuration", dict)
+    worker = runner.Worker(MatchSpec(), tmp_path)
+    samples, stages, failures = [], [], []
+
+    def receive(attempt, pid, when, sample):
+        samples.append((attempt, pid, sample.events))
+        if attempt == 1:
+            worker.retry_requested.set()
+
+    worker.frame.connect(receive)
+    worker.stage.connect(stages.append)
+    worker.failed.connect(failures.append)
+    worker.run()
+    game.restart.assert_called_once_with()
+    assert not failures and stages == ["Restarting", "Victory"]
+    assert samples == [
+        (1, 5, (Event(412, "Supply Depot", 1, "started"),)),
+        (2, 5, (Event(410, "Supply Depot", 1, "started"),)),
+    ]
+
+
+def test_allowlist_and_standard_difficulty():
+    assert COMMANDS == {
+        "ping",
+        "create_game",
+        "join_game",
+        "game_info",
+        "data",
+        "observation",
+        "restart_game",
+        "quit",
+    }
+    assert tuple(client.LEVELS.values()) == tuple(range(sc.VeryEasy, sc.VeryHard + 1))
+    for kwargs in ({"difficulty": "CheatVision"}, {"opponent": "Human"}, {"arena": "../arbitrary"}):
+        with pytest.raises(ValueError):
+            MatchSpec(**kwargs)
+    game = LocalGame(None, None, MatchSpec())
+    for name in (
+        "action",
+        "obs_action",
+        "debug",
+        "step",
+        "map_command",
+        "start_replay",
+        "save_map",
+        "quick_load",
+    ):
+        with pytest.raises(ValueError):
+            game.request(name)
+    with pytest.raises(ValueError):
+        game.request("observation", disable_fog=True)
+    with pytest.raises(RuntimeError):
+        game.observe()
+
+
+def test_cancel_while_waiting_for_sc2_does_not_repeat_request_or_block_quit():
+    child = Mock()
+    child.poll.return_value = None
+    ws = Mock()
+    cancelled = False
+
+    def wait(timeout):
+        nonlocal cancelled
+        assert timeout <= 0.25
+        cancelled = True
+        raise TimeoutError
+
+    ws.recv.side_effect = wait
+    game = LocalGame(child, ws, MatchSpec(), lambda: cancelled)
+    with pytest.raises(InterruptedError):
+        game.request("ping")
+    game.request("quit")
+    assert ws.recv.call_count == 1
+    assert [
+        sc.Request.FromString(c.args[0]).WhichOneof("request") for c in ws.send.call_args_list
+    ] == [
+        "ping",
+        "quit",
+    ]
+
+
+def test_create_join_normal_fog_selected_ai_and_no_multiplayer():
+    game = LocalGame(
+        None, None, MatchSpec(opponent="Protoss", difficulty="Harder", use_hotkeys=False)
+    )
+    game.status = sc.launched
+    game.verify = Mock()
+    game.request = Mock(return_value=SimpleNamespace(player_id=1))
+    game.create(b"known")
+    first, second = game.request.call_args_list
+    assert first == call(
+        "create_game",
+        local_map={"map_data": b"known"},
+        player_setup=[
+            {"type": sc.Participant},
+            {"type": sc.Computer, "race": common.Protoss, "difficulty": sc.Harder},
+        ],
+        disable_fog=False,
+        realtime=True,
+    )
+    assert second.args == ("join_game",) and second.kwargs["race"] == common.Terran
+    assert set(second.kwargs) == {"race", "options"}
+    assert [k for k, v in second.kwargs["options"].items() if v] == ["raw"]
+    assert game.player == 1
+    game.verify.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "bad", ["observer", "human", "extra", "difficulty", "race", "id", "status", "map", "selection"]
+)
+def test_verify_rejects_nonpractice_sessions(bad):
+    game = LocalGame(None, None, MatchSpec())
+    game.status = sc.in_game
+    game.player = 1
+    info = sc.ResponseGameInfo(
+        map_name="Fear and Faith LE",
+        player_info=[
+            {"player_id": 1, "type": sc.Participant, "race_actual": common.Terran},
+            {
+                "player_id": 2,
+                "type": sc.Computer,
+                "race_requested": common.Zerg,
+                "difficulty": sc.VeryEasy,
+            },
+        ],
+    )
+    game.request = Mock(return_value=info)
+    assert game.verify() == "Fear and Faith LE"
+    me, ai = info.player_info
+    if bad == "observer":
+        me.type = sc.Observer
+    if bad == "human":
+        ai.type = sc.Participant
+    if bad == "extra":
+        info.player_info.add(type=sc.Observer)
+    if bad == "difficulty":
+        ai.difficulty = sc.CheatMoney
+    if bad == "race":
+        me.race_actual = common.Zerg
+    if bad == "id":
+        game.player = 2
+    if bad == "status":
+        game.status = sc.in_replay
+    if bad == "map":
+        info.map_name = "Other"
+    if bad == "selection":
+        info.options.raw_affects_selection = True
+    with pytest.raises(RuntimeError):
+        game.verify()
+
+
+def test_detect_only_real_versions_and_refuse_changed_binary(tmp_path, monkeypatch):
+    docs = tmp_path / "Documents"
+    docs.mkdir()
+    top = tmp_path / "SC2"
+    (top / "Support64").mkdir(parents=True)
+    for name in ("Base4", "Base33", "Base999bad", "Base100"):
+        folder = top / "Versions" / name
+        folder.mkdir(parents=True)
+        if name != "Base100":
+            (folder / "SC2_x64.exe").write_bytes(b"fixture")
+    (docs / "ExecuteInfo.txt").write_text(f"executable = {top / 'Versions/Base4/SC2_x64.exe'}\n\0")
+    monkeypatch.setattr(client, "documents", lambda: docs)
+    with pytest.raises(RuntimeError, match="supports SC2 build"):
+        client.locate()
+    monkeypatch.setattr(client, "SUPPORTED_BUILD", 33)
+    exe = client.locate()
+    assert exe.parent.name == "Base33"
+    with pytest.raises(RuntimeError):
+        client.verify_binary(exe)
+
+
+def test_existing_game_refusal_happens_before_launch(tmp_path, monkeypatch):
+    monkeypatch.setattr(client, "locate", lambda: tmp_path / "Versions/Base1/SC2_x64.exe")
+    monkeypatch.setattr(
+        client.psutil,
+        "process_iter",
+        lambda fields: [SimpleNamespace(info={"name": "SC2_x64.exe"})],
+    )
+    popen = Mock()
+    monkeypatch.setattr(client.subprocess, "Popen", popen)
+    with (
+        pytest.raises(RuntimeError, match="already open"),
+        client.session(MatchSpec(), tmp_path, lambda text: None, lambda: False),
+    ):
+        pytest.fail("Must refuse a second session")
+    popen.assert_not_called()
+
+
+def test_modified_cache_is_rejected_without_fetching(tmp_path, monkeypatch):
+    monkeypatch.setenv("ProgramData", str(tmp_path))
+    path = screen.cache_file(screen.LADDER[MatchSpec.arena])
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"not the map")
+    with pytest.raises(ValueError):
+        client.map_bytes(MatchSpec.arena)
+    assert path.read_bytes() == b"not the map"
+
+
+def test_quit_keeps_connection_open_until_sc2_exits():
+    local = Mock()
+    local.child.poll.return_value = None
+    client.close_client(local.child, local.game)
+    assert local.mock_calls == [
+        call.game.request("quit"),
+        call.child.poll(),
+        call.child.wait(timeout=12),
+        call.game.ws.close(),
+    ]
+
+
+def test_early_game_exit_offers_a_recovery_step_without_connecting(monkeypatch):
+    child = Mock()
+    child.poll.return_value = 0x20010000
+    connect = Mock()
+    monkeypatch.setattr(client, "connect", connect)
+    with pytest.raises(RuntimeError, match="display is active"):
+        client.wait_for_socket(child, 12345, lambda: False)
+    connect.assert_not_called()
+
+
+def test_quit_reports_unresponsive_child_and_closes_socket():
+    local = Mock()
+    local.child.poll.return_value = None
+    local.child.wait.side_effect = [client.subprocess.TimeoutExpired("practice", 12), 1]
+    with pytest.raises(RuntimeError, match="unresponsive"):
+        client.close_client(local.child, local.game)
+    local.child.terminate.assert_called_once_with()
+    local.game.ws.close.assert_called_once_with()
+
+
+def test_read_only_handle_closes_after_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(client, "documents", lambda: tmp_path)
+    config = tmp_path / "Variables.txt"
+    config.write_text("unchanged")
+    with pytest.raises(InterruptedError), client.shared_settings():
+        assert config.read_text() == "unchanged"
+        with pytest.raises(PermissionError):
+            config.write_text("ignored")
+        raise InterruptedError()
+    assert config.read_text() == "unchanged"
+    config.write_text("released")
+
+
+@pytest.fixture
+def page(app, service, tmp_path, monkeypatch):
+    monkeypatch.setenv("SC2_COMPANION_HOME", str(tmp_path))
+    monkeypatch.setattr(screen, "locate", lambda: Path("Versions/Base98745/SC2_x64.exe"))
+    monkeypatch.setattr(screen, "documents", lambda: tmp_path)
+    monkeypatch.setattr(screen, "show_game", lambda pid: True)
+    monkeypatch.setattr(screen, "ensure_idle", lambda: None)
+    monkeypatch.setattr(screen, "map_bytes", lambda name: b"test")
+    monkeypatch.setattr(screen, "cache_file", lambda name: tmp_path / "mock")
+    window = Window(service, False)
+    window.show_play()
+    window.resize(900, 680)
+    window.show()
+    app.processEvents()
+    window.timer.stop()
+    try:
+        yield window.play
+    finally:
+        window.shutdown()
+        window.close()
+        window.deleteLater()
+        app.processEvents()
+
+
+def test_navigation_isolation_and_byun_mvp(page, app):
+    w = page.host
+    tabs = [w.discover_tab, w.library_tab, w.maps_tab, w.play_tab]
+    assert [t.text() for t in tabs] == ["Discovery", "Library", "Game Plan", "Play"]
+    for i, tab in enumerate(tabs):
+        tab.click()
+        app.processEvents()
+        assert tab.isChecked() and (page.isVisible() == (i == 3))
+    assert page.level.currentText() == "Very Easy" and page.race.currentText() == "Zerg"
+    assert page.build.name == "ByuN · 2-1-1 vs Dark"
+    assert [c.at for c in page.build.visible[:3]] == [17, 39, 44]
+    assert w.keys is None and w.tray is None and not page.busy
+
+
+def test_missing_map_can_be_rechecked_without_reopening(page, monkeypatch):
+    unavailable = Mock(side_effect=[ValueError("Missing or changed map"), b"verified"])
+    monkeypatch.setattr(screen, "map_bytes", unavailable)
+    page.refresh()
+    assert not page.ready and not page.start_button.isEnabled()
+    assert page.check_button.isVisible() and "local SC2 cache" in page.problem.text()
+    assert "Open the map" in page.message.text()
+    page.check_button.click()
+    assert not page.check_button.isVisible() and page.ready and not page.error
+    assert page.start_button.isEnabled() and page.status.text().startswith("Ready")
+
+
+def test_no_client_or_existing_game_keeps_library_controls_and_overlay(page, monkeypatch):
+    hide = Mock()
+    monkeypatch.setattr(page.hud, "hide", hide)
+    page.overlay.click()
+    monkeypatch.setattr(screen, "ensure_idle", Mock(side_effect=RuntimeError("Already open")))
+    page.start_button.click()
+    assert page.error == "Already open" and page.host.library_tab.isEnabled()
+    assert not page.busy and not page.host.service.playing_offline
+    monkeypatch.setattr(screen, "locate", Mock(side_effect=FileNotFoundError("Open SC2 once")))
+    page.refresh()
+    assert not page.ready and "Open SC2" in page.problem.text()
+    assert "Open the map" not in page.message.text()
+    hide.assert_not_called()
+
+
+def test_practice_pauses_manual_clock_and_rejects_late_http_poll(page, monkeypatch):
+    service = page.host.service
+    service.control("start")
+    clock = service.clock
+    poller = Poller(service)
+    state = service.selected, service.active, service.presets.model_copy(deep=True)
+    assert poller.accepts(clock) and clock.status == "Running"
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    page.start_button.click()
+    worker = page.worker
+    assert worker and not poller.accepts(clock) and clock.status == "Paused"
+    page.launch()
+    page.host.control("reset")
+    page.host.control("visibility")
+    assert not page.overlay.isChecked() and not clock.hidden
+    assert page.worker is worker and service.clock is clock
+    page.stop()
+    assert worker.stop_requested.is_set() and not poller.accepts(clock)
+    page.finished()
+    assert poller.accepts(clock) and service.clock is clock and clock.status == "Running"
+    assert (service.selected, service.active, service.presets) == state
+    assert not page.elapsed.text()
+
+
+@pytest.fixture
+def practice_marker(monkeypatch):
+    monkeypatch.setattr(ownership, "NAME", rf"Local\SC2Companion.test-{uuid4().hex}")
+
+
+def test_other_profile_hides_existing_overlays_and_resumes(page, practice_marker):
+    w = page.host
+    service = w.service
+    poller = Poller(service)
+    service.control("start")
+    w.tick()
+    assert w.overlay.isVisible() and poller.accepts(service.clock)
+    w.macro.show()
+    w.match_overlay.pending = object()
+    picker = w.match_overlay.picker = Mock()
+    try:
+        with ownership.claim():
+            assert service.practice_active and not service.playing_offline
+            assert not poller.accepts(service.clock)
+            w.tick()
+            assert not w.overlay.isVisible() and not w.macro.isVisible()
+            assert w.match_overlay.pending is None
+            picker.hide.assert_called()
+            w.control("visibility")
+            w.tick()
+            assert not service.clock.hidden and not w.overlay.isVisible()
+    finally:
+        w.match_overlay.picker = None
+    w.tick()
+    assert w.overlay.isVisible() and poller.accepts(service.clock)
+
+
+def test_play_owns_the_strip_even_when_practice_hud_is_toggled_off(
+    page, practice_marker, monkeypatch
+):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    monkeypatch.setattr(hud, "game_area", lambda pid: QRect(0, 0, 1920, 1080))
+    w = page.host
+    w.service.control("start")
+    w.tick()
+    assert w.overlay.isVisible()
+    page.start_button.click()
+    assert not w.overlay.isVisible()
+    with ownership.claim():
+        page.accept(1, 987, now(), Sample(0, 50, 0, 12, 15, 12, ()))
+        w.tick()
+        assert w.overlay.isVisible() and page.hud.readout.isVisible()
+        page.overlay.click()
+        w.tick()
+        assert not w.overlay.isVisible() and not page.hud.readout.isVisible()
+        page.retry()
+        w.tick()
+        assert not w.overlay.isVisible()
+        page.stop()
+    page.finished()
+    assert w.overlay.isVisible() and not page.hud.readout.isVisible()
+
+
+def test_game_claim_covers_startup_and_is_released_on_error(practice_marker, tmp_path, monkeypatch):
+    monkeypatch.setattr(client, "ensure_idle", lambda: None)
+    monkeypatch.setattr(client, "map_bytes", lambda name: b"mock")
+    monkeypatch.setattr(client, "locate", lambda: tmp_path / "Versions/Base98745/SC2_x64.exe")
+    monkeypatch.setattr(client, "verify_binary", lambda exe: None)
+
+    def fail_before_launch():
+        assert ownership.active()
+        with pytest.raises(RuntimeError, match="already starting"), ownership.claim():
+            pytest.fail("A second profile obtained the practice client")
+        assert ownership.active()
+        raise OSError("Startup failed")
+
+    monkeypatch.setattr(client, "shared_settings", fail_before_launch)
+    assert not ownership.active()
+    with (
+        pytest.raises(OSError, match="Startup failed"),
+        client.session(MatchSpec(), tmp_path, lambda text: None, lambda: False),
+    ):
+        pytest.fail("Unexpected client start")
+    assert not ownership.active()
+
+
+def test_restart_rejects_old_frames_and_resets_measurements(page, app, tracker, monkeypatch):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    page.launch()
+    page.accept(1, 987, now(), tracker.read(frame(400, building(1))))
+    assert page.recorded["Supply Depot"].text() == "0:17"
+    assert not page.race.isEnabled()
+    page.retry()
+    page.accept(1, 987, now(), tracker.read(frame(420, building(2, 21))))
+    assert not page.starts and not page.hud.sample
+    page.accept(2, 987, now(), Sample(0, 50, 0, 12, 15, 12, ()))
+    assert page.stage == "Playing" and page.attempt == 2 and page.restart_button.isEnabled()
+    assert all(value.text() == "—" for value in page.recorded.values())
+    page.stop()
+    page.accept(2, 987, now(), tracker.read(frame(600, building(3, 20))))
+    assert not page.starts and not page.hud.sample
+    page.finished()
+    assert not page.busy and page.level.isEnabled() and page.start_button.isEnabled()
+
+
+def test_foreground_cutoff_and_stale_clock(page, app, tracker, monkeypatch):
+    display = page.hud
+    area = QRect(0, 0, 1920, 1080)
+    monkeypatch.setattr(hud, "game_area", lambda pid: area if pid == 300 else None)
+    display.begin(300)
+    display.update(tracker.read(frame(0)), 1, None)
+    assert display.paint(1.7)
+    assert page.host.overlay.t == 0
+    assert page.host.overlay.windowFlags() & Qt.WindowTransparentForInput
+    assert display.readout.windowFlags() & Qt.WindowDoesNotAcceptFocus
+    display.update(tracker.read(frame(224)), 2, None)
+    display.paint(2.6)
+    assert page.host.overlay.t == pytest.approx(10.1)
+    assert not display.paint(3.1)
+    assert not page.host.overlay.isVisible() and not display.readout.isVisible()
+    display.update(tracker.read(frame(225)), 3.2, None)
+    display.pid = 301
+    assert not display.paint(3.2)
+    display.pid = 300
+    display.update(tracker.read(frame(6160)), 3.3, None)
+    assert not display.paint(3.3)
+    page.host.service.settings.macro_enabled = True
+    assert display.paint(3.3) and page.host.macro.isVisible()
+    display.reset()
+    assert not page.host.macro.isVisible()
+
+
+def test_failed_launch_leaves_screen_usable(page, monkeypatch):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    page.launch()
+    page.failure("Already running")
+    page.finished()
+    assert page.message.text() == "Already running" and page.start_button.isEnabled()
+    assert page.host.maps_tab.isEnabled() and page.race.isEnabled()
+
+
+@pytest.fixture
+def controls(tmp_path, monkeypatch):
+    profile = tmp_path / "Accounts" / "42" / "Hotkeys" / "Test.SC2Hotkeys"
+    profile.parent.mkdir(parents=True)
+    profile.write_bytes(
+        b"[Commands]\nTerranBuild/SCV=W\nBarracks/SCV=A\nSupplyDepot/SCV=E\nRefinery/SCV=W\n"
+    )
+    (tmp_path / "Variables.txt").write_text("hotkeyprofile=Test\n")
+    monkeypatch.setattr(client, "documents", lambda: tmp_path)
+    return profile
+
+
+def test_active_profile_is_default_and_only_present_during_load(
+    controls, page, tmp_path, monkeypatch
+):
+    assert MatchSpec().use_hotkeys
+    assert page.keys.isChecked() and page.keys.isEnabled()
+    assert page.key_note.text() == "SC2 profile · Test"
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    page.launch()
+    assert not page.keys.isEnabled()
+    assert page.worker.spec.use_hotkeys
+    before = client.configuration()
+    instance = LocalGame(None, None, page.worker.spec)
+    instance.status = sc.launched
+
+    def check_request(name, **kwargs):
+        assert name in {"create_game", "join_game", "restart_game"}
+        assert (tmp_path / "Hotkeys" / controls.name).read_bytes() == controls.read_bytes()
+        return SimpleNamespace(player_id=1)
+
+    instance.request = check_request
+    instance.verify = Mock()
+    instance.create(b"known")
+    assert not (tmp_path / "Hotkeys").exists()
+    assert instance.expected_keys == {"SupplyDepot": "WE", "Barracks": "WA", "Refinery": "WW"}
+    page.checked_keys(screen.Worker.key_labels(instance))
+    assert "Depot WE" in page.key_note.text() and "Gas WW" in page.key_note.text()
+    instance.restart()
+    assert not (tmp_path / "Hotkeys").exists()
+    assert instance.verify.call_count == 2
+    assert client.configuration() == before
+    page.stop()
+    page.finished()
+    assert page.keys.isChecked() and page.keys.isEnabled()
+    assert page.key_note.text() == "SC2 profile · Test"
+
+
+def test_hotkey_opt_out_survives_tab_changes_and_play_again(controls, page, monkeypatch):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    page.keys.click()
+    page.host.library_tab.click()
+    page.host.play_tab.click()
+    assert not page.keys.isChecked() and page.key_note.text() == "Offline controls"
+    page.launch()
+    assert not page.worker.spec.use_hotkeys
+    page.stop()
+    page.finished()
+    assert page.keys.isEnabled() and not page.keys.isChecked()
+    page.keys.click()
+    page.refresh_keys()
+    assert page.keys.isChecked()
+
+
+def test_offline_controls_when_unavailable_then_use_new_profile(page, tmp_path, monkeypatch):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    assert not page.keys.isEnabled() and not page.keys.isChecked()
+    page.launch()
+    assert not page.worker.spec.use_hotkeys
+    page.stop()
+    page.finished()
+    path = tmp_path / "Accounts" / "42" / "Hotkeys" / "New.SC2Hotkeys"
+    path.parent.mkdir(parents=True)
+    path.write_text("[Commands]")
+    (tmp_path / "Variables.txt").write_text("hotkeyprofile=New\n")
+    page.launch()
+    assert page.worker.spec.use_hotkeys and page.key_note.text() == "SC2 profile · New"
+    page.stop()
+    page.finished()
+
+
+def test_ambiguous_profile_never_picks_an_arbitrary_account(controls, page, tmp_path):
+    other = tmp_path / "Accounts" / "43" / "Hotkeys" / controls.name
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"other")
+    page.refresh_keys()
+    assert not page.keys.isEnabled() and not page.keys.isChecked()
+    assert "unique" in page.key_note.toolTip()
+    assert not (tmp_path / "Hotkeys").exists()
+
+
+def test_launch_uses_the_current_profile_if_it_changed_with_play_open(
+    controls, page, tmp_path, monkeypatch
+):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    controls.with_name("Alternate.SC2Hotkeys").write_bytes(controls.read_bytes())
+    (tmp_path / "Variables.txt").write_text("hotkeyprofile=Alternate\n")
+    page.launch()
+    assert page.worker.spec.use_hotkeys and page.key_note.text() == "SC2 profile · Alternate"
+    page.stop()
+    page.finished()
+
+
+def test_remove_temporary_copy_on_connection_error_and_keep_external_changes(tmp_path, controls):
+    with pytest.raises(OSError), profiles.temporary(tmp_path):
+        raise OSError()
+    assert not (tmp_path / "Hotkeys").exists()
+    path = tmp_path / "Hotkeys" / controls.name
+    with pytest.raises(RuntimeError, match="changed"), profiles.temporary(tmp_path):
+        path.write_bytes(b"new")
+    with pytest.raises(RuntimeError, match="existing"), profiles.temporary(tmp_path):
+        pytest.fail()
+    assert path.read_bytes() == b"new"
+
+
+@pytest.mark.parametrize(
+    "name", ["..", "../escape", "a/b", "C:\\a", "*", "CON", "com2", "A?", "a|b", "_", ""]
+)
+def test_document_control_path_is_a_single_safe_component(name, tmp_path, controls):
+    (tmp_path / "Variables.txt").write_text("hotkeyprofile=" + name)
+    with pytest.raises(RuntimeError), profiles.temporary(tmp_path):
+        pytest.fail()
+    assert not (tmp_path / "Hotkeys").exists()
+
+
+def test_ambiguous_account_and_duplicate_ability_labels(tmp_path, controls):
+    other = tmp_path / "Accounts" / "43" / "Hotkeys" / controls.name
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"other")
+    with pytest.raises(RuntimeError, match="unique"):
+        profiles.available(tmp_path)
+    instance = LocalGame(None, None, MatchSpec(use_hotkeys=True))
+    instance.expected_keys = profiles.controls(controls.read_bytes())
+    stats = sc.ResponseData(
+        abilities=[{"button_name": k, "hotkey": v} for k, v in instance.expected_keys.items()]
+    )
+    stats.abilities.add(button_name="Refinery", hotkey="")
+    instance.request = Mock(return_value=stats)
+    instance.check_keys()
+    stats.abilities[0].hotkey = "BS"
+    with pytest.raises(RuntimeError, match="did not load"):
+        instance.check_keys()
+
+
+def test_returns_to_existing_game_without_sending_input(page, monkeypatch, tracker):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    bring = Mock(return_value=False)
+    monkeypatch.setattr(screen, "show_game", bring)
+    page.launch()
+    page.accept(1, 111, now(), tracker.read(frame(10)))
+    assert page.return_button.isVisible()
+    bring.reset_mock()
+    page.return_button.click()
+    bring.assert_called_once_with(111)
+    assert "Alt+Tab" in page.message.text()
+    page.stop()
+    assert not page.return_button.isVisible()
+    page.finished()
+
+
+@pytest.mark.parametrize("scale", [0.5, 1, 1.5, 2])
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        (0, 0, 1920, 1080),
+        (-2560, 0, 2560, 1440),
+        (0, 0, 3840, 2160),
+        (300, 70, 1130, 630),
+        (0, 0, 3440, 1440),
+    ],
+)
+def test_default_strip_avoids_command_menu_and_keeps_two_regions_inside(geometry, scale):
+    from companion.model import Settings
+
+    area = QRect(*geometry)
+    options = Settings(scale=scale)
+    a, b = hud.regions(area, options)
+    assert area.contains(a) and area.contains(b)
+    assert a.bottom() < b.top() and b.bottom() < area.y() + area.height() * 0.725
+    assert options.bottom == 270
+
+
+def test_no_stale_results_on_opponent_change(page, tracker, monkeypatch):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    page.launch()
+    page.accept(1, 111, now(), tracker.read(frame(396, building(1))))
+    page.stop()
+    page.finished()
+    assert page.recorded["Supply Depot"].text() == "0:17"
+    page.race.setCurrentText("Protoss")
+    assert page.recorded["Supply Depot"].text() == "—"
+    assert not page.attempt and page.start_button.text() == "Start match"
+    assert page.status.text().startswith("Ready")
+    assert "Protoss" in page.subtitle.text()
+
+
+@pytest.mark.parametrize("frozen", [False, True], ids=["reloaded-pythonw", "packaged"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_game_uses_standard_windows_loader_and_restores_own_path(
+    tmp_path, monkeypatch, fails, frozen
+):
+    private = tmp_path / "_internal"
+    keep = tmp_path / "_internal-old"
+    monkeypatch.setattr(client.sys, "frozen", frozen, raising=False)
+    if frozen:
+        monkeypatch.setattr(client.sys, "_MEIPASS", str(private), raising=False)
+    else:
+        monkeypatch.delattr(client.sys, "_MEIPASS", raising=False)
+    monkeypatch.setenv(
+        "PATH", os.pathsep.join(map(str, [keep, private, private / "Qt", "C:\\Windows"]))
+    )
+    monkeypatch.setenv("QT_PLUGIN_PATH", str(private / "plugins"))
+    monkeypatch.setenv("PYTHONPATH", str(private))
+    kernel = Mock()
+
+    def path(length, output):
+        output.value = str(private)
+        return len(output.value)
+
+    kernel.GetDllDirectoryW.side_effect = path
+    monkeypatch.setattr(client.ctypes, "WinDLL", lambda *a, **kw: kernel)
+
+    def start(args, *, cwd, env):
+        kernel.SetDllDirectoryW.assert_called_once_with(None)
+        assert env["PATH"] == os.pathsep.join([str(keep), "C:\\Windows"])
+        assert env["QT_PLUGIN_PATH"] == env["PYTHONPATH"] == ""
+        assert cwd == tmp_path and args == ["sc2-test"]
+        if fails:
+            raise OSError("Startup failed")
+        return "ok"
+
+    monkeypatch.setattr(client.subprocess, "Popen", start)
+    if fails:
+        with pytest.raises(OSError):
+            client.launch(["sc2-test"], tmp_path)
+    else:
+        assert client.launch(["sc2-test"], tmp_path) == "ok"
+    assert kernel.SetDllDirectoryW.call_args_list == [call(None), call(str(private))]
+    assert os.environ["QT_PLUGIN_PATH"] == str(private / "plugins")

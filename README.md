@@ -20,6 +20,8 @@ Practice Terran openings in StarCraft II with a moving build-order overlay. Foll
 
 Start a Faster game. Begin each action when its icon’s **left edge reaches the white line**. Selecting another opening in Library only changes the preview.
 
+The private development build also includes **[Play](docs/practice.md#play-against-the-ai)**. Close SC2, choose a cached map, AI race and difficulty, then click **Start match** to practice ByuN’s 2-1-1 offline. With the optional [QueenBot pilot](docs/queenbot.md) installed, choose **QueenBot → Play QueenBot** for a real-time game on King Sejong Station LE. Both modes use the installed Windows client (build 98745).
+
 ![Practice overlay with the Barracks icon reaching the white playhead at 1:50](docs/images/overlay.png)
 
 | Shortcut | Action |
@@ -48,7 +50,7 @@ Open **Getting Started** beside **Settings**, or choose **Settings → Getting S
 
 ![ByuN vs Dark in Library with surviving units and production history at the drop benchmark](docs/images/visualizer.png)
 
-Designed for **Windows x64** and **Legacy of the Void on Faster**. The overlay displays scheduled construction and research starts. It cannot detect what you built or score your execution. It sends no game input and reads no game memory. The [patch filter](docs/replays.md#discover) compares selected opening costs and starting conditions against [5.0.17](https://news.blizzard.com/en-us/article/24309308/starcraft-ii-5-0-17-patch-notes). Maps and balance changes can still affect timings.
+Designed for **Windows x64** and **Legacy of the Void on Faster**. The overlay displays scheduled construction and research starts. Only **Play** tracks the first Depot, Barracks and Refinery starts in its own local match. Companion never controls your units or reads game memory. The optional bot controls only its own Zerg participant. The [patch filter](docs/replays.md#discover) compares selected opening costs and starting conditions against [5.0.17](https://news.blizzard.com/en-us/article/24309308/starcraft-ii-5-0-17-patch-notes). Maps and balance changes can still affect timings.
 
 ## Updates and privacy
 

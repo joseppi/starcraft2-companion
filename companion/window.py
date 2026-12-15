@@ -2,6 +2,7 @@ import sqlite3
 from time import perf_counter as monotonic
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -42,6 +43,27 @@ AUTO_HELP = {
     "Complete": "Ready for the next match.",
     "In game": "Following the SC2 clock.",
 }
+
+
+class WorkflowArrow(QWidget):
+    """A fixed-size connector between practice steps."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(26, 18)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+
+    def paintEvent(self, event):
+        arrow = QPainterPath()
+        arrow.moveTo(2, 9)
+        arrow.lineTo(24, 9)
+        arrow.moveTo(17, 2)
+        arrow.lineTo(24, 9)
+        arrow.lineTo(17, 16)
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(QPen(QColor("#74d5c7"), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPath(arrow)
 
 
 class Window(QWidget):
@@ -88,11 +110,19 @@ class Window(QWidget):
         )
         self.discover = None
         self.maps = None
+        self.play = None
         self.nav = QButtonGroup(self)
         self.discover_tab = button("Discovery", self.show_discover)
         self.library_tab = button("Library", self.show_library)
         self.maps_tab = button("Game Plan", self.show_maps)
-        for tab in (self.library_tab, self.discover_tab, self.maps_tab):
+        self.play_tab = button("Play", self.show_play)
+        for tab, purpose in (
+            (self.discover_tab, "Step 1 of 4. Find an opening to add to your library."),
+            (self.library_tab, "Step 2 of 4. Learn the build order."),
+            (self.maps_tab, "Step 3 of 4. Choose builds for your next match."),
+            (self.play_tab, "Step 4 of 4. Practice against a local opponent."),
+        ):
+            tab.setAccessibleDescription(purpose)
             tab.setCheckable(True)
             self.nav.addButton(tab)
         self.library_tab.setChecked(True)
@@ -105,10 +135,12 @@ class Window(QWidget):
             self.brand,
             6,
             self.discover_tab,
-            label("›", "hint"),
+            WorkflowArrow(),
             self.library_tab,
-            label("›", "hint"),
+            WorkflowArrow(),
             self.maps_tab,
+            WorkflowArrow(),
+            self.play_tab,
             None,
             self.import_button,
             self.guide.toggle,
@@ -269,12 +301,15 @@ class Window(QWidget):
                 and self.updates.automatic
                 and not self.updates.dismissed
                 and not self.trial
+                and not self.service.playing_offline
                 and not state["manual"]
                 and state["status"] not in ("In game", "Game paused")
             )
         )
 
     def show_discover(self, *, find_tank=False, source=None):
+        if self.play:
+            self.play.hide()
         self.hide_maps()
         try:
             if self.discover is None:
@@ -309,6 +344,8 @@ class Window(QWidget):
             self.guide.complete("discover")
 
     def show_library(self):
+        if self.play:
+            self.play.hide()
         self.hide_maps()
         if self.discover:
             self.discover.hide()
@@ -317,6 +354,8 @@ class Window(QWidget):
         self.import_button.show()
 
     def show_maps(self):
+        if self.play:
+            self.play.hide()
         if self.discover:
             self.discover.hide()
         if self.maps is None:
@@ -328,6 +367,23 @@ class Window(QWidget):
         self.library.hide()
         self.import_button.hide()
         self.maps.show()
+
+    def show_play(self):
+        from .play.screen import Practice
+
+        self.hide_maps()
+        if self.discover:
+            self.discover.hide()
+        self.library.hide()
+        self.import_button.hide()
+        if self.play is None:
+            self.play = Practice(self)
+            self.guide.pages.addWidget(self.play)
+        elif self.play.isHidden() or not self.play.ready:
+            self.play.refresh()
+        self.play_tab.setChecked(True)
+        self.play.show()
+        self.play_tab.setFocus(Qt.OtherFocusReason)
 
     def hide_maps(self):
         if self.maps:
@@ -383,6 +439,10 @@ class Window(QWidget):
         self.activateWindow()
 
     def closeEvent(self, event):
+        if not self.closing and self.play and self.play.busy and not self.tray:
+            event.ignore()
+            self.play.request_close()
+            return
         self.match_overlay.stop_test()
         if self.trial:
             self.trial.stop_test()
@@ -404,6 +464,8 @@ class Window(QWidget):
 
     def shutdown(self):
         self.closing = True
+        if self.play:
+            self.play.shutdown()
         self.match_overlay.close()
         if self.discover:
             self.discover.stop()
@@ -511,6 +573,8 @@ class Window(QWidget):
         s = self.service
         self.populate()
         self.guide.update_use()
+        if self.play and self.play.timeline.pack is not self.pack:
+            self.play.load_icons()
         if self.maps and self.maps.isVisible() and self.maps.revision != s.revision:
             self.maps.refresh()
         self.last_revision = s.revision
@@ -565,8 +629,30 @@ class Window(QWidget):
         self.warning.setText(warning)
         self.warning.setVisible(bool(warning))
 
+    def hide_match_overlays(self):
+        self.overlay.hide()
+        self.macro.hide()
+        self.match_overlay.pending = None
+        if self.match_overlay.picker:
+            self.match_overlay.picker.hide()
+        self.next_bounds = self.next_search = 0
+        self.game = self.target = None
+
     def tick(self):
         if self.closing:
+            return
+        if self.play and self.play.busy:
+            self.play.tick()
+            return
+        if self.service.practice_active:
+            # A different profile owns Play. Ignore the same game on port 6119
+            # and hide even a previously visible strip or pending picker.
+            if self.trial:
+                self.trial.stop_test(restore=False)
+            self.match_overlay.stop_test()
+            self.hide_match_overlays()
+            if self.timer.interval() != 100:
+                self.timer.setInterval(100)
             return
         now = monotonic()
         trial = self.trial
@@ -780,6 +866,16 @@ class Window(QWidget):
             self.next_search = 0
 
     def control(self, action):
+        if self.play and self.play.busy:
+            if action == "visibility":
+                self.play.overlay.toggle()
+            elif action == "companion":
+                self.restore()
+            return
+        if self.service.practice_active:
+            if action == "companion":
+                self.restore()
+            return
         if action == "companion":
             self.match_overlay.shortcut()
             return

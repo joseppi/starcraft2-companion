@@ -50,7 +50,7 @@ def test_reload_target(tmp_path):
         reload_command(exe, True)
 
 
-@pytest.mark.parametrize("view", ["library", "review", "maps", "discover"])
+@pytest.mark.parametrize("view", ["library", "review", "maps", "discover", "play"])
 def test_reload_during_preview(app, service, view, monkeypatch):
     window = Window(service, False)
     window.show()

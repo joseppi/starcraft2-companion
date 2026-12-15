@@ -34,6 +34,45 @@ runtime DLLs remain subject to Microsoft's redistribution terms.
 The public CA bundle is provided by [certifi](https://github.com/certifi/python-certifi)
 from [Mozilla's certificate data](https://curl.se/docs/caextract.html).
 
+## Local practice
+
+Play uses [pys2clientprotocol](https://github.com/maxnus/py-s2client-proto)
+(MIT) for Python bindings, [protobuf](https://github.com/protocolbuffers/protobuf)
+(BSD 3-Clause), [websockets](https://github.com/python-websockets/websockets)
+(BSD 3-Clause) and [psutil](https://github.com/giampaolo/psutil) (BSD 3-Clause).
+Their license texts are collected from the locked wheels. The bindings also use
+the [StarCraft II protocol definitions](https://github.com/Blizzard/s2client-proto/blob/master/PROTOCOL_LICENSE)
+under the following terms. These terms cover the protocol code only.
+
+> Copyright (c) 2017 Blizzard Entertainment
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in
+> all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+> THE SOFTWARE.
+
+### Optional local QueenBot pilot
+
+The separate, private worker uses [QueenBot](https://github.com/AresSC2/QueenBot/blob/6dd547335f10c0e57a7b1dfaa3a94680fdccc698/LICENSE),
+[Ares](https://github.com/AresSC2/ares-sc2/blob/bc405fca5c4b4b680038623b9f9db79f37d8405f/LICENSE)
+and [python-sc2](https://github.com/august-k/python-sc2/blob/194cd34b0ac53aa387fda65c0fc3fc3ed7452697/LICENSE)
+under MIT, plus [SC2MapAnalysis](https://github.com/spudde123/SC2MapAnalysis/blob/2e1d5bd73a408339f8c1acfb18823247c49ad765/LICENSE)
+and [cython-extensions-sc2 0.18.0](https://pypi.org/project/cython-extensions-sc2/0.18.0/)
+under GPLv3. The worker environment and its private inputs are excluded from the Windows ZIP.
+
 ## Game and replay sources
 
 StarCraft and StarCraft II are trademarks of Blizzard Entertainment, Inc.

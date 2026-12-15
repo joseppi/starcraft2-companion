@@ -163,8 +163,10 @@ class Poller(Thread):
             while not self.stop_event.is_set():
                 with self.service.lock:
                     clock = self.service.clock
-                    idle = clock.manual or (
-                        not self.service.active and not self.service.menu_check.enabled
+                    idle = (
+                        self.service.practice_active
+                        or clock.manual
+                        or (not self.service.active and not self.service.menu_check.enabled)
                     )
                 if idle:
                     deadline = 0
@@ -181,7 +183,7 @@ class Poller(Thread):
                     if not isinstance(game, dict) or not isinstance(ui, dict):
                         raise TypeError()
                     with self.service.lock:
-                        if self.service.clock is clock and not self.stop_event.is_set():
+                        if self.accepts(clock):
                             clock.update(game, ui, monotonic(), sampled=sampled)
                             self.service.menu_check.sample(game, ui)
                             if (
@@ -199,7 +201,7 @@ class Poller(Thread):
                                 delay = 0.25
                 except (httpx.HTTPError, ValueError, TypeError):
                     with self.service.lock:
-                        if self.service.clock is clock and not self.stop_event.is_set():
+                        if self.accepts(clock):
                             if clock.status in ("In game", "Game paused"):
                                 delay = 0.25
                             clock.fail(monotonic())
@@ -207,3 +209,11 @@ class Poller(Thread):
                 # Keep the 4 Hz sampling phase stable despite scheduler jitter.
                 deadline += delay
                 self.stop_event.wait(max(0.03, deadline - monotonic()))
+
+    def accepts(self, clock):
+        # A local practice game can start while an HTTP poll is in flight.
+        return (
+            self.service.clock is clock
+            and not self.service.practice_active
+            and not self.stop_event.is_set()
+        )

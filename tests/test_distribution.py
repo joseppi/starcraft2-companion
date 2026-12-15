@@ -202,7 +202,15 @@ def test_distribution_has_real_notices(tmp_path):
     assert (tmp_path / "licenses" / "LGPL-3.0-only.txt").stat().st_size > 5000
     assert (tmp_path / "licenses" / "CPython.txt").stat().st_size > 1000
     assert list((tmp_path / "licenses").glob("sc2reader-*-LICENSE*"))
+    assert list((tmp_path / "licenses").glob("pys2clientprotocol-*-LICENSE*"))
     assert list((tmp_path / "licenses").glob("pyinstaller-*-COPYING*"))
+
+
+def test_packaged_play_allows_only_the_expected_websocket_module_listing():
+    names = [f"{APP}/{name}" for name in REQUIRED]
+    audit_names([*names, f"{APP}/_internal/websockets-17.4.dist-info/top_level.txt"])
+    with pytest.raises(ValueError):
+        audit_names([*names, f"{APP}/_internal/unknown-1.0.dist-info/top_level.txt"])
 
 
 def test_concurrent_builds_cannot_replace_the_same_archive(tmp_path):

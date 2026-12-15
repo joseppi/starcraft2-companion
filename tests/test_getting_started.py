@@ -557,6 +557,22 @@ def test_guide_settings_preview_and_undo_before_apply(desktop, app):
     assert w.guide.panel.isVisible() and w.guide.done == {"find"}
 
 
+def test_guide_suspends_only_while_private_play_is_busy(desktop, monkeypatch):
+    w = desktop()
+    monkeypatch.setattr("companion.play.screen.documents", lambda: w.service.folder)
+    w.show_play()
+    guide = w.guide
+    assert guide.panel.isVisible()
+    w.play.lock(True)
+    try:
+        assert not guide.panel.isVisible() and not guide.toggle.isEnabled()
+        assert guide.enabled and not guide.done
+    finally:
+        w.play.lock(False)
+    assert guide.panel.isVisible() and guide.toggle.isEnabled()
+    assert not guide.done
+
+
 def test_existing_profile_is_opt_in_and_reset_is_transactional(tmp_path, desktop, app):
     s = Service(tmp_path / "library.sqlite")
     s.engine.dispose()

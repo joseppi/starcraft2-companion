@@ -10,6 +10,7 @@ from .maps import ALL_MAPS, DEFAULT, Presets
 from .menu_check import MenuCheck
 from .migrations import migrate
 from .model import Build, Settings, layout, seed
+from .play import ownership
 from .session import Clock, macro_window
 from .starters import missing_from
 
@@ -130,6 +131,7 @@ class Service:
         self.lock = RLock()
         self.revision = 0
         self.clock = Clock()
+        self.playing_offline = False
         self.manual_id = 0
         with self.engine.begin() as conn:
             cfg = dict(conn.execute(select(prefs)).all())
@@ -196,6 +198,11 @@ class Service:
                     )
             if "stim_migrated" not in cfg:
                 put(conn, stim_migrated=1)
+
+    @property
+    def practice_active(self):
+        """Local launch and teardown, or a private SC2 client in another profile."""
+        return self.playing_offline or ownership.active()
 
     def get(self, i):
         with self.lock:

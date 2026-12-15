@@ -154,6 +154,7 @@ RUNTIME_FILES = (
     r"_internal/PySide6/translations/[\w-]+\.qm",
     r"_internal/sc2reader/data/(?:[\w-]+/)*[\w.-]+\.(?:csv|json)",
     r"_internal/setuptools/_vendor/jaraco/text/Lorem ipsum\.txt",
+    r"_internal/websockets-\d+(?:\.\d+)+\.dist-info/top_level\.txt",
     (
         r"_internal/[\w.-]+\.dist-info/(?:INSTALLER|METADATA|RECORD|REQUESTED|WHEEL|"
         r"entry_points\.txt|licenses/LICENSE(?:\.\w+)?)"

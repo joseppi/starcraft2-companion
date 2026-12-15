@@ -35,6 +35,8 @@
 !/tools/inspect_benchmarks.py
 !/tools/notices.py
 !/tools/planner_check.py
+!/tools/queenbot_placement.py
+!/tools/queenbot_player.py
 
 # Only the shared workflow tests belong with the release automation.
 /tests/test_release*.py

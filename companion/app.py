@@ -109,7 +109,9 @@ class ReloadShortcut(QObject):
         warnings = []
         if unsaved(dialog):
             warnings.append("Unsaved edits will be discarded.")
-        if state["manual"] or state["status"] in ("In game", "Game paused"):
+        if self.window.service.playing_offline:
+            warnings.append("Reloading will close your local SC2 match.")
+        elif state["manual"] or state["status"] in ("In game", "Game paused"):
             warnings.append("Reloading interrupts the current practice session.")
         parent = dialog or self.window
         if (
@@ -135,6 +137,8 @@ class ReloadShortcut(QObject):
             view = "maps"
         elif self.window.discover_tab.isChecked():
             view = "discover"
+        elif self.window.play_tab.isChecked():
+            view = "play"
         if isinstance(dialog, Review) and dialog.key is not None:
             view = "review"
         ms = getattr(dialog, "preview", self.window.preview).slider.value()
@@ -160,6 +164,8 @@ def resume(window, view, ms):
         window.show_maps()
     elif view == "discover":
         window.show_discover()
+    elif view == "play":
+        window.show_play()
     else:
         window.preview.slider.setValue(ms)
 
@@ -335,6 +341,11 @@ def smoke(app, window, api, token, output):
                 maps.transfer(key, "", build.matchup)
         assert maps.lists["TvZ"].count() and window.service.active == 1
         assert window.grab().save(str(output / "maps.png"))
+        window.play_tab.click()
+        app.processEvents()
+        assert window.play.isVisible() and not window.play.busy
+        assert window.play.build.visible == reference.visible
+        window.maps_tab.click()
         preview_settings = Preferences(window)
         preview_settings.show()
         preview_settings.sections.setCurrentRow(2)
