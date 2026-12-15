@@ -17,7 +17,7 @@ Start-Process -FilePath '.\dist\SC2Companion\SC2Companion.exe' -WindowStyle Hidd
 Get-Content .\previews\result.txt
 ```
 
-The packaging command already tests a copy extracted from the ZIP with a clean environment. The separate smoke test above uses temporary storage and saves Qt renders to the given output folder. It checks the ByuN production rows and drop benchmark, a full Recall attempt, promotion to Default in Setup, the picker, the macro reminder and both placement tools. CI needs no personal files, external art or live services. Optional checks use environment variables.
+The packaging command already tests a copy extracted from the ZIP with a clean environment. The separate smoke test above uses temporary storage and saves Qt renders to the given output folder. It checks the ByuN production rows and drop benchmark, a full Recall attempt, promotion to Default in Game Plan, the picker, the macro reminder and both placement tools. CI needs no personal files, external art or live services. Optional checks use environment variables.
 
 The release tests exercise the PowerShell command and the workflow's publishing step with simulated Git and GitHub commands and a synthetic ZIP. They cover first and subsequent releases, automatic version increments, stale commits and tags, changed checksums and invalid input. The checklist tests verify that incomplete reviews block publication. No test creates a tag or publishes a release.
 

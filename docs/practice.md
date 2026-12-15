@@ -1,8 +1,8 @@
 # Practice and keyboard shortcuts
 
-Choose an opening in **Library** to preview it. **Use this Build Order** opens **Setup**, moves that card to the front of **All maps → Default** and enables automatic practice. The white **Default** badge marks the first card. Existing map and matchup lists stay in place. Selecting another opening to study it leaves the default unchanged.
+Choose an opening in **Library** to preview it. **Use this Build Order** opens **Game Plan**, moves that card to the front of **All maps → Default** and enables automatic practice. The white **Default** badge marks the first card. Existing map and matchup lists stay in place. Selecting another opening to study it leaves the default unchanged.
 
-The status below **Units alive** shows the current practice clock. Choose **Disable automatic practice** in **Setup** to stop automatic selection.
+The status below **Units alive** shows the current practice clock. Choose **Disable automatic practice** in **Game Plan** to stop automatic selection.
 
 The close button hides the app if a system tray is available. Click the tray icon to bring it back or right-click and choose **Quit SC2 Companion** to stop the server, polling and shortcuts.
 
@@ -22,7 +22,7 @@ The first reminder appears at the active opening’s cutoff. For ByuN, check SCV
 
 To practice only macro cycles, hide the build order in **In-game overlay** and keep automatic practice enabled with an active opening. Manual practice still shows the strip and stops at cutoff. Replays never trigger reminders.
 
-**First automatic run** — select an opening and click **Use this Build Order**. Check **Setup** for the opening that will play. Close the library to the tray and start a Faster match. The tray tooltip also shows the clock status.
+**First automatic run** — select an opening and click **Use this Build Order**. Check **Game Plan** for the opening that will play. Close the library to the tray and start a Faster match. The tray tooltip also shows the clock status.
 
 | Auto status | Meaning |
 | --- | --- |
@@ -59,13 +59,13 @@ Select **Recall** beside the scrubber in **Library** or **Discover**. The timeli
 
 **Exit drill** or **Esc** returns to the previous time. The score lasts for this attempt. Recall leaves your saved opening, default build and live practice clock alone.
 
-## Setup and match selection
+## Game Plan and match selection
 
-1. Choose **Setup → All maps** to set shared lists. Filter the Library backlog by name, unit, matchup or strategy. Drag a card into **Default** for unknown or Random opponents, or into **TvP**, **TvZ** or **TvT**. The first card wins. A white badge marks the Default choice and ◆ marks each matchup’s first choice.
+1. Choose **Game Plan → All maps** to set shared lists. Filter the Library backlog by name, unit, matchup or strategy. Drag a card into **Default** for unknown or Random opponents, or into **TvP**, **TvZ** or **TvT**. The first card wins. A white badge marks the Default choice and ◆ marks each matchup’s first choice.
 2. Drag to reorder, Ctrl-drag between groups to copy, or drag back to the backlog to remove an assignment. The Library entry stays intact. Right-click a card for the same actions. Hover for a short summary or click to open the full Library timeline.
-3. For an exception, select a specific [ladder map](https://news.blizzard.com/en-us/article/24259080/starcraft-ii-5-0-16-patch-notes) and fill the relevant lists. The picker tries the map's matchup list, then the same matchup under All maps, then the map's Default and the shared Default. If all applicable lists are empty, Companion uses the automatic fallback shown in Setup.
+3. For an exception, select a specific [ladder map](https://news.blizzard.com/en-us/article/24259080/starcraft-ii-5-0-16-patch-notes) and fill the relevant lists. The picker tries the map's matchup list, then the same matchup under All maps, then the map's Default and the shared Default. If all applicable lists are empty, Companion uses the automatic fallback shown in Game Plan.
 4. Choose **Settings → Customization → Loading screen → Customize loading screen**. Drag the dotted header to move the picker. Drag any corner to resize the whole picker, including cards, text and icons. With the header focused, use the arrows for fine adjustments or hold Shift for steps of 10 pixels. Size and position save automatically. **Reset** restores the default size and upper-right placement. Click **Done** or press Esc to leave. The sample leaves your presets unchanged.
-5. If practice is off, choose **Enable automatic practice** in Setup. **Use this Build Order** in Library also turns it on.
+5. If practice is off, choose **Enable automatic practice** in Game Plan. **Use this Build Order** in Library also turns it on.
 6. On a reported loading screen, choose the map or matchup if needed. Click a build to override the automatic choice for this match only. Closing the picker keeps the current choice. The picker disappears when the game clock starts. If loading goes unreported, press **Ctrl+Alt+Shift+C** with SC2 in front to make a pending selection for up to 30 seconds.
 
 The initial picker size adapts to your display. The live picker uses your saved size and position, shrinking to fit smaller game windows when needed. You can also drag its header while a match loads. In **Customize loading screen**, click the background to move or resize it independently. Double-click the background to fit it to the screen again.

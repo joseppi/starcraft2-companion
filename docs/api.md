@@ -15,7 +15,7 @@ A single embedded FastAPI/Uvicorn server binds to 127.0.0.1 on an ephemeral port
 
 Import routes return a list of candidates and perform no writes. The desktop and API use the same locked service. The overlay renders directly from the monotonic clock and precomputed cue positions.
 
-In `GET /session`, `id` identifies the opening driving the current strip. A [map preset](practice.md#setup-and-match-selection) or a loading choice can change it for one match. `active` is the Library fallback when all applicable preset lists are empty. `selected` is the opening being previewed. Disabling automatic practice sets `active` to zero.
+In `GET /session`, `id` identifies the opening driving the current strip. A [map preset](practice.md#game-plan-and-match-selection) or a loading choice can change it for one match. `active` is the Library fallback when all applicable preset lists are empty. `selected` is the opening being previewed. Disabling automatic practice sets `active` to zero.
 
 The session keeps `elapsed` capped at the opening cutoff. During automatic post-opening reminders, `macro_active` is true and `game_time` contains the confirmed SC2 clock in seconds. Otherwise `game_time` is null. `macro_cycle` is the zero-based cycle number during each configured reminder window and null between reminders. `visible` indicates that the strip or reminder is requested after applying visibility settings. The desktop also checks foreground focus before rendering. With macro cycles enabled, status follows the live game or pause state after cutoff.
 

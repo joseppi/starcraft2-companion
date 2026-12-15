@@ -89,7 +89,7 @@ class Window(QWidget):
         self.nav = QButtonGroup(self)
         self.library_tab = button("Library", self.show_library)
         self.discover_tab = button("Discover", self.show_discover)
-        self.maps_tab = button("Setup", self.show_maps)
+        self.maps_tab = button("Game Plan", self.show_maps)
         for tab in (self.library_tab, self.discover_tab, self.maps_tab):
             tab.setCheckable(True)
             self.nav.addButton(tab)
@@ -557,8 +557,8 @@ class Window(QWidget):
         with s.lock:
             state = s.snapshot()
             i = state["id"]
-            # Before SC2 supplies a match, show the same Default as Setup.
-            # The saved fallback ID can differ after a manual drag in Setup.
+            # Before SC2 supplies a match, show the same Default as Game Plan.
+            # The saved fallback ID can differ after a manual drag in Game Plan.
             current = i if state["manual"] or s.clock.match else s.automatic_default
             title = s.get(current).name if current else ""
             cycle = state["macro_cycle"]
@@ -632,7 +632,7 @@ class Window(QWidget):
             )
             self.activate.setText("Using as default" if using else "Use this Build Order")
             self.activate.setToolTip(
-                "View in Setup"
+                "View in Game Plan"
                 if using
                 else "Make this the default for all maps. Matchup presets take priority."
             )
@@ -646,7 +646,7 @@ class Window(QWidget):
             elif other_build:
                 help_text = f"Active · {title}"
             elif not using:
-                help_text = "Sets your default in Setup"
+                help_text = "Sets your default in Game Plan"
             else:
                 help_text = AUTO_HELP.get(status, "Matchups take priority")
             self.help.setText(help_text)

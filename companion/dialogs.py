@@ -785,7 +785,7 @@ class Preferences(QDialog):
         option(picker, "loading_enabled", "Show opening picker during loading")
         picker.addWidget(
             label(
-                "With the picker off, automatic practice still uses your Setup presets.",
+                "With the picker off, automatic practice still uses your Game Plan presets.",
                 "hint",
                 True,
             )

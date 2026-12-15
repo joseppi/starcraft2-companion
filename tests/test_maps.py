@@ -30,7 +30,7 @@ def report(s, t, races=("Terr", "Zerg"), screens=(), arena=None, *, replay=False
     return s.snapshot()
 
 
-def test_use_build_goes_to_setup_and_promotes_only_all_maps_default(host, configured, app):
+def test_use_build_goes_to_game_plan_and_promotes_only_all_maps_default(host, configured, app):
     w, s = host, configured
     w.maps_tab.click()
     page = w.maps
@@ -55,6 +55,7 @@ def test_use_build_goes_to_setup_and_promotes_only_all_maps_default(host, config
     assert not page.lists[DEFAULT].item(1).data(OpeningCard.default_choice)
     w.library_tab.click()
     assert not page.flight.isVisible() and w.activate.text() == "Using as default"
+    assert w.activate.toolTip() == "View in Game Plan"
     w.activate.click()
     app.processEvents()
     assert not page.flight.isVisible() and s.presets.entries(ALL_MAPS, DEFAULT) == [5, 2]
@@ -364,6 +365,7 @@ def drag(source, index, target, at=None, control=False):
 def test_maps_filters_drop_order_and_details(host, configured, app):
     w, s = host, configured
     w.search.setText("does-not-exist")
+    assert w.maps_tab.text() == "Game Plan"
     w.maps_tab.click()
     app.processEvents()
     page = w.maps

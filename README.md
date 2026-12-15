@@ -15,7 +15,7 @@ Practice Terran openings in StarCraft II with a moving build-order overlay. Foll
 1. Download **SC2Companion-Windows-x64.zip** from [Releases](https://github.com/joseppi/starcraft2-companion/releases/latest) and choose **Extract All**.
 2. Open the extracted **SC2Companion** folder and run **SC2Companion.exe**. Keep the whole folder together. The original 512×512 icons are included for offline use. You don't need Python or a GitHub account.
 3. In **Library**, pick a build. Scrub the timeline to see **Units alive** and **Production history**. Choose **Recall** to learn the order from memory.
-4. Click **Use this Build Order**. Companion opens **Setup** and places the opening first in **All maps → Default**. Matchup lists still take priority. You can override the choice for one game during loading.
+4. Click **Use this Build Order**. Companion opens **Game Plan** and places the opening first in **All maps → Default**. Matchup lists still take priority. You can override the choice for one game during loading.
 5. In **Settings → Customization**, position the in-game overlay and loading picker. Enable **Macro cycles** for optional reminders after the opening.
 
 Start a Faster game. Begin each action when its icon’s **left edge reaches the white line**. Selecting another opening in Library only changes the preview.
@@ -38,7 +38,7 @@ Want your in-game icons? In SC2, open **Hotkeys → Terran**, select **Engineeri
 - **Library** starts with six reviewed builds across TvZ, TvP and TvT, including Clem's Mine drop and HeroMarine's three-base opening from HomeStory Cup XXVIII. Browse by army, matchup or strategy. Save a copy to try a different timing.
 - **Discover** starts with HomeStory Cup XXVIII. Click **Get replays** once, then browse the downloaded openings offline. Filter by patch and early losses, then sort the results by date, tag, patch, benchmark, player, map, matchup or build name.
 - **Import opening** accepts local `.SC2Replay` files, supported Spawning Tool links and copied build orders. Review the starts and cutoff before saving.
-- **[Setup](docs/practice.md#setup-and-match-selection)** lets you drag openings from Library into Default, TvP, TvZ and TvT lists. Companion uses player races from SC2’s local API to choose a list under **All maps**. To use a map-specific list, select the map in the loading picker.
+- **[Game Plan](docs/practice.md#game-plan-and-match-selection)** lets you drag openings from Library into Default, TvP, TvZ and TvT lists. Companion uses player races from SC2’s local API to choose a list under **All maps**. To use a map-specific list, select the map in the loading picker.
 - **Library** and **Discover** share a [timeline and production view](docs/replays.md#reading-the-timeline). In ByuN vs Dark, all 16 Marines and both Medivacs were ready at **4:33.53**. The move-out order followed at **4:35.94**.
 - **[Recall](docs/practice.md#recall-the-opening)** hides the timeline so you can practice the opening from memory. Pick the actions in order, skipping add-ons and Orbital Command upgrades, then jump back to any missed step. You can try a Discover opening before saving it.
 

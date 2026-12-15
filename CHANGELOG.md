@@ -8,7 +8,7 @@
 - Follow the SC2 clock or use manual practice and a configurable overlay.
 - Scrub a resizable timeline in Discover and Library. Fit the full opening, scroll across enlarged icons or pin a unit to step through its timings.
 - Compare surviving units with production by base, Barracks, Factory and Starport. Red indicates losses since the last completion of that unit type.
-- Use an opening as the default in Setup while keeping map and matchup choices. Customize both overlays in Settings with a bundled ByuN preview.
+- Use an opening as the default in Game Plan while keeping map and matchup choices. Customize both overlays in Settings with a bundled ByuN preview.
 - Select the matchup from SC2’s local player list and choose maps manually. Loading-screen capture and text recognition have been removed.
 - Practice opening priorities from memory with Recall in Library and Discover. The drill skips add-ons and Orbital Command upgrades. Review mistakes or retry without a timer.
 - Import local replays, Spawning Tool pages or copied rows. Browse tournament openings on demand.
