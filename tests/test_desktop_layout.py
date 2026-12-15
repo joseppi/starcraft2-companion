@@ -68,7 +68,8 @@ def test_switching_openings_keeps_rows_and_never_shows_standalone_controls(app, 
         window.search.clear()
         review = Review(window, [service.get(1), service.get(key)], 1)
         assert not flashes
-        assert not window.preview.loop.isHidden()
+        assert not window.preview.recall.isHidden()
+        assert review.preview.recall.isHidden()
         assert not review.players.isHidden() and not review.copy.isHidden()
         review.reject()
     finally:
@@ -85,7 +86,7 @@ def test_saved_names_targets_and_clickable_icons(library, service, app):
     assert not original.icon().isNull()
     summary, meta, tag, quantities, armed = original.data(OpeningCard.details)
     assert (summary, tag, quantities) == ("16 Marines + 2 Medivacs", "Timing", (16, 2))
-    assert armed and meta.endswith("4:35") and "Armed" in original.toolTip()
+    assert armed and meta.endswith("4:35") and "Automatic practice" in original.toolTip()
     assert items.visualItemRect(original).height() == OpeningCard.height <= 100
     name = "Another name " * 7
     key = service.save(service.get(1).model_copy(update={"name": name.strip()}), select_saved=False)
@@ -132,7 +133,7 @@ def test_strategy_badge_follows_time_in_same_row(library, app, width, armed):
         assert (
             image.pixelColor(image.width() - round(20 * scale), round(20 * scale)).name() != color
         )
-        assert ("Armed" in item.toolTip()) == armed
+        assert ("Auto" in item.toolTip()) == armed
     finally:
         items.close()
 
@@ -223,18 +224,24 @@ def test_sidebars_resize_independently_and_remember_widths(library, service, app
 def test_preview_dividers_remember_sizes_and_reset(library, service, app):
     library.resize(1600, 1000)
     app.processEvents()
-    split = library.preview.splitter
-    default = split.sizes()
-    for index, delta in ((1, -65), (2, 35)):
-        handle = split.handle(index)
+
+    def panes(view):
+        return (view.splitter, view.lower, view.left)
+
+    default = library.preview.splitter.sizes()
+    for split, delta in zip(panes(library.preview), (-65, 35, -25), strict=True):
+        handle = split.handle(1)
         start = handle.rect().center()
-        before = handle.y()
+        vertical = split.orientation() == Qt.Vertical
+        before = handle.y() if vertical else handle.x()
         QTest.mousePress(handle, Qt.LeftButton, pos=start)
-        QTest.mouseMove(handle, start + QPoint(0, delta), delay=5)
+        QTest.mouseMove(
+            handle, start + (QPoint(0, delta) if vertical else QPoint(delta, 0)), delay=5
+        )
         QTest.mouseRelease(handle, Qt.LeftButton, pos=start)
         app.processEvents()
-        assert handle.y() == before + delta
-    saved = split.sizes()
+        assert (handle.y() if vertical else handle.x()) == before + delta
+    saved = [split.sizes() for split in panes(library.preview)]
     library.resize(900, 680)
     app.processEvents()
     assert min(split.sizes()) > 0
@@ -245,12 +252,50 @@ def test_preview_dividers_remember_sizes_and_reset(library, service, app):
         restored.show()
         app.processEvents()
         split = restored.preview.splitter
-        assert split.sizes() == saved
+        assert [pane.sizes() for pane in panes(restored.preview)] == saved
         QTest.keyClick(split.handle(1), Qt.Key_Down)
-        assert split.sizes()[0] == saved[0] + 16
-        QTest.mouseDClick(split.handle(2), Qt.LeftButton)
+        assert split.sizes()[0] == saved[0][0] + 16
+        QTest.mouseDClick(split.handle(1), Qt.LeftButton)
         assert split.sizes() == default
         assert not split.settings.contains(split.key)
+    finally:
+        restored.shutdown()
+        restored.close()
+
+
+def test_fitting_and_collapsing_leave_fixed_navigation_and_playhead(library, service, app):
+    library.resize(1430, 980)
+    app.processEvents()
+    p = library.preview
+    p.jump_time(128)
+    size = max(box.height() for _, box, *_ in p.canvas.sprites())
+    p.splitter.moveSplitter(p.splitter.height() * 2 // 3, 1)
+    app.processEvents()
+    assert p.pan.isVisible() and p.pan.maximum()
+    assert max(box.height() for _, box, *_ in p.canvas.sprites()) > size
+    p.pan.setValue(p.pan.maximum())
+    assert p.canvas.t == 128
+    sizes = p.splitter.sizes()
+    p.fit_build.click()
+    app.processEvents()
+    assert not p.pan.isVisible() and p.splitter.sizes() == sizes
+    assert len(list(p.canvas.sprites())) == len(p.cues)
+    library.library.toggle.click()
+    app.processEvents()
+    tabs = [library.discover_tab, library.library_tab, library.maps_tab, library.settings]
+    assert all(tab.isVisible() for tab in tabs)
+    assert [t.x() for t in tabs] == sorted(t.x() for t in tabs)
+    library.hide()
+    restored = Window(service, False)
+    try:
+        restored.resize(1430, 980)
+        restored.show()
+        app.processEvents()
+        assert restored.library.rail.isVisible()
+        restored.library.reopen.click()
+        app.processEvents()
+        assert restored.list.isVisible() and not restored.preview.pan.isVisible()
+        assert restored.preview.splitter.sizes() == sizes
     finally:
         restored.shutdown()
         restored.close()
@@ -313,20 +358,20 @@ def test_expanded_preview_and_production(library, app, size):
     assert canvas.hit(rect.center()) is preview.focus_cue
     library.goal.click()
     assert preview.production.alive["Marine"] == 16
-    assert preview.buildings.totals["Buildings"] == (12, 3)
+    assert preview.history.counts == [18, 4, 13, 4, 0, 2]
     b = library.service.get(1)
     b.cues[1].at += 1
     preview.load(b, library.pack, library.service.settings)
     app.processEvents()
     assert not preview.production.isVisible() and not preview.production.alive
-    assert not preview.buildings.isVisible() and not preview.buildings.counts
+    assert not preview.history.isVisible() and not preview.history.rows
     assert grid.isVisible() and grid.bar.maximum() == 0
     for i, cue in enumerate(preview.cues):
         assert grid.index_at(grid.rect_for(i).center()) == i
         assert grid.items[i].supply == cue.supply
     library.resize(1050, 740)
     app.processEvents()
-    assert not grid.isVisible() and not canvas.ruler
+    assert grid.isVisible() and canvas.width() == preview.width()
 
 
 def test_inline_reflow_keeps_replay_time(library, app):
@@ -381,12 +426,16 @@ def test_shared_sections_and_timeline_targets(library, app):
     library.resize(1600, 1000)
     app.processEvents()
     preview = library.preview
-    assert preview.units_section.isVisible() and preview.units_section.accessibleName() == "Units"
-    assert preview.buildings_section.isVisible()
-    assert preview.buildings_section.accessibleName() == "Buildings"
-    assert preview.canvas.geometry().bottom() < preview.buildings_section.y()
-    assert preview.buildings_section.geometry().bottom() < preview.units_section.y()
-    assert preview.units_section.geometry().bottom() < preview.slider.y()
+    assert (
+        preview.units_section.isVisible()
+        and preview.units_section.accessibleName() == "Units alive"
+    )
+    assert preview.history_section.isVisible()
+    assert preview.history_section.accessibleName() == "Production history"
+    assert preview.canvas.geometry().bottom() < preview.lower.y()
+    assert preview.left.geometry().right() < preview.right.x()
+    assert preview.slider.geometry().bottom() < preview.lower.y()
+    assert preview.units_section.geometry().bottom() < preview.practice.y()
     assert preview.markers.geometry().bottom() + 1 == preview.canvas.y()
     primary = preview.markers.primary
     assert "16 Marines + 2 Medivacs" in primary.text() and "4:33.53" in primary.text()
@@ -394,7 +443,7 @@ def test_shared_sections_and_timeline_targets(library, app):
     primary.click()
     assert preview.slider.value() == 273527
     assert preview.production.alive["Marine"] == 16
-    assert preview.buildings.totals["Buildings"] == (12, 3)
+    assert preview.history.counts[:2] == [18, 4]
     library.resize(900, 680)
     app.processEvents()
     assert preview.canvas.geometry().bottom() < preview.slider.y()

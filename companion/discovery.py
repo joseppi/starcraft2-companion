@@ -1,6 +1,7 @@
 """On-demand tournament downloads and offline, read-only catalogs for Discover."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 from hashlib import file_digest, sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -11,6 +12,7 @@ import httpx
 from .imports import MAX_REPLAY, decode_replay, replay_builds
 from .planning.benchmarks import fingerprint, observed
 from .planning.catalog import opening
+from .planning.producers import extract_producers
 from .planning.profiles import REPLAY_DEFAULTS
 from .planning.spec import LOOPS
 from .replay_store import ReplayStore
@@ -215,6 +217,45 @@ def cached(path, digest, limit):
         return file_digest(stream, "sha256").hexdigest() == digest
 
 
+def local_source(folder, build):
+    """Only revisit files from the verified tournament manifest. Never start a download."""
+    for event in EVENTS.values():
+        if event.name != build.creator:
+            continue
+        for digest in event.files.values():
+            path = folder / "discover" / "files" / digest
+            if (event.archive or build.origin == digest) and path.is_file():
+                return path, event.archive
+    return None
+
+
+@lru_cache(maxsize=32)
+def local_producers(path, archive, origin, pid, last):
+    """Restore a legacy timeline in memory from the exact game, off the UI thread."""
+    if not cached(path, path.name, MAX_ARCHIVE if archive else MAX_REPLAY):
+        return []
+    if archive:
+        with ZipFile(path) as games:
+            for entry in games.infolist():
+                if entry.file_size > MAX_REPLAY or not entry.filename.lower().endswith(
+                    ".sc2replay"
+                ):
+                    continue
+                data = games.read(entry)
+                if sha256(data).hexdigest() == origin:
+                    break
+            else:
+                return []
+    else:
+        data = path.read_bytes()
+        if sha256(data).hexdigest() != origin:
+            return []
+    game = decode_replay(data)
+    if not any(p.pid == pid and p.play_race == "Terran" for p in game.players):
+        return []
+    return extract_producers(game.events, pid, min(game.frames, last))
+
+
 def chunks(client, url, limit, check):
     size = 0
     with client.stream("GET", url) as r:
@@ -278,7 +319,7 @@ def candidates(data, event):
         return
     for b in replay_builds(game, data):
         t = b.track
-        if not t or b.team not in roster or b.matchup == "TvX":
+        if not t or t.ready is None or b.team not in roster or b.matchup == "TvX":
             continue
         b.creator = event.name
         b.player = roster[b.team]

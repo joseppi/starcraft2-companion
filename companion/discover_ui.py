@@ -54,12 +54,13 @@ class Discover(QWidget):
         self.sidebar.setMinimumWidth(268)
         left = box(self.sidebar, gap=9)
         self.total = label("", "hint")
-        left.addLayout(row(label("TOURNAMENTS", "small"), None, self.total))
+        heading = row(label("TOURNAMENTS", "small"), None, self.total)
+        left.addLayout(heading)
         self.event_picker = combo(["All downloaded tournaments"])
         self.event_picker.setAccessibleName("Tournament")
         self.event_picker.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.event_picker.view().setMinimumWidth(310)
-        self.fetch = button("Get replays", self.download, "primary")
+        self.fetch = button("Get replays", self.download)
         self.fetch.setToolTip(
             "Download the selected event or rebuild its index from verified local files."
         )
@@ -111,7 +112,7 @@ class Discover(QWidget):
         right = box(self.detail, gap=9)
         self.title = OpeningTitle("head", wrap=True)
         self.tag = label()
-        self.add = button("Add to library", self.save, "primary")
+        self.add = button("Add to Library", self.save, "primary")
         head = row(self.tag, self.title, self.add, gap=7)
         head.setStretch(1, 1)
         right.addLayout(head)
@@ -133,7 +134,7 @@ class Discover(QWidget):
         self.blank = label("", "head", True)
         self.blank.setAlignment(Qt.AlignCenter)
         self.splitter = SidebarSplit(
-            self.service.folder, "discover", self.sidebar, self.detail, self.blank
+            self.service.folder, "discover", self.sidebar, self.detail, self.blank, heading
         )
         prefs = self.splitter.settings
         self.sort.setCurrentText(prefs.value("discover/sort", "Date", type=str))
@@ -311,7 +312,6 @@ class Discover(QWidget):
         self.select(self.list.currentRow())
 
     def select(self, index):
-        self.preview.stop()
         row_id = self.rows[index].id if index >= 0 else None
         if row_id != self.current_id:
             try:
@@ -359,7 +359,7 @@ class Discover(QWidget):
         self.warning.setVisible(bool(warning))
         self.preview.setVisible(True)
         self.dense = False
-        self.add.setText("Open in library" if self.existing() else "Add to library")
+        self.add.setText("Open in Library" if self.existing() else "Add to Library")
         try:
             self.preview.load(
                 b,
@@ -394,7 +394,6 @@ class Discover(QWidget):
             )
 
     def save(self):
-        self.preview.stop()
         b = self.current
         if not b:
             return
@@ -407,6 +406,9 @@ class Discover(QWidget):
                 dlg.deleteLater()
                 if not accepted:
                     return
+                if dlg.use_saved:
+                    self.host.reset_filter()
+                    return
             else:
                 self.service.save(b)
         except (ValueError, KeyError) as exc:
@@ -418,7 +420,6 @@ class Discover(QWidget):
         self.host.tick()
 
     def stop(self):
-        self.preview.stop()
         if self.cancel:
             self.cancel.set()
 

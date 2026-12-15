@@ -170,8 +170,8 @@ def draw_background(p, size, portraits):
 class LoadingPreview(QDialog):
     """Own the test picker so it cannot hide behind the artwork or drift to another display."""
 
-    def __init__(self, host):
-        super().__init__(host, Qt.Dialog | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+    def __init__(self, settings):
+        super().__init__(settings, Qt.Dialog | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
         self.setWindowTitle("SC2 Companion · Loading preview")
         self.setWindowModality(Qt.WindowModal)
         self.setAttribute(Qt.WA_OpaquePaintEvent)
@@ -180,7 +180,7 @@ class LoadingPreview(QDialog):
         self.cached = None
         self.personal = QImage()
         self.portraits = QImage()
-        self.memory = host.geometry_memory.settings
+        self.memory = settings.memory
         self.picture = PictureLayer(self, read_view(self.memory, LOADING_IMAGE))
         self.picture.selected.connect(lambda: self.select(self.picture))
         self.picture.finished.connect(
@@ -197,8 +197,11 @@ class LoadingPreview(QDialog):
             self.picture.restore()
 
     def begin(self, panel, match):
-        host = self.parentWidget()
-        display = host.service.settings.screen
+        settings = self.parentWidget()
+        host = settings.host
+        display = settings.read_settings().screen
+        self.sample = settings.sample
+        self.pack = settings.test_pack
         screen = next((s for s in QApplication.screens() if s.name() == display), host.screen())
         self.personal = gameplay_image(host.service.folder, "loading-preview")
         self.setScreen(screen)

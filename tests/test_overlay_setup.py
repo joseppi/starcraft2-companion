@@ -8,7 +8,7 @@ from PySide6.QtTest import QTest
 from companion import windows
 from companion.dialogs import Preferences
 from companion.imports import paste
-from companion.model import Settings
+from companion.model import Settings, seed
 from companion.timeline import placement
 from companion.window import Window
 
@@ -33,6 +33,26 @@ def setup(app, service, monkeypatch):
     window.close()
     window.deleteLater()
     app.processEvents()
+
+
+def test_settings_previews_use_the_bundled_opening_with_empty_library(setup, service, app):
+    w, d, _ = setup
+    for key in list(service.builds):
+        service.delete(key)
+    w.tick()
+    before = service.snapshot()
+    d.test.click()
+    assert w.overlay.isVisible() and w.overlay.build.name == seed().name
+    d.test_loading.click()
+    app.processEvents()
+    ctrl = w.match_overlay
+    assert ctrl.testing and not w.overlay.isVisible()
+    assert ctrl.scene.sample.name == seed().name
+    assert ctrl.preview.list.count() == 1
+    assert ctrl.preview.list.item(0).data(Qt.UserRole) == 0
+    QTest.keyClick(ctrl.scene, Qt.Key_Escape)
+    app.processEvents()
+    assert not ctrl.testing and service.snapshot() == before and not service.builds
 
 
 def test_live_adjustment_is_transient(setup, service, tmp_path, monkeypatch):

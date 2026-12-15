@@ -106,7 +106,7 @@ def test_banshee_harass_and_pressure_are_independent_targets(monkeypatch, app):
     button.click()
     assert {"Marine": 6, "Cyclone": 2, "Siege Tank": 1}.items() <= preview.production.alive.items()
     assert counts_for(b).units_at(6688 / LOOPS)[0]["Marine"] < 6
-    assert "6:21.43" in preview.buildings_section.hint.text()
+    assert "6:21.43" in preview.history_section.hint.text()
     preview.close()
 
 

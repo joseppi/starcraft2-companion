@@ -100,7 +100,15 @@ def catalog_v5(db):
         catalog_v2(db)
 
 
-CATALOG_MIGRATIONS = (catalog_v1, catalog_v2, catalog_v3, catalog_v4, catalog_v5)
+def catalog_v6(db):
+    """Reserve producer histories on old indexes without discarding reviewed openings."""
+    db.execute(
+        """UPDATE timelines SET payload=json_insert(payload, '$.track.producers', json('[]'))
+           WHERE json_type(payload, '$.track')='object' AND json_type(payload, '$.track.producers') IS NULL"""
+    )
+
+
+CATALOG_MIGRATIONS = (catalog_v1, catalog_v2, catalog_v3, catalog_v4, catalog_v5, catalog_v6)
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,7 +270,13 @@ class ReplayStore:
             db.execute("DELETE FROM openings WHERE event=?", (key,))
             for b in builds:
                 check()
-                if not observed(b) or b.creator != name or not b.visible or b.team is None:
+                if (
+                    not observed(b)
+                    or b.track.ready is None
+                    or b.creator != name
+                    or not b.visible
+                    or b.team is None
+                ):
                     raise ValueError("Invalid catalog. Download the event again.")
                 cursor = db.execute(
                     """

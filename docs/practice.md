@@ -1,14 +1,14 @@
 # Practice and keyboard shortcuts
 
-Choose an opening in **Library**. The highlighted row controls the preview and **Manual practice**.
-The row labeled **Armed** is the fallback for the next match. The name below the list stays visible even when a filter hides the armed row.
-Use **Disarm** to stop automatic practice.
+Choose an opening in **Library** to preview it. **Use this Build Order** opens **Setup**, moves that card to the front of **All maps → Default** and enables automatic practice. The white **Default** badge marks the first card. Existing map and matchup lists stay in place. Selecting another opening to study it leaves the default unchanged.
+
+The status below **Units alive** shows the current practice clock. Choose **Disable automatic practice** in **Setup** to stop automatic selection.
 
 The close button hides the app if a system tray is available. Click the tray icon to bring it back or right-click and choose **Quit SC2 Companion** to stop the server, polling and shortcuts.
 
 **Ctrl+R** restarts Companion while it has focus. It restores the current tab. In Library or a saved Review it restores the preview time. Save edits first. Companion asks before discarding drafts or interrupting practice. In this checkout the desktop build reloads the latest saved Python files using the project's existing virtual environment. A portable copy outside the checkout restarts its installed executable.
 
-**Before your first match**, open **Test overlay** in the Library. Settings stays above the moving ByuN sample, which starts at 2:03 and plays for 20 seconds. Selecting a layer keeps the desktop test running while you arrange it.
+**Before your first match**, open **Settings → Customize in-game overlay**. Both customization tools use the bundled ByuN opening, even with an empty Library. Settings stays above the moving ByuN sample, which starts at 2:03 and plays for 20 seconds. Selecting a layer keeps the desktop test running while you arrange it.
 
 - Click the timing strip, Reference panel or background. Drag inside the outline to move it, drag any corner to resize it proportionally, or double-click to reset that layer. **Preview Reference** toggles the sample panel.
 - **Stop test** restores your current practice strip. **Apply** saves your edits and **Cancel** discards them. The practice clock continues independently. During play the strip and Reference panel pass clicks through to SC2.
@@ -16,7 +16,7 @@ The close button hides the app if a system tray is available. Click the tray ico
 
 If the strip disappears over SC2, try **Options → Graphics → Windowed (Fullscreen)**. The app never changes SC2 settings. The placement test works without a match.
 
-**First automatic run** — leave ByuN armed or select another opening and click **Arm for SC2**. Close the library to the tray and start a Faster match. The tray tooltip also shows the clock status.
+**First automatic run** — select an opening and click **Use this Build Order**. Check **Setup** for the opening that will play. Close the library to the tray and start a Faster match. The tray tooltip also shows the clock status.
 
 | Auto status | Meaning |
 | --- | --- |
@@ -25,12 +25,12 @@ If the strip disappears over SC2, try **Options → Graphics → Windowed (Fulls
 | In game | Following a positive game clock. The automatic strip requires the SC2 window in front. |
 | Game paused | The reported time stopped advancing. The strip resumes automatically. |
 | SC2 disconnected | Time frozen and strip hidden. Reconnection is automatic. |
-| Complete | Cutoff reached. Leave the opening armed to repeat it in the next match. |
+| Complete | Cutoff reached. Leave automatic practice on to repeat the setup next match. |
 
 1. Start with [ByuN vs Dark, Game 5](https://lotv.spawningtool.com/23543/). All 21 opening cues work offline, including Stimpack at 2:58 (27 supply). The overlay ends at the 4:35 move-out.
-2. Hover an icon to see its time, action, add-on parent and known supply below the preview. Click it to jump to that action. Use **Alt+Left / Right** to step through cues, including simultaneous starts, and **Ctrl+Space** to play or pause. The small ticks mark cues. **Loop 30 s** repeats the selected section. On a cue it starts five seconds earlier when possible and shifts the final section back to fit before cutoff. Choose **End loop** or scrub outside the section to stop repeating.
+2. Hover a timeline icon to inspect the action, its time, add-on parent and known supply. Click to jump to it. Drag on the grid or scrubber to change the time. Use **Alt+Left / Right** to step through cues, including simultaneous starts.
 3. Start each action as the **left edge** of its icon reaches the white line. A ×N badge groups consecutive matching actions within two seconds of the first. Hover for all times or step through them individually. A third row fits dense bursts inside the existing overlay dimensions.
-4. **Manual practice** starts at zero without SC2. **Retry** immediately restarts. **Exit manual** hands timing back to the armed opening. **Arm for SC2** follows the SC2 clock for the chosen opening. Selection and activation are independent. A reviewed preview opens on its benchmark. Other previews start at the first cue. Practice time is shown separately below it and begins at zero in manual mode.
+4. For offline practice, **Ctrl+Alt+F8** starts the selected opening at zero. Use the tray menu’s **Exit manual** to return to automatic timing. The preview clock and the practice clock run independently.
 
 | Default shortcut | Action |
 | --- | --- |
@@ -43,26 +43,36 @@ The default follows the game client and hides when you switch away. For a window
 
 Automatic timing reads only the community `/game` and `/ui` endpoints on 127.0.0.1 port 6119. The app polls every 250 ms during a match, when a preset list is active or during a diagnostic. When waiting for a match with no presets it polls roughly once per second. Whole-second clocks first show the strip at 0:01 or later. Each integer crossing waits for confirmation, so it can lag by a poll plus response and paint time. Mid-second attachment initially lacks the fraction of a second. Fractional clocks interpolate for up to 300 ms. A pause can advance the estimate by that much, or just under a second on integer clocks. Cutoff requires confirmation. A zero resets the clock immediately. Two lower readings confirm a restart when the app misses zero.
 
-## Maps and match selection
+## Recall the opening
 
-1. Choose **Maps → All maps** to set shared lists. Filter the Library backlog by name, unit, matchup or strategy. Drag a card into **Default** for unknown or Random opponents, or into **TvP**, **TvZ** or **TvT**. The first build (◆) is the automatic choice.
+Select **Recall** beside the scrubber in **Library** or **Discover**. The timeline and counts disappear. You can practice a tournament opening before adding it to your library.
+
+1. Pick the enabled actions before the cutoff in order. Recall skips Reactors, Tech Labs and Orbital Command upgrades. They remain on the timeline and in the overlay. New Command Centers, repeated structures and research still count. A grouped ×3 Supply Depot takes three picks. Actions at exactly the same timestamp are accepted in either order.
+2. Pick the next icon from the same grid each time. The strip shows only steps you have already answered. There is no timer. A wrong pick leaves the step open. **Reveal** gives the answer and advances.
+3. The score counts steps you got right on the first try. A wrong answer or reveal marks that step once. Select a result to inspect it on the timeline, or choose **Try again** for a fresh attempt.
+
+**Exit drill** or **Esc** returns to the previous time. The score lasts for this attempt. Recall leaves your saved opening, default build and live practice clock alone.
+
+## Setup and match selection
+
+1. Choose **Setup → All maps** to set shared lists. Filter the Library backlog by name, unit, matchup or strategy. Drag a card into **Default** for unknown or Random opponents, or into **TvP**, **TvZ** or **TvT**. The first card wins. A white badge marks the Default choice and ◆ marks each matchup’s first choice.
 2. Drag to reorder, Ctrl-drag between groups to copy, or drag back to the backlog to remove an assignment. The Library entry stays intact. Right-click a card for the same actions. Hover for a short summary or click to open the full Library timeline.
-3. For an exception, select a specific [ladder map](https://news.blizzard.com/en-us/article/24259080/starcraft-ii-5-0-16-patch-notes) and fill the relevant lists. The picker tries the map's matchup list, then the same matchup under All maps, then the map's Default and the shared Default. Empty lists ultimately fall back to the armed build.
-4. Choose **Test picker** for a full-screen loading preview. Drag the dotted header to move the picker. Drag any corner to resize the whole picker, including cards, text and icons. With the header focused, use the arrows for fine adjustments or hold Shift for steps of 10 pixels. Size and position save automatically. **Reset** restores the default size and upper-right placement. Click **Done**, press Esc or try a build to leave. Testing leaves your armed build and presets unchanged.
-5. Enable **Use presets** and **Arm for SC2** for real matches. Disarming stops automatic practice. Manual practice always uses the selected build.
+3. For an exception, select a specific [ladder map](https://news.blizzard.com/en-us/article/24259080/starcraft-ii-5-0-16-patch-notes) and fill the relevant lists. The picker tries the map's matchup list, then the same matchup under All maps, then the map's Default and the shared Default. If all applicable lists are empty, Companion uses the automatic fallback shown in Setup.
+4. Choose **Settings → Customize loading screen**. Drag the dotted header to move the picker. Drag any corner to resize the whole picker, including cards, text and icons. With the header focused, use the arrows for fine adjustments or hold Shift for steps of 10 pixels. Size and position save automatically. **Reset** restores the default size and upper-right placement. Click **Done** or press Esc to leave. The sample leaves your presets unchanged.
+5. If practice is off, choose **Enable automatic practice** in Setup. **Use this Build Order** in Library also turns it on.
 6. On a reported loading screen, choose the map or matchup if needed. Click a build to override the automatic choice for this match only. Closing the picker keeps the current choice. The picker disappears when the game clock starts. If loading goes unreported, press **Ctrl+Alt+Shift+C** with SC2 in front to make a pending selection for up to 30 seconds.
 
-The initial picker size adapts to your display. The live picker uses your saved size and position, shrinking to fit smaller game windows when needed. You can also drag its header while a match loads. In **Test picker**, click the background to move or resize it independently. Double-click the background to fit it to the screen again.
+The initial picker size adapts to your display. The live picker uses your saved size and position, shrinking to fit smaller game windows when needed. You can also drag its header while a match loads. In **Customize loading screen**, click the background to move or resize it independently. Double-click the background to fit it to the screen again.
 
 The preview uses the display set in Settings, falling back to Companion's current display. Its [illustrative map and portraits](loading-art.md) are placement guides. Selecting a matchup changes the opponent portrait. To check a specific layout, put your own `loading-preview.png` or `loading-preview.jpg` in the data folder and reopen the test. The background appears only during the test.
 
-Map and race data can be missing or late. The matchup assumes a Terran player in a 1v1 game. Unknown maps use **All maps**. The **Read map locally** option is off by default. When enabled it tries Windows text recognition once on the center of the foreground SC2 loading screen. Only a unique title from the list is accepted. The image stays in memory and is never saved or uploaded. Manual choices take priority.
+Each game starts with **All maps**. Companion uses the player races from SC2’s local API to select a matchup for a Terran player in a 1v1 game. While the races are unknown it shows **Default**. An opponent reported as Random keeps that list. Select a map in the loading picker to use its presets for this game only. Companion does not capture or read the loading screen.
 
 During practice, **Ctrl+Alt+Shift+C** shows the recorded reference counts where available, a goal and up to three upcoming cues. This panel ignores mouse input. Its counts describe the selected example, not your actual army. Change the shortcut in **Settings → Overlay & shortcuts**.
 
 ### Check the menu signal
 
-Enable **Settings → App & updates → Check SC2 menu signals for one match** and apply. Leave manual practice off. During a match open Options for a few seconds, then return to the game. Leave Companion running for ten seconds after the score screen. Use **Open data folder** to inspect `menu-check.json`. It records the screen identifiers SC2 reports, game time and sampling gaps, then the available result, race, player type and field names at the end. It excludes player names, screenshots and raw responses. The check stops automatically and runs even when practice is disarmed. Enabling it again replaces that report.
+Enable **Settings → App & updates → Check SC2 menu signals for one match** and apply. Leave manual practice off. During a match open Options for a few seconds, then return to the game. Leave Companion running for ten seconds after the score screen. Use **Open data folder** to inspect `menu-check.json`. It records the screen identifiers SC2 reports, game time and sampling gaps, then the available result, race, player type and field names at the end. It excludes player names, screenshots and raw responses. The check stops automatically and runs even when automatic practice is off. Enabling it again replaces that report.
 
 Screen changes and a stopped clock are separate signals. If opening Options leaves the list unchanged, the report alone cannot establish that the menu opened.
 

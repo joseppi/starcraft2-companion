@@ -6,6 +6,7 @@ from math import dist
 from ..model import ReplayTrack, stamp
 from .benchmarks import fingerprint
 from .extract import TROOPS, extract
+from .producers import extract_producers
 from .spec import CC, LOOPS
 
 
@@ -150,11 +151,13 @@ def inspect_opening(game, player, build):
     if CC not in buildings or not units.get("SCV"):
         return
     proxy, loss, contact = encounters(game, player.pid, last)
+    producers = extract_producers(game.events, player.pid, last)
     result = milestone(units, buildings, proxy)
-    if not result:
+    if not result and not producers:
         return
-    target, ready, tag = result
-    horizon = min(last, max(ready, round(300 * LOOPS)))
+    # A shortened game can still have verified production without an army milestone.
+    target, ready, tag = result or ("", None, "")
+    horizon = min(last, max(ready or 0, round(300 * LOOPS)))
     disruption = f"{loss[1]} at {stamp(loss[0] / LOOPS)}" if loss and loss[0] <= horizon else ""
     opponent = next(p.name for p in game.players if p.pid != player.pid)
     build.track = ReplayTrack(
@@ -163,6 +166,7 @@ def inspect_opening(game, player, build):
         end=last,
         units=units,
         buildings=buildings,
+        producers=producers,
         target=target,
         ready=ready,
         tag=tag,

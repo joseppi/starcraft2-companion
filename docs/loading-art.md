@@ -1,6 +1,6 @@
 # Loading preview artwork
 
-**Maps → Test picker** draws a fictional 1v1 loading screen. The layout takes inspiration from a [multiplayer loading screen reference](https://www.behance.net/gallery/47691753/StarCraft-II-Heart-of-the-Swarm). The map and portraits are illustrative. Selecting a ladder map changes the heading and the opening list. The terrain stays the same.
+**Settings → Customize loading screen** draws a fictional 1v1 loading screen. The layout takes inspiration from a [multiplayer loading screen reference](https://www.behance.net/gallery/47691753/StarCraft-II-Heart-of-the-Swarm). The map and portraits are illustrative. Selecting a ladder map changes the heading. The preview always uses the bundled ByuN opening. The terrain stays the same.
 
 The three original images below were generated for Companion with the built-in ImageGen tool. The app renders titles, player frames, position markers, loading bars and controls in Qt. Packaging includes these three files explicitly. A personal loading screenshot, if configured, stays in the user's data directory.
 

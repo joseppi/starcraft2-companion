@@ -56,8 +56,9 @@ def drag(box, delta, corner=None):
 def test_picker_corners_scale_contents_and_survive_reopen(host, app, x, y):
     w = host
     before = w.service.snapshot()
-    w.maps_tab.click()
-    w.maps.test.click()
+    dialog = Preferences(w)
+    dialog.show()
+    dialog.test_loading.click()
     app.processEvents()
     ctrl = w.match_overlay
     q = ctrl.preview
@@ -80,7 +81,7 @@ def test_picker_corners_scale_contents_and_survive_reopen(host, app, x, y):
     assert abs((old.top() - new.top()) if y > 0 else (old.bottom() - new.bottom())) <= 1
     assert q.memory.contains(PICKER_SCALE)
     q.dismiss.click()
-    w.maps.test.click()
+    dialog.test_loading.click()
     app.processEvents()
     assert q.geometry() == new
     q.reset.click()
@@ -91,6 +92,7 @@ def test_picker_corners_scale_contents_and_survive_reopen(host, app, x, y):
     QTest.mouseDClick(q.title, Qt.LeftButton)
     assert q.geometry() == original and not q.memory.contains(POSITION)
     q.dismiss.click()
+    dialog.reject()
     assert w.service.snapshot() == before
 
 
@@ -127,8 +129,9 @@ def test_picker_legacy_anchor_and_small_game_window(host, app):
 
 def test_loading_image_has_its_own_saved_transform(host, app):
     w = host
-    w.maps_tab.click()
-    w.maps.test.click()
+    dialog = Preferences(w)
+    dialog.show()
+    dialog.test_loading.click()
     app.processEvents()
     scene = w.match_overlay.scene
     picture = scene.picture
@@ -142,11 +145,12 @@ def test_loading_image_has_its_own_saved_transform(host, app):
     assert read_view(scene.memory, GAME_IMAGE) is None
     assert image_rect(scene.rect(), read_view(scene.memory, LOADING_IMAGE)) == r
     scene.reject()
-    w.maps.test.click()
+    dialog.test_loading.click()
     assert picture.geometry() == r
     QTest.mouseDClick(picture, Qt.LeftButton)
     assert scene.rect() == picture.geometry() and not scene.memory.contains(LOADING_IMAGE)
     scene.reject()
+    dialog.reject()
 
 
 def test_placement_apply_cancel_and_real_reference(host, app, monkeypatch):

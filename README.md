@@ -14,9 +14,11 @@ Practice Terran openings in StarCraft II with a moving build-order overlay. Foll
 
 1. Download **SC2Companion-Windows-x64.zip** from [Releases](https://github.com/joseppi/starcraft2-companion/releases/latest) and choose **Extract All**.
 2. Open the extracted **SC2Companion** folder and run **SC2Companion.exe**. Keep the whole folder together. The original 512×512 icons are included for offline use. You don't need Python or a GitHub account.
-3. Click **Manual practice** to start the ByuN 2-1-1 offline. For a live match, click **Test overlay** to check placement, then start a Faster game. The opening marked **Armed** follows SC2 automatically.
+3. In **Library**, pick a build. Scrub the timeline to see **Units alive** and **Production history**. Choose **Recall** to learn the order from memory.
+4. Click **Use this Build Order**. Companion opens **Setup** and places the opening first in **All maps → Default**. Matchup lists still take priority. You can override the choice for one game during loading.
+5. In **Settings**, choose **Customize in-game overlay** or **Customize loading screen**. Both use the bundled ByuN opening, even with an empty Library.
 
-Start each action when its icon's **left edge reaches the white line**. Selecting another opening changes the preview. Click **Arm for SC2** to change what you follow during a match.
+Start a Faster game. Begin each action when its icon’s **left edge reaches the white line**. Selecting another opening in Library only changes the preview.
 
 ![Practice overlay with the Barracks icon reaching the white playhead at 1:50](docs/images/overlay.png)
 
@@ -36,10 +38,11 @@ Want your in-game icons? In SC2, open **Hotkeys → Terran**, select **Engineeri
 - **Library** starts with six reviewed builds across TvZ, TvP and TvT, including Clem's Mine drop and HeroMarine's three-base opening from HomeStory Cup XXVIII. Browse by army, matchup or strategy. Save a copy to try a different timing.
 - **Discover** starts with HomeStory Cup XXVIII. Click **Get replays** once, then browse the downloaded openings offline. Filter by patch and early losses, then sort the results by date, tag, patch, benchmark, player, map, matchup or build name.
 - **Import opening** accepts local `.SC2Replay` files, supported Spawning Tool links and copied build orders. Review the starts and cutoff before saving.
-- **[Maps](docs/practice.md#maps-and-match-selection)** lets you drag openings from the Library into Default, TvP, TvZ and TvT lists. The first entry plays automatically when armed. You can pick a different opening for one game during loading.
-- **Library** and **Discover** show recorded counts beside the timeline where available. In ByuN vs Dark, all 16 Marines and both Medivacs were ready at **4:33.53**. The move-out order followed at **4:35.94**.
+- **[Setup](docs/practice.md#setup-and-match-selection)** lets you drag openings from Library into Default, TvP, TvZ and TvT lists. Companion uses player races from SC2’s local API to choose a list under **All maps**. To use a map-specific list, select the map in the loading picker.
+- **Library** and **Discover** share a [timeline and production view](docs/replays.md#reading-the-timeline). In ByuN vs Dark, all 16 Marines and both Medivacs were ready at **4:33.53**. The move-out order followed at **4:35.94**.
+- **[Recall](docs/practice.md#recall-the-opening)** hides the timeline so you can practice the opening from memory. Pick the actions in order, skipping add-ons and Orbital Command upgrades, then jump back to any missed step. You can try a Discover opening before saving it.
 
-![ByuN vs Dark in Library with army and building counts at the drop benchmark](docs/images/visualizer.png)
+![ByuN vs Dark in Library with surviving units and production history at the drop benchmark](docs/images/visualizer.png)
 
 Designed for **Windows x64** and **Legacy of the Void on Faster**. The overlay displays scheduled construction and research starts. It cannot detect what you built or score your execution. It sends no game input and reads no game memory. The [patch filter](docs/replays.md#discover) compares selected opening costs and starting conditions against [5.0.17](https://news.blizzard.com/en-us/article/24309308/starcraft-ii-5-0-17-patch-notes). Maps and balance changes can still affect timings.
 

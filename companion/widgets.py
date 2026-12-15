@@ -1,8 +1,9 @@
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from math import ceil
-from time import perf_counter as monotonic
+from threading import Thread
+from zipfile import BadZipFile
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
@@ -11,19 +12,24 @@ from PySide6.QtWidgets import (
     QLabel,
     QLayout,
     QPushButton,
+    QScrollArea,
+    QScrollBar,
+    QSizePolicy,
     QSlider,
     QVBoxLayout,
     QWidget,
 )
 
+from .discovery import local_producers, local_source
 from .markers import MarkerBar
 from .model import groups, precise, stamp
-from .planning.buildings import Buildings
 from .planning.catalog import TAGS
 from .planning.counts import counts_for
-from .planning.production import Production
+from .planning.history import ProductionHistory
+from .planning.production import MIN_CARD_SIZE, Production
 from .planning.tiles import Tile, Tiles
-from .sidebar import PreviewSplit
+from .recall import RecallDrill, is_recall_step
+from .sidebar import OpeningTitle, PreviewSplit
 from .timeline import CC_ACCENT, Timeline
 
 STYLE = """
@@ -64,6 +70,10 @@ QSlider::handle:horizontal {background:#e8fffa;width:14px;margin:-5px 0;border-r
 QScrollBar:vertical {background:#121c29;width:10px;}
 QScrollBar::handle:vertical {background:#435872;min-height:25px;border-radius:4px;}
 QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {height:0;}
+QScrollBar:horizontal {background:#121c29;height:11px;}
+QScrollBar::handle:horizontal {background:#435872;min-width:28px;border-radius:4px;}
+QScrollBar::handle:horizontal:hover {background:#69e3cb;}
+QScrollBar::add-line:horizontal,QScrollBar::sub-line:horizontal {width:0;}
 QTabWidget::pane {border:1px solid #314156;border-radius:6px;}
 QTabBar::tab {padding:10px 18px;background:#182434;color:#b1c2d8;}
 QTabBar::tab:selected {background:#244045;color:#8ef0d8;}
@@ -151,7 +161,7 @@ def combo(items):
 class Scrub(QSlider):
     expansion_marks = ()
     marks = ()
-    interval = None
+    related = ()
     benchmark = None
     goals = ()
 
@@ -165,11 +175,10 @@ class Scrub(QSlider):
             return
         p = QPainter(self)
         unit = (self.width() - 14) / self.maximum()
-        if self.interval:
-            a, b = self.interval
-            p.fillRect(round(7 + unit * a), 0, max(1, round(unit * (b - a))), 3, QColor("#67e6cb"))
         for ms in self.marks:
             p.fillRect(round(7 + unit * ms), self.height() - 4, 2, 4, QColor("#8db9dc"))
+        for ms in self.related:
+            p.fillRect(self.goal_x(ms) - 1, 0, 3, 10, QColor("#69e3cb"))
         for ms, color in self.goals:
             p.save()
             p.setRenderHint(QPainter.Antialiasing)
@@ -188,6 +197,8 @@ class Scrub(QSlider):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             targets = [(ms, 6) for ms, _ in self.goals]
+            if event.position().y() <= 12:
+                targets = [(ms, 5) for ms in self.related] + targets
             if event.position().y() >= self.height() - 10:
                 targets = [(ms, 4) for ms in self.expansion_marks] + targets
             hits = (
@@ -206,7 +217,7 @@ class Scrub(QSlider):
         super().mousePressEvent(event)
 
 
-def preview_section(title, content, hint):
+def preview_section(title, content, hint, *, fold=False):
     panel = QFrame()
     panel.setObjectName("previewSection")
     panel.setAccessibleName(title)
@@ -214,8 +225,24 @@ def preview_section(title, content, hint):
     rule = QFrame()
     rule.setObjectName("line")
     rule.setFixedHeight(1)
-    panel.hint = label(hint, "hint")
-    heading = row(4, label(title.upper(), "small"), rule, panel.hint, 4)
+    panel.hint = OpeningTitle("hint")
+    panel.hint.setText(hint)
+    panel.hint.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+    panel.hint.setMinimumWidth(0)
+    if fold:
+        panel.toggle = button("▾  " + title.upper(), tip="Collapse " + title)
+        panel.toggle.setCheckable(True)
+        panel.toggle.setStyleSheet("""
+            QPushButton {background:transparent; color:#aabed6; padding:0 3px;
+                font:600 11px 'Segoe UI'; letter-spacing:1px; border:0;}
+            QPushButton:hover, QPushButton:focus {color:#69e3cb;background:#203347;}
+        """)
+        caption = panel.toggle
+    else:
+        caption = label(title.upper(), "small")
+    panel.caption = caption
+    heading = row(4, caption, rule, panel.hint, 4)
+    panel.heading = heading
     heading.setStretch(2, 1)
     layout.addLayout(heading)
     layout.addWidget(content, 1)
@@ -225,41 +252,99 @@ def preview_section(title, content, hint):
 
 class Preview(QWidget):
     changed = Signal(float)
+    history_ready = Signal(object, object)
 
-    def __init__(self, compact=False, *, overview=None, folder=None, view="library"):
+    def __init__(self, compact=False, *, overview=None, folder=None, view="library", practice=None):
         super().__init__()
         self.setStyleSheet("Preview { background:transparent; }")
         outer = box(self, gap=6)
         self.overview = None
         self.production = Production()
         self.times = []
-        if overview is not None:
-            self.overview = Tiles(overview, "Opening actions", priority=True)
-            self.overview.picked.connect(lambda i: self.jump(self.cues[i]))
-            self.overview.hide()
-            self.order_section = preview_section(
-                "Build order", self.overview, "Click an icon to jump"
-            )
-            outer.addWidget(self.order_section, 1)
-        self.units_section = preview_section("Units", self.production, "Alive at the playhead")
-        self.buildings = Buildings()
-        self.buildings_section = preview_section(
-            "Buildings", self.buildings, "Complete   ·   + under construction"
+        self.drill = None
+        self.pinned = self.related = ""
+        self.practice = practice
+        self.folder = folder
+        self.source = None
+        self.history_busy = False
+        self.history_delay = QTimer(self, singleShot=True, interval=160)
+        self.history_delay.timeout.connect(self.read_history)
+        self.history_ready.connect(self.restore_history)
+        self.unit_scroll = QScrollArea()
+        self.unit_scroll.setMinimumSize(125, MIN_CARD_SIZE)
+        self.unit_scroll.setFrameShape(QFrame.NoFrame)
+        self.unit_scroll.setWidgetResizable(True)
+        self.unit_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.unit_scroll.setWidget(self.production)
+        self.units_section = preview_section(
+            "Units alive", self.unit_scroll, "", fold=practice is not None
         )
+        self.history = ProductionHistory()
+        self.history_section = preview_section("Production history", self.history, "")
+        # Size this pane from the producer rows. Letting the optional third-base
+        # hint set its minimum makes the entire timeline jump as the hint hides.
+        self.history_section.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.history_section.setMinimumWidth(self.history.minimumWidth() + 10)
+        self.bases = button("Expand bases", self.history.toggle_bases, "flat")
+        self.bases.setStyleSheet("padding:0 4px; min-height:17px; font-size:12px;")
+        self.bases.setMinimumWidth(0)
+        self.history_section.caption.setMinimumWidth(0)
+        self.history_section.heading.setSpacing(4)
+        self.history_section.heading.addWidget(self.bases)
+        self.history.bases_changed.connect(self.history_header)
+        self.history.width_changed.connect(self.history_header)
+        self.history.inspected.connect(self.inspect_producer)
+        self.history.picked.connect(self.jump_time)
         self.canvas = Timeline(fit=True)
-        self.canvas_limits = self.canvas.minimumHeight(), self.canvas.maximumHeight()
         self.markers = MarkerBar(self.canvas)
         self.markers.picked.connect(self.jump_time)
-        self.canvas.axis_changed.connect(self.markers.arrange)
+        self.pan = QScrollBar(Qt.Horizontal)
+        self.pan.setAccessibleName("Scroll timeline")
+        self.pan.valueChanged.connect(self.canvas.pan_to)
+        self.pan.hide()
+        self.canvas.axis_changed.connect(self.update_axis)
         track = QWidget()
         timeline = box(track, gap=0)
         timeline.setSizeConstraint(QLayout.SetMinAndMaxSize)
         timeline.addWidget(self.markers)
-        timeline.addWidget(self.canvas)
+        timeline.addWidget(self.canvas, 1)
+        timeline.addWidget(self.pan)
         self.splitter = PreviewSplit(folder, view)
         self.splitter.addWidget(track)
-        self.splitter.addWidget(self.buildings_section)
-        self.splitter.addWidget(self.units_section)
+        self.lower = PreviewSplit(folder, view + "Columns", (36, 64), Qt.Horizontal)
+        self.splitter.addWidget(self.lower)
+        self.splitter.handle(1).setToolTip(
+            "Drag down to enlarge the timeline · Double-click to reset"
+        )
+        self.fit_key = "fitTimeline/" + view
+        self.splitter.proportions_changed.connect(self.zoom_to_height)
+        if self.splitter.settings and self.splitter.settings.value(self.fit_key, False, type=bool):
+            self.canvas.set_zoom(1, True)
+        else:
+            self.zoom_to_height()
+        if practice is not None:
+            self.left = PreviewSplit(folder, view + "Practice", (69, 31))
+            self.left.addWidget(self.units_section)
+            self.left.addWidget(practice)
+            self.left.foldable(0, self.units_section, self.unit_scroll)
+            self.units_section.toggle.toggled.connect(self.clear_pin)
+            self.lower.addWidget(self.left)
+        else:
+            self.left = self.units_section
+            self.lower.addWidget(self.units_section)
+        self.right = QWidget()
+        right = box(self.right)
+        right.addWidget(self.history_section)
+        if overview is not None:
+            self.overview = Tiles(overview, "Opening actions", priority=True)
+            self.overview.picked.connect(lambda i: self.jump(self.cues[i]))
+            self.order_section = preview_section(
+                "Build order", self.overview, "Click an icon to jump"
+            )
+            right.addWidget(self.order_section)
+        self.lower.addWidget(self.right)
+        self.production.inspected.connect(self.inspect_type)
+        self.production.picked.connect(self.pin_type)
         outer.addWidget(self.splitter, 2)
         self.slider = Scrub(Qt.Horizontal)
         self.slider.setMinimumHeight(28)
@@ -267,43 +352,73 @@ class Preview(QWidget):
         self.slider.setSingleStep(100)
         self.slider.setPageStep(1000)
         self.slider.valueChanged.connect(self.render_time)
-        self.slider.sliderPressed.connect(self.stop)
-        self.loop = button(
-            "Loop 30 s",
-            self.repeat,
-            tip="Repeat 30 seconds with a lead-in for the selected cue. Click again to stop looping.",
+        self.recall = button(
+            "Recall", self.begin_recall, tip="Recall the order without add-ons or Orbital Commands"
         )
-        self.loop.setCheckable(True)
-        if compact:
-            self.loop.hide()
-        self.play = button("Play", self.toggle, tip="Play or pause preview")
-        self.play.setFixedWidth(74)
         self.now = label("0:00", "clock")
         self.end = label("", "hint")
         self.prev = button("‹", lambda: self.step(-1), "flat", "Previous cue")
         self.next = button("›", lambda: self.step(1), "flat", "Next cue")
-        outer.addLayout(
-            row(self.play, self.prev, self.now, self.slider, self.end, self.next, self.loop, gap=6)
+        self.fit_build = button(
+            "Fit build", self.fit_timeline, "flat", "Fit the entire build in the timeline"
         )
+        self.fit_build.setStyleSheet("padding:4px 6px;")
+        controls = row(
+            self.prev,
+            self.now,
+            self.slider,
+            self.end,
+            self.next,
+            self.fit_build,
+            self.recall,
+            gap=6,
+        )
+        controls.setStretch(2, 1)
+        timeline.addLayout(controls)
+        # Review already has the complete answer list beside the timeline.
+        self.recall.setHidden(compact)
         self.info = label("", "good")
+        self.info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.info.setAlignment(Qt.AlignCenter)
-        outer.addWidget(self.info)
+        timeline.addWidget(self.info)
         self.focus_cue = None
         self.canvas.inspected.connect(self.describe)
         self.canvas.picked.connect(self.jump)
         self.canvas.scrubbed.connect(self.jump_time)
-        for key, control in [
-            ("Alt+Left", self.prev),
-            ("Alt+Right", self.next),
-            ("Ctrl+Space", self.play),
-        ]:
+        for key, control in [("Alt+Left", self.prev), ("Alt+Right", self.next)]:
             control.setToolTip(f"{control.toolTip()} ({key})")
-            shortcut = QShortcut(QKeySequence(key), self)
+            shortcut = QShortcut(QKeySequence(key), control)
             shortcut.activated.connect(control.click)
-        self.timer = QTimer(self)
-        self.timer.setTimerType(Qt.PreciseTimer)
-        self.timer.timeout.connect(self.advance)
+        self.escape = QShortcut(QKeySequence(Qt.Key_Escape), self.slider)
+        self.escape.activated.connect(self.clear_pin)
+        self.escape.setEnabled(False)
         self.cues = []
+
+    def zoom_to_height(self):
+        sizes = self.splitter.preferred
+        defaults = self.splitter.defaults
+        factor = (sizes[0] / sum(sizes)) / (defaults[0] / sum(defaults))
+        self.canvas.set_zoom(factor**1.65)
+        if self.splitter.settings and self.splitter.settings.contains(self.fit_key):
+            self.splitter.settings.remove(self.fit_key)
+
+    def fit_timeline(self):
+        self.canvas.set_zoom(1, True)
+        if self.splitter.settings:
+            self.splitter.settings.setValue(self.fit_key, True)
+            self.splitter.settings.sync()
+
+    def update_axis(self):
+        self.markers.arrange()
+        limit = self.canvas.pan_limit
+        with QSignalBlocker(self.pan):
+            self.pan.setRange(0, limit)
+            self.pan.setPageStep(self.canvas.width())
+            self.pan.setSingleStep(max(12, self.canvas.width() // 10))
+            if limit:
+                self.pan.setValue(round(self.canvas.pan_offset()))
+        self.pan.setVisible(bool(limit))
+        self.fit_build.setEnabled(bool(limit))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -314,47 +429,125 @@ class Preview(QWidget):
         self.layout().setSpacing(6 if self.height() >= 450 else 2)
         self.info.setVisible(self.height() >= 425 or len(self.canvas.goals) < 2)
         expanded = self.height() >= 490
-        # A compact panel has room for the timeline but not a full row of action tiles.
-        show_order = self.height() >= 450 and not self.production.enabled
-        self.overview.setVisible(show_order)
-        self.order_section.setVisible(show_order)
         self.canvas.set_ruler(expanded)
-        if not self.production.enabled:
-            self.canvas.setFixedHeight(174 if expanded else 150)
 
-    def load(self, b, pack, settings, t=0, *, phases=(), inspect_only=False):
-        self.stop()
-        self.end_repeat()
+    def read_history(self):
+        # A player can step through the catalog faster than an archive can
+        # be read. Keep at most one worker and skip superseded selections.
+        source = self.source
+        if self.history_busy or source is None:
+            return
+        self.history_busy = True
+
+        def read():
+            try:
+                rows = local_producers(*source)
+            except (BadZipFile, OSError, ValueError, KeyError, AttributeError, IndexError):
+                rows = []
+            try:
+                self.history_ready.emit(source, rows)
+            except RuntimeError:
+                # The user closed Review or the application while the file was being read.
+                pass
+
+        Thread(target=read, daemon=True).start()
+
+    def restore_history(self, source, rows):
+        self.history_busy = False
+        if source != self.source:
+            if self.source and not self.history_delay.isActive():
+                self.read_history()
+            return
+        self.history_delay.stop()
+        build = self.canvas.build
+        self.history.load(build, self.canvas.pack, rows)
+        self.history.highlight(self.canvas.t, self.production.losses)
+        self.show_history(self.production.track)
+
+    def history_header(self):
+        panel = self.history_section
+        width = panel.width()
+        caption = "PRODUCTION" if width < 263 else "PRODUCTION HISTORY"
+        panel.caption.setText(caption)
+        label = "Group bases" if self.history.expanded else "Expand bases"
+        self.bases.setAccessibleName(label)
+        self.bases.setToolTip(label)
+        self.bases.setText(
+            label if width >= 225 else ("Group" if self.history.expanded else "Expand")
+        )
+        room = width - panel.caption.sizeHint().width() - self.bases.sizeHint().width() - 50
+        panel.hint.setVisible(bool(panel.hint.text()) and room >= panel.hint.sizeHint().width())
+
+    def show_history(self, track):
+        detail = bool(self.history.rows)
+        hint = ""
+        if any(not r.complete_history for r in self.history.rows):
+            hint = "Partial replay data"
+        elif track and track.third_start is not None:
+            hint = f"CC 3 starts {precise(track.third_start)}"
+        self.history_section.hint.setText(hint)
+        self.bases.setVisible(bool(self.history.bases))
+        self.history_header()
+        self.history_section.setVisible(detail)
+        self.right.setVisible(detail or self.overview is not None)
+        if self.overview is not None:
+            self.order_section.setVisible(not detail)
+            self.order_section.hint.setText(
+                "Production unavailable" if track and not track.sheet else "Click an icon to jump"
+            )
+
+    def load(self, b, pack, settings, t=0, *, phases=(), inspect_only=False, at_target=False):
+        self.history_delay.stop()
+        self.source = None
+        self.end_recall()
+        self.clear_pin()
         self.focus_cue = None
         self.cues = b.visible
+        self.recall.setEnabled(any(is_recall_step(cue) for cue in self.cues))
         self.times = [c.at for c in self.cues]
         track = counts_for(b)
         sheet = track and track.sheet
-        self.units_section.hint.setText(
-            "Sheet · listed orders only" if sheet else "Alive at the playhead"
-        )
-        hint = "Sheet · starts + initial base" if sheet else "Complete   ·   + under construction"
-        if track and track.third_start is not None:
-            hint = f"CC 3 starts {precise(track.third_start)}    ·    {hint}"
-        self.buildings_section.hint.setText(hint)
-        self.production.load(pack, track)
+        self.units_section.hint.setText("Listed orders only" if sheet else "")
+        self.units_section.setAccessibleName("Unit orders" if sheet else "Units alive")
+        if self.practice is None:
+            self.units_section.caption.setText("UNIT ORDERS" if sheet else "UNITS ALIVE")
+        else:
+            self.units_section.toggle.setText(
+                ("▸  " if self.units_section.toggle.isChecked() else "▾  ")
+                + self.units_section.accessibleName().upper()
+            )
+        self.unit_times = track.card_events(b.cutoff)[0] if track else {}
+        self.production.load(pack, track, self.unit_times)
         self.production.setVisible(self.production.enabled)
+        self.unit_scroll.verticalScrollBar().setValue(0)
+        self.unit_scroll.setVisible(
+            self.production.enabled
+            and (self.practice is None or not self.units_section.toggle.isChecked())
+        )
         self.units_section.setVisible(self.production.enabled)
-        if self.production.enabled:
-            self.canvas.setMinimumHeight(self.canvas_limits[0])
-            self.canvas.setMaximumHeight(self.canvas_limits[1])
-        self.buildings.load(pack, track)
-        self.buildings_section.setVisible(track is not None)
-        if track is not None:
-            self.splitter.fit()
+        self.history.load(b, pack)
+        self.show_history(track)
+        if (
+            track
+            and b.track
+            and not self.history.rows
+            and self.folder
+            and (source := local_source(self.folder, b))
+        ):
+            self.source = (*source, b.origin, b.track.pid, b.track.end)
+            self.right.show()
+            self.history_section.show()
+            self.history_section.hint.setText("Reading production…")
+            if self.overview is not None:
+                self.order_section.hide()
+            self.history_delay.start()
+        self.lower.setVisible(bool(track or self.practice or self.overview))
+        self.lower.fit()
+        self.splitter.fit()
         if self.overview is not None:
             self.overview.pack = pack
         self.slider.marks = [round(c.at * 1000) for c in self.cues]
         self.end.setText(stamp(b.cutoff))
-        self.slider.blockSignals(True)
-        self.slider.setRange(0, b.cutoff * 1000)
-        self.slider.setValue(round(t * 1000))
-        self.slider.blockSignals(False)
         self.markers.clear()
         if inspect_only:
             # A dense tournament game can still be inspected before choosing
@@ -383,23 +576,22 @@ class Preview(QWidget):
                 f"{precise(mark.at)} · {mark.title} · {mark.evidence}" for mark in self.canvas.goals
             )
         )
+        ms = self.slider.benchmark if at_target and goal is not None else round(t * 1000)
+        with QSignalBlocker(self.slider):
+            self.slider.setRange(0, b.cutoff * 1000)
+            self.slider.setValue(ms)
         self.slider.update()
         self.render_time(self.slider.value())
 
     def render_time(self, ms):
-        if self.slider.interval:
-            a, b = self.slider.interval
-            if not a <= ms < b:
-                self.end_repeat()
         t = ms / 1000
         if self.focus_cue is not None and round(self.focus_cue.at * 1000) != ms:
             self.focus_cue = None
         self.canvas.seek(self.focus_cue.at if self.focus_cue else t)
-        self.markers.arrange()
-        if not self.buildings.isHidden():
-            self.buildings.highlight(self.canvas.t)
-        if not self.production.isHidden():
+        self.update_axis()
+        if self.production.enabled:
             self.production.highlight(self.canvas.t)
+            self.history.highlight(self.canvas.t, self.production.losses)
         if self.overview is not None:
             index = bisect_right(self.times, self.canvas.t) - 1
             if self.focus_cue is not None:
@@ -407,12 +599,13 @@ class Preview(QWidget):
             self.overview.highlight(index)
         self.now.setText(stamp(t + 0.0005))
         self.describe(self.canvas.hovered)
-        if self.timer.isActive():
-            self.anchor = monotonic() - t
         self.changed.emit(t)
 
     def describe(self, hovered=None):
         ms = self.slider.value()
+        if self.related and not hovered:
+            self.describe_type(ms)
+            return
         cue = (
             hovered
             or self.focus_cue
@@ -420,9 +613,13 @@ class Preview(QWidget):
         )
         if not cue:
             self.info.setToolTip("")
-            self.info.setText(
+            text = (
                 "End of opening" if ms == self.slider.maximum() else "No more actions before cutoff"
             )
+            if self.production.enabled and ms != self.slider.maximum():
+                text = "Hover a card to see timings   ·   Click to pin"
+            self.info.setText(text)
+            self.canvas.setAccessibleDescription(text)
             return
         text = f"{precise(cue.at)}    {cue.label}"
         if number := self.canvas.expansions.get(id(cue)):
@@ -436,7 +633,6 @@ class Preview(QWidget):
         self.canvas.setAccessibleDescription(text)
 
     def jump_time(self, t):
-        self.stop()
         self.canvas.clear_hover()
         self.focus_cue = None
         ms = ceil(t * 1000 - 1e-8)
@@ -446,15 +642,22 @@ class Preview(QWidget):
             self.slider.setValue(ms)
 
     def jump(self, cue):
-        self.stop()
         self.canvas.clear_hover()
         self.focus_cue = cue
-        self.slider.setValue(round(cue.at * 1000))
-        self.render_time(self.slider.value())
+        ms = round(cue.at * 1000)
+        if self.slider.value() == ms:
+            self.render_time(ms)
+        else:
+            self.slider.setValue(ms)
 
     def step(self, d):
-        self.stop()
         ms = self.slider.value()
+        if self.pinned and self.slider.related:
+            marks = self.slider.related
+            i = bisect_right(marks, ms) if d > 0 else bisect_left(marks, ms) - 1
+            if 0 <= i < len(marks):
+                self.jump_time(self.unit_times[self.pinned][i])
+            return
         same = [c for c in self.cues if round(c.at * 1000) == ms]
         if same:
             current = self.focus_cue or same[0]
@@ -469,56 +672,98 @@ class Preview(QWidget):
                 return
         self.slider.setValue(self.slider.maximum() if d > 0 else 0)
 
-    def end_repeat(self):
-        self.loop.setChecked(False)
-        self.loop.setText("Loop 30 s")
-        self.loop.setToolTip("Repeat 30 seconds with a lead-in for the selected cue.")
-        self.slider.interval = None
-        self.slider.update()
+    def inspect_producer(self, cue):
+        self.canvas.related_cue = cue
+        self.canvas.update()
+        if not self.pinned:
+            self.slider.related = (round(cue.at * 1000),) if cue else ()
+            self.slider.update()
+            self.describe(cue)
 
-    def repeat(self):
-        if not self.loop.isChecked():
-            self.end_repeat()
+    def inspect_type(self, name):
+        name = self.pinned or name
+        if self.related == name:
             return
-        if self.slider.value() >= self.slider.maximum():
-            self.slider.setValue(0)
-        a = self.slider.value()
-        if a in self.slider.marks:
-            a = max(0, a - 5000)
-        a = min(a, max(0, self.slider.maximum() - 30000))
-        b = min(a + 30000, self.slider.maximum())
-        self.slider.setValue(a)
-        self.slider.interval = (a, b)
+        if name:
+            self.history.clear_hover()
+        self.canvas.clear_hover()
+        self.related = name
+        self.canvas.unit_times = self.unit_times.get(name, ())
+        self.slider.related = tuple(ceil(t * 1000 - 1e-8) for t in self.canvas.unit_times)
+        self.canvas.update()
         self.slider.update()
-        self.loop.setText("End loop")
-        self.loop.setToolTip(f"{stamp(a / 1000)} to {stamp(b / 1000)} · Click to stop looping")
-        if not self.timer.isActive():
-            self.toggle()
+        self.describe()
 
-    def toggle(self):
-        if self.timer.isActive():
-            self.stop()
+    def pin_type(self, name):
+        self.pinned = "" if name == self.pinned else name
+        self.escape.setEnabled(bool(self.pinned))
+        self.production.pinned = self.pinned
+        self.production.update()
+        self.inspect_type(self.pinned)
+        self.describe()
+
+    def clear_pin(self):
+        if self.related:
+            self.pin_type("")
+
+    def describe_type(self, ms):
+        name = self.related
+        marks = self.slider.related
+        if self.production.track.sheet:
+            kind = "order"
+        elif name in ("Hellion", "Hellbat", "MULE"):
+            kind = "appearance"
         else:
-            if self.slider.value() == self.slider.maximum():
-                self.slider.setValue(0)
-            self.anchor = monotonic() - self.slider.value() / 1000
-            self.play.setText("Pause")
-            self.timer.start(16)
+            kind = "completion"
+        if not marks:
+            text = f"{name}   ·   No recorded {kind}s in this opening"
+        else:
+            inspecting = self.canvas.hovered_time is not None
+            if inspecting:
+                ms = ceil(self.canvas.hovered_time * 1000 - 1e-8)
+            i = bisect_left(marks, ms)
+            if inspecting:
+                when = "At"
+            elif i == len(marks):
+                when = "Last"
+            else:
+                when = "Now" if marks[i] == ms else "Next"
+            i = min(i, len(marks) - 1)
+            n = bisect_right(marks, marks[i]) - bisect_left(marks, marks[i])
+            t = self.unit_times[name][i]
+            text = f"{name}   ·   {len(marks)} {kind}{'s' if len(marks) != 1 else ''}   ·   {when} {precise(t)}"
+            if n > 1:
+                text += f"  ×{n}"
+            if self.info.width() > 495:
+                text += (
+                    "   ·   ‹ › to step   ·   Esc to clear"
+                    if self.pinned
+                    else "   ·   Click to pin"
+                )
+        self.info.setText(text)
+        self.info.setToolTip(text)
+        self.canvas.setAccessibleDescription(text)
 
-    def advance(self):
-        anchor = self.anchor
-        now = monotonic()
-        ms = round((now - anchor) * 1000)
-        if self.slider.interval:
-            a, b = self.slider.interval
-            if ms >= b:
-                ms = a + (ms - a) % (b - a)
-                anchor = now - ms / 1000
-        self.slider.setValue(ms)
-        self.anchor = anchor
-        if self.slider.value() >= self.slider.maximum():
-            self.stop()
+    def begin_recall(self):
+        if self.drill or not self.cues or not self.recall.isEnabled():
+            return
+        self.clear_pin()
+        self.drill = RecallDrill(self.cues, self.canvas.pack)
+        self.drill.closed.connect(self.end_recall)
+        self.layout().addWidget(self.drill, 1, Qt.AlignHCenter)
+        self.splitter.hide()
+        self.drill.show()
+        self.drill.choices.setFocus()
 
-    def stop(self):
-        self.timer.stop()
-        self.play.setText("Play")
+    def end_recall(self, cue=None):
+        if self.drill is None:
+            return
+        self.drill.hide()
+        self.drill.deleteLater()
+        self.drill = None
+        self.splitter.show()
+        if self.overview is not None:
+            self.arrange()
+        if cue is not None:
+            self.jump(cue)
+        self.recall.setFocus()

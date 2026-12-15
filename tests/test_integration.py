@@ -36,6 +36,7 @@ def test_application(app, tmp_path, monkeypatch):
         "overlay-4k",
         "overlay-example",
         "benchmark",
+        "recall",
         "maps",
         "loading-preview",
         "picker",
@@ -43,24 +44,24 @@ def test_application(app, tmp_path, monkeypatch):
     }
 
 
-def test_repeat_and_cutoff(app, service, monkeypatch):
+def test_recall_uses_only_enabled_steps_before_cutoff(app, service):
     window = Window(service, False)
-    t = 0
-    monkeypatch.setattr("companion.widgets.monotonic", lambda: t)
-    preview = window.preview
-    preview.slider.setValue(110000)
-    preview.loop.click()
-    assert preview.slider.interval == (105000, 135000)
-    for n in range(100):
-        t = n * 30 + 17.25
-        preview.advance()
-        assert preview.canvas.t == 122.25
-    preview.slider.setValue(150000)
-    assert not preview.loop.isChecked()
-    preview.slider.setValue(275000)
-    preview.advance()
-    assert not preview.timer.isActive()
-    window.shutdown()
+    try:
+        b = seed()
+        b.cues[1].enabled = False
+        b.cutoff = 86
+        preview = window.preview
+        preview.load(b, window.pack, service.settings)
+        preview.recall.click()
+        drill = preview.drill
+        assert set(drill.choices.buttons) == {"Supply Depot", "Refinery"}
+        drill.submit("Supply Depot")
+        drill.submit("Refinery")
+        assert drill.session.finished and not drill.session.misses
+        preview.load(seed(), window.pack, service.settings)
+        assert preview.drill is None and not preview.splitter.isHidden()
+    finally:
+        window.shutdown()
 
 
 def test_desktop_via_http(app, service, monkeypatch):

@@ -71,22 +71,21 @@ class Clock:
         elif loading or (not screens and not t and len(players) == 2 and not ended):
             if not self.match or not self.match.loading:
                 self.match = Match()
-            self.match.screen_loading = loading
             self.match.last_loading = now
             # /game can still describe the previous game when /ui first changes.
             if not t and not ended:
-                self.match.observe(game)
-        elif (
-            not screens
-            and not players
-            and self.match
-            and self.match.loading
-            and now - self.match.last_loading < 5
-        ):
-            # /ui may clear the loading screen before /game publishes the players.
-            self.match.screen_loading = False
+                self.match.observe_players(players)
         elif exited or not players or ended or (screens and self.match and self.match.loading):
-            self.match = None
+            # /ui may clear the loading screen before /game publishes the players.
+            between_reports = (
+                not screens
+                and not players
+                and self.match
+                and self.match.loading
+                and now - self.match.last_loading < 5
+            )
+            if not between_reports:
+                self.match = None
         if game["isReplay"] or not players or ended or screens or not t:
             self.base = self.elapsed(now)
             self.rollback = None
@@ -108,7 +107,7 @@ class Clock:
         if not self.match:
             self.match = Match()
         if self.match.loading or self.match.awaiting_players:
-            self.match.observe(game)
+            self.match.observe_players(players)
             self.match.awaiting_players = (
                 t <= 5
                 and not self.match.manual_group
@@ -119,7 +118,6 @@ class Clock:
                 )
             )
         self.match.loading = False
-        self.match.screen_loading = False
         self.rollback = None
         if self.sample == t:
             if self.status != "In game" or now - self.changed >= (0.5 if self.fractional else 1.1):

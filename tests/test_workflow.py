@@ -73,10 +73,10 @@ def test_from_import_to_repeated_practice(app, tmp_path, monkeypatch, source):
         reopened.active == chosen and reopened.get(chosen).visible[-1].label == "Barracks Reactor"
     )
     window.tick()
-    window.start.click()
-    window.start.click()
+    window.control("toggle")
+    window.control("toggle")
     assert reopened.snapshot()["status"] == "Paused"
-    window.retry.click()
+    window.control("start")
     assert reopened.snapshot()["status"] == "Running" and reopened.snapshot()["elapsed"] < 1
     reopened.delete(chosen)
     window.tick()

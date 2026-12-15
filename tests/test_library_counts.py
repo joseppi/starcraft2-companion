@@ -119,12 +119,12 @@ def test_library_count_updates_when_scrubbing(app, service, monkeypatch):
         window.show()
         app.processEvents()
         p = window.preview
-        assert p.production.isVisible() and p.buildings.isVisible()
+        assert p.production.isVisible() and p.history.isVisible()
         assert p.production.alive["Hellion"] == 4 and p.production.alive["Banshee"] == 1
-        assert p.buildings.counts["Command Center"] == (2, 1)
+        assert p.history.bases == 3 and p.history.counts[2] == 0
         p.jump_time(0)
         assert p.production.alive == {"SCV": 12}
-        assert p.buildings.counts == {"Command Center": (1, 0)}
+        assert not any(p.history.counts)
         assert not window.overlay.goals
     finally:
         window.shutdown()

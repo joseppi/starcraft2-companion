@@ -1,6 +1,5 @@
 """Ordered opening lists and transient choices for a single SC2 match."""
 
-import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -25,21 +24,6 @@ Group = Literal["Default", "TvP", "TvZ", "TvT"]
 COMPANION_KEY = "Ctrl+Alt+Shift+C"
 
 
-def identify_map(text: str) -> str:
-    """Match a unique whole title. Never guess from a substring or a partial OCR result."""
-
-    def words(value):
-        return " ".join(
-            re.findall(r"[a-z0-9]+", value.casefold().replace("’", "").replace("'", ""))
-        )
-
-    names = {words(line) for line in text.splitlines()}
-    matches = [
-        name for name in LADDER_MAPS if names & {words(name), words(name.removesuffix(" LE"))}
-    ]
-    return matches[0] if len(matches) == 1 else ""
-
-
 def matchup(players) -> str:
     if len(players) != 2 or any(p.get("isObserver") or p.get("isSpectator") for p in players):
         return DEFAULT
@@ -55,7 +39,6 @@ class Presets(BaseModel):
     # The first entry in each group is the no-input choice. Only references, never copies.
     lists: dict[str, dict[Group, list[PositiveInt]]] = Field(default_factory=dict)
     enabled: bool = True
-    read_title: bool = False
 
     def entries(self, arena, group):
         return self.lists.get(arena, {}).get(group, [])
@@ -90,30 +73,31 @@ class Presets(BaseModel):
 class Match:
     loading: bool = True
     group: str = DEFAULT
-    arena: str = ""
+    arena: str = ALL_MAPS
     chosen: int = 0
     dismissed: bool = False
     locked: int = 0
-    manual_map: bool = False
+    frozen: int | None = None
     manual_group: bool = False
     awaiting_players: bool = False
-    screen_loading: bool = False
     last_loading: float = 0
     random: bool = False
 
-    def observe(self, game):
-        if not self.manual_group:
-            if any(str(p.get("race", "")).lower() in ("rand", "random") for p in game["players"]):
-                self.random = True
-            current = matchup(game["players"])
-            if self.random:
-                self.group = DEFAULT
-            elif current != DEFAULT or all(p.get("race") for p in game["players"]):
-                self.group = current
-        if not self.manual_map and not self.arena:
-            self.arena = identify_map(str(game.get("mapName", "")))
+    def observe_players(self, players):
+        """Only the matchup is automatic. A map is chosen in the picker for one game."""
+        if self.manual_group:
+            return
+        if any(str(p.get("race", "")).lower() in ("rand", "random") for p in players):
+            self.random = True
+        current = matchup(players)
+        if self.random:
+            self.group = DEFAULT
+        elif current != DEFAULT or all(p.get("race") for p in players):
+            self.group = current
 
     def resolve(self, presets, armed, builds):
+        if self.frozen is not None:
+            return self.frozen if self.frozen in builds else 0
         if not armed or not presets.enabled:
             return armed
         if self.chosen in builds:

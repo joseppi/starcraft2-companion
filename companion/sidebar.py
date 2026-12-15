@@ -2,13 +2,14 @@
 
 from html import escape
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QPushButton,
     QSizePolicy,
     QSplitter,
     QSplitterHandle,
@@ -31,7 +32,10 @@ class Divider(QSplitterHandle):
         self.setFocusPolicy(Qt.StrongFocus)
         if self.orientation() == Qt.Vertical:
             self.setAccessibleName("Resize preview sections")
-            self.setToolTip("Drag to resize · Double-click to restore 50% / 25% / 25%")
+            self.setToolTip("Drag to resize · Double-click to restore proportions")
+        elif isinstance(splitter, PreviewSplit):
+            self.setAccessibleName("Resize units and production history")
+            self.setToolTip("Drag to resize · Double-click to restore proportions")
         else:
             self.setAccessibleName("Resize sidebar")
             self.setToolTip("Drag to resize · Double-click to restore automatic width")
@@ -71,14 +75,37 @@ class Divider(QSplitterHandle):
 
 
 class SidebarSplit(QSplitter):
-    def __init__(self, folder, key, sidebar, detail, empty):
+    def __init__(self, folder, key, sidebar, detail, empty, heading):
         super().__init__(Qt.Horizontal)
         self.settings = QSettings(str(folder / "windows.ini"), QSettings.IniFormat)
         self.key = "sidebars/" + key
+        self.collapsed_key = "sidebarsHidden/" + key
         self.preferred = self.settings.value(self.key, 0, type=int)
         self.setChildrenCollapsible(False)
         self.setHandleWidth(22)
-        self.addWidget(sidebar)
+        self.sidebar = sidebar
+        self.rail = QWidget()
+        self.toggle = QPushButton("‹")
+        self.reopen = QPushButton("›")
+        for control, title in ((self.toggle, "Hide build list"), (self.reopen, "Show build list")):
+            control.setFixedSize(29, 28)
+            control.setToolTip(title)
+            control.setAccessibleName(title)
+            control.setCursor(Qt.PointingHandCursor)
+            control.setStyleSheet("padding:0; font:600 19px 'Segoe UI';")
+            control.clicked.connect(lambda: self.set_collapsed(not self.sidebar.isHidden()))
+        heading.addWidget(self.toggle)
+        rail = QVBoxLayout(self.rail)
+        rail.setContentsMargins(0, 0, 0, 0)
+        rail.addWidget(self.reopen)
+        rail.addStretch()
+        self.rail.setFixedWidth(30)
+        side = QWidget()
+        stack = QVBoxLayout(side)
+        stack.setContentsMargins(0, 0, 0, 0)
+        stack.addWidget(sidebar)
+        stack.addWidget(self.rail)
+        self.addWidget(side)
         pane = QWidget()
         content = QVBoxLayout(pane)
         content.setContentsMargins(0, 0, 0, 0)
@@ -87,12 +114,23 @@ class SidebarSplit(QSplitter):
         self.addWidget(pane)
         self.setStretchFactor(0, 0)
         self.setStretchFactor(1, 1)
+        self.set_collapsed(self.settings.value(self.collapsed_key, False, type=bool))
         self.splitterMoved.connect(self.remember)
+
+    def set_collapsed(self, collapsed):
+        self.sidebar.setVisible(not collapsed)
+        self.rail.setVisible(collapsed)
+        self.setHandleWidth(7 if collapsed else 18)
+        self.handle(1).setEnabled(not collapsed)
+        self.settings.setValue(self.collapsed_key, collapsed)
+        self.fit()
 
     def createHandle(self):
         return Divider(self)
 
     def remember(self, pos, index):
+        if self.sidebar.isHidden():
+            return
         self.preferred = pos
         self.settings.setValue(self.key, pos)
 
@@ -104,10 +142,16 @@ class SidebarSplit(QSplitter):
     def fit(self):
         # Preserve the user's preferred width across temporary window constraints.
         available = self.width() - self.handleWidth()
-        sidebar = self.widget(0)
-        sidebar.setMaximumWidth(max(sidebar.minimumWidth(), available // 2))
+        sidebar = self.sidebar
+        if sidebar.isHidden():
+            self.widget(0).setMaximumWidth(30)
+            self.setSizes([30, available - 30])
+            return
+        self.widget(0).setMaximumWidth(max(sidebar.minimumWidth(), (available - 1) // 2))
         default = max(326, min(470, available // 4))
-        width = min(self.preferred or default, sidebar.maximumWidth())
+        width = min(
+            self.preferred or default, self.widget(0).maximumWidth(), sidebar.maximumWidth()
+        )
         self.setSizes([width, available - width])
 
     def showEvent(self, event):
@@ -122,24 +166,30 @@ class SidebarSplit(QSplitter):
 class PreviewSplit(QSplitter):
     """Keep the chosen proportions even when a small window constrains a pane."""
 
-    def __init__(self, folder, key):
-        super().__init__(Qt.Vertical)
+    proportions_changed = Signal()
+
+    def __init__(self, folder, key, defaults=(45, 55), orientation=Qt.Vertical):
+        super().__init__(orientation)
         self.setChildrenCollapsible(False)
         self.setHandleWidth(12)
         self.settings = (
             QSettings(str(folder / "windows.ini"), QSettings.IniFormat) if folder else None
         )
         self.key = "previewSplits/" + key
-        self.preferred = [2, 1, 1]
+        self.collapse_key = "previewCollapsed/" + key
+        self.collapsed = set()
+        self.defaults = list(defaults)
+        self.preferred = self.defaults.copy()
         if self.settings:
             saved = self.settings.value(self.key)
-            if isinstance(saved, list) and len(saved) == 3:
+            if isinstance(saved, list) and len(saved) in (2, 3):
                 try:
                     sizes = [int(value) for value in saved]
                 except (TypeError, ValueError):
                     sizes = []
                 if sizes and all(0 < size < 100000 for size in sizes):
-                    self.preferred = sizes
+                    # Preserve the old timeline share when replacing the three-row view.
+                    self.preferred = [sizes[0], sum(sizes[1:])]
         self.splitterMoved.connect(self.remember)
 
     def createHandle(self):
@@ -147,28 +197,69 @@ class PreviewSplit(QSplitter):
 
     def remember(self, pos, index):
         sizes = self.sizes()
-        if all(sizes):
+        if all(sizes) and not self.collapsed:
             self.preferred = sizes
             if self.settings:
                 self.settings.setValue(self.key, sizes)
                 self.settings.sync()
+            self.proportions_changed.emit()
+
+    def foldable(self, index, panel, content):
+        key = f"{self.collapse_key}/{panel.accessibleName()}"
+        expanded_max = panel.maximumHeight()
+
+        def fold(collapsed):
+            if collapsed:
+                self.collapsed.add(index)
+            else:
+                self.collapsed.discard(index)
+            content.setVisible(not collapsed)
+            panel.layout().activate()
+            panel.setMaximumHeight(panel.sizeHint().height() if collapsed else expanded_max)
+            name = panel.accessibleName()
+            panel.toggle.setText(("▸  " if collapsed else "▾  ") + name.upper())
+            tip = ("Expand " if collapsed else "Collapse ") + name
+            panel.toggle.setToolTip(tip)
+            panel.toggle.setAccessibleName(tip)
+            if self.settings:
+                self.settings.setValue(key, collapsed)
+                self.settings.sync()
+            self.fit()
+
+        panel.toggle.toggled.connect(fold)
+        if self.settings and self.settings.value(key, False, type=bool):
+            panel.toggle.setChecked(True)
 
     def reset_sizes(self):
-        self.preferred = [2, 1, 1]
+        self.preferred = self.defaults.copy()
+        for i in tuple(self.collapsed):
+            self.widget(i).toggle.setChecked(False)
         if self.settings:
             self.settings.remove(self.key)
             self.settings.sync()
         self.fit()
+        self.proportions_changed.emit()
 
     def fit(self):
         # QSplitter clamps small inputs to the pane minimum before distributing space.
-        self.setSizes([round(10000 * size / sum(self.preferred)) for size in self.preferred])
+        self.setSizes(
+            [
+                0 if i in self.collapsed else round(10000 * size / sum(self.preferred))
+                for i, size in enumerate(self.preferred)
+            ]
+        )
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.fit()
 
 
 class OpeningCard(QStyledItemDelegate):
     """Paint only visible results, with the entire row acting as one selection target."""
 
     details = Qt.UserRole + 1
+    default_choice = Qt.UserRole + 2
+    arriving = Qt.UserRole + 3
     height = 96
 
     @staticmethod
@@ -205,6 +296,8 @@ class OpeningCard(QStyledItemDelegate):
         ), count
 
     def paint(self, painter, option, index):
+        if index.data(self.arriving):
+            return
         data = index.data(self.details)
         if not data:
             super().paint(painter, option, index)
@@ -255,10 +348,10 @@ class OpeningCard(QStyledItemDelegate):
             footer.setRight(badge.right())
         if armed:
             label = QRect(
-                footer.right() + 9, footer.top(), style(12).horizontalAdvance("Armed") + 2, 22
+                footer.right() + 9, footer.top(), style(12).horizontalAdvance("Auto") + 2, 22
             )
             if bounds.right() - label.right() >= 8 + min(3, count) * 40:
-                line("Armed", label, "#69e3cb")
+                line("Auto", label, "#69e3cb")
                 footer.setRight(label.right())
             else:
                 dot = QRect(label.left(), label.top() + 8, 7, 7)
@@ -269,13 +362,23 @@ class OpeningCard(QStyledItemDelegate):
 
         name = index.data()
         title = QRect(bounds.left(), bounds.top(), bounds.width(), 20)
+        default = index.data(self.default_choice)
+        if default:
+            width = style(11, True).horizontalAdvance("Default") + 15
+            flag = QRect(bounds.right() - width + 1, bounds.top(), width, 19)
+            painter.setBrush(QColor("#f4f8ff"))
+            painter.setPen(Qt.NoPen)
+            painter.drawRoundedRect(flag, 9, 9)
+            painter.setPen(QColor("#102032"))
+            painter.drawText(flag, Qt.AlignCenter, "Default")
+            title.setRight(flag.left() - 6)
         color = "#a0fff0" if selected else "#edf4ff"
         metrics = style(14, True)
-        if metrics.horizontalAdvance(name) > bounds.width():
+        if metrics.horizontalAdvance(name) > title.width():
             metrics = style(13, True)
         block = title.adjusted(0, 0, 0, 14)
         flags = Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap
-        wrapped = metrics.horizontalAdvance(name) > bounds.width() and block.contains(
+        wrapped = metrics.horizontalAdvance(name) > title.width() and block.contains(
             metrics.boundingRect(block, flags, name)
         )
         if wrapped:
@@ -284,7 +387,10 @@ class OpeningCard(QStyledItemDelegate):
             painter.drawText(title, flags, name)
         else:
             line(name, title, color)
-            title.setWidth(min(bounds.width(), metrics.horizontalAdvance(name)))
+            if not default:
+                title.setWidth(min(bounds.width(), metrics.horizontalAdvance(name)))
+        if default:
+            title.setWidth(bounds.width())
 
         if subtitle.startswith(name.removeprefix("★  ") + " → "):
             subtitle = subtitle[subtitle.index("→") :]
@@ -433,7 +539,7 @@ class OpeningList(QListWidget):
         item.setData(OpeningCard.details, (subtitle, meta, tag, quantities, armed))
         text = "\n".join(
             filter(
-                None, (name, subtitle, meta, tag, "Armed" if armed else "", ", ".join(units), note)
+                None, (name, subtitle, meta, tag, "Auto" if armed else "", ", ".join(units), note)
             )
         )
         item.setToolTip(text)
@@ -443,6 +549,16 @@ class OpeningList(QListWidget):
             item.setIcon(QIcon(pack.army_strip(units)))
         self.addItem(item)
         return item
+
+
+def build_subtitle(build, info):
+    """Avoid repeating an army target already used as a tournament card's title."""
+    if build.name not in (info.title, info.tournament_name(build.player)):
+        return info.title
+    opponent = build.track.opponent if build.track else ""
+    return "   ·   ".join(
+        filter(None, [f"vs {opponent}" if opponent else build.player, build.map_name])
+    )
 
 
 def build_summary(build, info, *, armed=False):
@@ -456,7 +572,7 @@ def build_summary(build, info, *, armed=False):
     if info.units:
         lines.append(", ".join(info.units))
     if armed:
-        lines[1] += "   ·   Armed"
+        lines[1] += "   ·   Automatic practice"
     goals = timeline_goals(build)
     if goals:
         for mark in goals[:2]:

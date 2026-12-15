@@ -1,4 +1,4 @@
-"""One replay-based description for Library, Discover and Maps."""
+"""One replay-based description for Discover, Library and Setup."""
 
 from collections import Counter
 from dataclasses import dataclass, replace

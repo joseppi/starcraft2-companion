@@ -106,16 +106,18 @@ def test_first_launch_distinguishes_selected_and_armed(app, tmp_path):
         window.show()
         app.processEvents()
         assert window.list.count() == 6
-        assert window.test_overlay.isVisible()
+        assert window.settings.isVisible() and not hasattr(window, "test_overlay")
         assert not window.warning.isVisible()
         assert VERSION in window.windowTitle()
-        assert window.activate.text() == "Armed for SC2"
+        assert window.activate.text() == "Use this Build Order"
         service.choose(2)
         window.tick()
         assert service.active == 1
-        assert window.activate.text() == "Arm for SC2"
+        assert window.activate.text() == "Use this Build Order"
         window.activate.click()
-        assert service.active == 2
+        assert service.active == 2 and window.maps_tab.isChecked()
+        window.library_tab.click()
+        assert window.activate.text() == "Using as default"
         window.discover_tab.click()
         app.processEvents()
         assert window.discover.event_picker.currentData() == "hsc28"

@@ -163,10 +163,17 @@ class Timeline(QWidget):
         self.rows = 2
         self.show_end = not overlay
         self.drag_axis = None
+        self.zoom = 1.0
+        self.force_fit = False
+        self.pan = None
+        self.pan_limit = 0
+        self.related_cue = None
         self.benchmark = None
         self.goals = ()
+        self.unit_times = ()
         self.pointer = None
         self.hovered = None
+        self.hovered_time = None
         if overlay:
             self.setWindowFlags(
                 Qt.Tool
@@ -187,6 +194,9 @@ class Timeline(QWidget):
 
     def load(self, build, pack, settings):
         self.drag_axis = None
+        self.pan = None
+        self.related_cue = None
+        self.unit_times = ()
         self.clear_hover()
         self.pack = pack
         self.speed = settings.speed
@@ -202,21 +212,40 @@ class Timeline(QWidget):
         self.grouped = grouped
         # Validate at the configured game speed even if the desktop has room to spread out.
         self.plan = layout(build, self.speed, clusters=grouped)
-        self.plan_speed = None
         self.reflow()
+
+    def set_zoom(self, factor, force_fit=False):
+        self.zoom = max(1.0, factor)
+        self.force_fit = force_fit
+        self.pan = None
+        if self.plan:
+            self.reflow()
+            self.axis_changed.emit()
 
     def reflow(self):
         if self.fit:
-            # A fourth distinct start must reuse one of the three lanes. Keep icons
-            # at least 32 px wide, unless the original strip is already denser.
+            # The desktop's vertical divider changes both sprite size and scale.
+            # The game strip always retains the validated layout above.
             times = [group[0].at for group in self.grouped]
             span = min((b - a for a, b in zip(times, times[3:])), default=math.inf)
-            minimum = 34.01 / span
-            speed = max((self.track_width - 88) / self.cutoff, min(self.speed, minimum))
-            if speed != self.plan_speed:
-                self.plan = layout(
-                    self.build, speed, clusters=self.grouped, min_gap=34 if speed >= minimum else 18
-                )
+            size = max(18, min(320, self.track_width // 5, self.track_height // 2 - 8))
+            available = self.track_width - size - 28
+            speed = available / self.cutoff
+            if not self.force_fit:
+                # Four distinct starts within a burst share three lanes. Keep
+                # them selectable unless the user specifically asks to fit all.
+                speed = max(speed, min(self.speed, 20.01 / span)) * self.zoom
+            self.pan_limit = round(max(0, self.cutoff * speed - available))
+            if self.pan is not None:
+                self.pan = min(self.pan, self.pan_limit)
+            self.plan = layout(
+                self.build,
+                speed,
+                clusters=self.grouped,
+                min_gap=min(size * 0.6, speed * span * 0.9999),
+                icon_size=size,
+                third_row_size=max(10, self.track_height // 3 - 8),
+            )
         else:
             speed = self.speed
         self.plan_speed = speed
@@ -241,6 +270,10 @@ class Timeline(QWidget):
 
     def seek(self, t):
         self.t = t
+        if self.fit and self.drag_axis is None and self.pan is not None:
+            x = 20 + t * self.plan_speed - self.pan
+            if x < 12 or x > self.width() - 24:
+                self.pan = None
         if self.pointer is not None:
             self.inspect(self.pointer)
         self.update()
@@ -257,7 +290,34 @@ class Timeline(QWidget):
         if self.overlay or self.ruler == enabled:
             return
         self.ruler = enabled
+        if self.fit and self.plan:
+            self.reflow()
+            self.axis_changed.emit()
         self.update()
+
+    def pan_offset(self):
+        if self.pan is not None:
+            return self.pan
+        return min(self.pan_limit, max(0, 20 + self.t * self.plan_speed - self.width() / 2))
+
+    def pan_to(self, offset):
+        if not self.fit or self.drag_axis is not None:
+            return
+        self.pan = max(0, min(self.pan_limit, offset))
+        if self.pointer is not None:
+            self.inspect(self.pointer)
+        self.axis_changed.emit()
+        self.update()
+
+    def wheelEvent(self, event):
+        if not self.fit or not self.pan_limit:
+            super().wheelEvent(event)
+            return
+        pixels = event.pixelDelta()
+        delta = event.angleDelta()
+        amount = pixels.x() or pixels.y() or (delta.x() or delta.y()) / 120 * self.width() / 6
+        self.pan_to(self.pan_offset() - amount)
+        event.accept()
 
     def axis(self):
         """Return the playhead and pixels per second. Keep the game strip centered."""
@@ -267,11 +327,8 @@ class Timeline(QWidget):
         width = self.track_width
         if not self.fit or not self.cutoff:
             return width / 2, self.speed
-        # Leave room for the first tick and the last icon. Pan only when necessary.
         speed = self.plan_speed
-        left = 20 + self.t * speed
-        right = width - 68 - (self.cutoff - self.t) * speed
-        return min(left, max(width / 2, right)), speed
+        return 20 + self.t * speed - self.pan_offset(), speed
 
     def draw_ruler(self, p, head, speed):
         font = p.font()
@@ -336,13 +393,25 @@ class Timeline(QWidget):
                 return cue
         return None
 
+    def unit_at(self, point):
+        if self.unit_times and 0 <= point.y() <= 13:
+            head, speed = self.axis()
+            nearest = min(
+                self.unit_times, key=lambda t: abs(head + (t - self.t) * speed - point.x())
+            )
+            if abs(head + (nearest - self.t) * speed - point.x()) <= 6:
+                return nearest
+        return None
+
     def inspect(self, position):
         self.pointer = position
-        cue = self.hit(position) if position is not None else None
-        if self.hovered is not cue:
+        time = self.unit_at(position) if position is not None else None
+        cue = self.hit(position) if position is not None and time is None else None
+        if self.hovered is not cue or self.hovered_time != time:
             self.hovered = cue
-            self.setToolTip(self.group_description(cue))
-            self.setCursor(Qt.PointingHandCursor if cue else Qt.SizeHorCursor)
+            self.hovered_time = time
+            self.setToolTip(precise(time) if time is not None else self.group_description(cue))
+            self.setCursor(Qt.PointingHandCursor if cue or time is not None else Qt.SizeHorCursor)
             self.inspected.emit(cue)
             self.update()
 
@@ -368,7 +437,9 @@ class Timeline(QWidget):
             super().mousePressEvent(event)
             return
         self.clear_hover()
-        if cue := self.hit(event.position()):
+        if (time := self.unit_at(event.position())) is not None:
+            self.scrubbed.emit(time)
+        elif cue := self.hit(event.position()):
             self.picked.emit(cue)
         else:
             # Freeze the visible time range while dragging, even on a panning grid.
@@ -400,7 +471,7 @@ class Timeline(QWidget):
         p.drawImage(rect, image)
         font = p.font()
         font.setBold(True)
-        font.setPixelSize(12 if self.rows == 2 else 10)
+        font.setPixelSize(min(21, max(12 if self.rows == 2 else 10, round(rect.height() / 7))))
         p.setFont(font)
         text = f"CC {number}"
         if p.fontMetrics().horizontalAdvance(text) + 2 > rect.width():
@@ -444,14 +515,23 @@ class Timeline(QWidget):
                 shade.setAlpha(42)
                 p.fillRect(QRectF(goal - 8, 0, 16, height), shade)
                 p.fillRect(QRectF(goal - 1.5, 0, 3, height), color)
+            ticks = [head + speed * (t - self.t) for t in self.unit_times]
+            for x in ticks:
+                p.fillRect(QRectF(x - 1, 0, 2, height), QColor(100, 230, 209, 98))
             for cue, rect, image in self.sprites():
+                related = cue is self.related_cue
+                if self.related_cue is not None and not related:
+                    related = any(c is self.related_cue for c in self.clusters.get(id(cue), ()))
+                if related:
+                    p.fillRect(rect, QColor(100, 230, 209, 55))
                 if number := self.expansions.get(id(cue)):
                     self.draw_expansion(p, rect, image, number, cue is self.hovered)
                 else:
-                    if cue is self.hovered:
-                        p.setPen(QPen(QColor("#69e3cb"), 1.5))
-                        p.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), 5, 5)
                     p.drawImage(rect, image)
+                if related or cue is self.hovered:
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(QColor("#69e3cb"), 2 if related else 1.5))
+                    p.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), 5, 5)
                 if members := self.clusters.get(id(cue)):
                     p.save()
                     p.setRenderHint(QPainter.Antialiasing)
@@ -469,6 +549,8 @@ class Timeline(QWidget):
                     p.drawText(badge, Qt.AlignCenter, text)
                     p.restore()
             p.fillRect(QRectF(head - 1, 0, 2, height), QColor(255, 255, 255, 179))
+            for x in ticks:
+                p.fillRect(QRectF(x - 3, 0, 6, 10), QColor("#69e3cb"))
             for goal, color in markers:
                 p.setRenderHint(QPainter.Antialiasing)
                 p.setBrush(color)

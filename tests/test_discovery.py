@@ -1,3 +1,5 @@
+import sqlite3
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,7 +9,7 @@ import pytest
 from pydantic import TypeAdapter
 
 from companion import discovery
-from companion.model import Build, Cue, ReplayTrack
+from companion.model import Build, Cue, Producer, ReplayTrack
 from companion.planning.benchmarks import fingerprint, milestones
 from companion.planning.catalog import army_icons, presentation
 from companion.planning.counts import counts_for
@@ -15,6 +17,8 @@ from companion.planning.inspection import encounters, milestone
 from companion.planning.spec import LOOPS
 from companion.replay_store import PAGE_SIZE, ReplayStore, patch_warning
 from companion.service import Service
+from companion.timeline import Pack
+from companion.widgets import Preview
 from companion.window import Window
 
 
@@ -51,6 +55,37 @@ def sample(key="one", time=240):
     return b
 
 
+def test_pre_history_databases_keep_recorded_totals_settings_and_ids(tmp_path):
+    build = sample()
+    path = tmp_path / "library.sqlite"
+    svc = Service(path)
+    store = ReplayStore(tmp_path / "discover")
+    try:
+        key = svc.save(build)
+        svc.use_default(key)
+        store.replace("hsc29", build.creator, [build])
+    finally:
+        svc.engine.dispose()
+    for source, table, column, version in (
+        (path, "library", "data", 2),
+        (store.path, "timelines", "payload", 5),
+    ):
+        with closing(sqlite3.connect(source)) as db, db:
+            db.execute(f"UPDATE {table} SET {column}=json_remove({column},'$.track.producers')")
+            db.execute(f"PRAGMA user_version={version}")
+    other = Service(path)
+    try:
+        assert other.active == other.selected == key
+        assert other.presets == svc.presets
+        assert other.get(key) == ReplayStore(store.path.parent).load(1) == build
+        assert counts_for(other.get(key)).units == build.track.units
+        assert not other.get(key).track.producers
+        assert len(list((tmp_path / "backups").glob("library-v2-*.sqlite"))) == 1
+        assert len(list((tmp_path / "backups").glob("catalog-v5-*.sqlite"))) == 1
+    finally:
+        other.engine.dispose()
+
+
 def test_icons_follow_evidence_not_renames_or_workers(service):
     assert army_icons(service.get(1)) == ("Marine", "Medivac")
     b = sample()
@@ -61,6 +96,48 @@ def test_icons_follow_evidence_not_renames_or_workers(service):
     assert army_icons(b) == ("Banshee",)
     b.track = None
     assert army_icons(b) == ()
+
+
+def test_legacy_history_discards_stale_results_and_keeps_playhead(app, service, monkeypatch):
+    # Control delivery order without network activity or sleeps.
+    pending = []
+    monkeypatch.setattr(
+        "companion.widgets.local_source", lambda folder, build: (build.origin, False)
+    )
+    monkeypatch.setattr(
+        "companion.widgets.Thread",
+        lambda target, daemon: SimpleNamespace(start=lambda: pending.append(target)),
+    )
+    cc = Producer(kind="Command Center", start=0, ready=0, births=[(210, "SCV")])
+    monkeypatch.setattr(
+        "companion.widgets.local_producers",
+        lambda path, *_: [cc] if path == "last" else [],
+    )
+    pack = Pack("")
+    preview = Preview(overview=pack, folder=service.folder)
+    preview.show()
+    try:
+        for key in ("first", "skipped", "last"):
+            preview.load(sample(key), pack, service.settings)
+            preview.history_delay.stop()
+            preview.read_history()
+        assert len(pending) == 1
+        preview.jump_time(22)
+        pending.pop(0)()
+        assert len(pending) == 1 and not preview.history.rows
+        pending.pop(0)()
+        app.processEvents()
+        assert preview.canvas.t == 22 and preview.history.rows == [cc]
+        assert preview.history.counts == [1] and preview.history.isVisible()
+        preview.load(sample("missing"), pack, service.settings)
+        preview.history_delay.stop()
+        preview.read_history()
+        pending.pop(0)()
+        app.processEvents()
+        assert not preview.history.isVisible() and preview.overview.isVisible()
+        assert preview.production.alive["SCV"] == 12
+    finally:
+        preview.close()
 
 
 def test_patch_conflicts_are_specific_to_the_opening():
@@ -312,6 +389,9 @@ def test_dense_replay_can_be_inspected_without_changing_overlay(app, service):
 
 def test_preview_isolated_and_add_does_not_arm_or_duplicate(app, service):
     b = sample()
+    b.cues.append(Cue(at=90, structure="Orbital Command"))
+    b.cues.append(Cue(at=100, structure="Reactor", parent="Barracks"))
+    b.track.signature = fingerprint(b)
     flagged = sample("flagged")
     flagged.track.disruption = "SCV lost"
     legacy(service.folder / "discover" / "hsc29.json", [b, flagged])
@@ -323,6 +403,14 @@ def test_preview_isolated_and_add_does_not_arm_or_duplicate(app, service):
         d = w.discover
         assert d.isVisible() and len(d.rows) == 1
         assert d.preview.production.alive["Banshee"] == 1
+        d.preview.recall.click()
+        assert d.preview.drill.isVisible()
+        assert len(d.preview.cues) == 4 and d.preview.drill.progress.maximum() == 2
+        assert set(d.preview.drill.choices.buttons) == {"Supply Depot", "Barracks"}
+        for name in ("Supply Depot", "Barracks"):
+            d.preview.drill.choices.buttons[name].click()
+        assert d.preview.drill.session.finished and len(service.builds) == 1
+        d.preview.drill.exit.click()
         d.clean.click()
         assert len(d.rows) == 2
         d.search.setText("absent")
@@ -335,7 +423,7 @@ def test_preview_isolated_and_add_does_not_arm_or_duplicate(app, service):
         assert w.library_tab.isChecked() and service.active == 1 and service.selected == 2
         assert w.preview.production.alive["Banshee"] == 1
         w.discover_tab.click()
-        assert w.discover.add.text() == "Open in library"
+        assert w.discover.add.text() == "Open in Library"
         w.discover.add.click()
         assert len(service.builds) == 2
         other = Service(Path(service.folder) / "library.sqlite")

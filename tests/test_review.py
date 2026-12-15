@@ -24,7 +24,8 @@ def test_review_read_only_drag_and_resize(app, service):
     app.processEvents()
     assert (table.width(), table.columnWidth(3)) == widths
     assert canvas.width() == before + 520
-    assert canvas.geometry().bottom() < dlg.preview.buildings_section.y()
+    assert canvas.geometry().bottom() < dlg.preview.lower.y()
+    assert dlg.preview.history.isVisible()
     assert not table.horizontalScrollBar().maximum()
 
     def drag(src, dest):

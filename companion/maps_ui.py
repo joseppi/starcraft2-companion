@@ -1,11 +1,20 @@
 """Arrange references to saved Library openings. Editing never arms or replaces a build."""
 
-from PySide6.QtCore import QMimeData, QSignalBlocker, QSize, Qt
+from PySide6.QtCore import (
+    QEasingCurve,
+    QMimeData,
+    QPropertyAnimation,
+    QRect,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QTimer,
+)
 from PySide6.QtGui import QDrag
 from PySide6.QtWidgets import (
     QAbstractItemView,
-    QCheckBox,
     QGridLayout,
+    QLabel,
     QLineEdit,
     QMenu,
     QSizePolicy,
@@ -15,19 +24,16 @@ from PySide6.QtWidgets import (
 from .maps import ALL_MAPS, DEFAULT, GROUPS, LADDER_MAPS
 from .model import MATCHES, stamp
 from .planning.catalog import TAGS, opening
-from .sidebar import OpeningList, OpeningTitle, build_summary
+from .sidebar import OpeningCard, OpeningList, OpeningTitle, build_subtitle, build_summary
 from .widgets import box, button, card, combo, label, row
 
 MIME = "application/x-sc2companion-library-id"
 
 
 def add_build(view, pack, key, build, info, *, first=False):
-    title = ("◆  " if first else "") + build.name
-    subtitle = (
-        info.title
-        if info.title != build.name
-        else "  ·  ".join(filter(None, [build.player, build.map_name]))
-    )
+    default = first and getattr(view, "group", None) == DEFAULT
+    title = ("◆  " if first and not default else "") + build.name
+    subtitle = build_subtitle(build, info)
     item = view.add_opening(
         pack,
         title,
@@ -37,6 +43,7 @@ def add_build(view, pack, key, build, info, *, first=False):
         info.army,
         key=key,
     )
+    item.setData(OpeningCard.default_choice, default)
     item.setToolTip(build_summary(build, info))
     if first:
         item.setData(Qt.AccessibleTextRole, "Default choice. " + item.toolTip())
@@ -203,40 +210,16 @@ class Maps(QWidget):
         self.arena.setAccessibleName("Map to configure")
         self.arena.setCurrentText(self.memory.value("maps/arena", ALL_MAPS))
         self.arena.currentTextChanged.connect(self.change_map)
-        self.enabled = QCheckBox("Use presets")
-        self.enabled.setCursor(Qt.PointingHandCursor)
-        self.enabled.setToolTip(
-            "Use the first build in each list automatically while Companion is armed."
-        )
-        self.read_title = QCheckBox("Read map locally")
-        self.read_title.setCursor(Qt.PointingHandCursor)
-        self.setStyleSheet("""
-            QCheckBox::indicator:unchecked {background:#162434; border:1px solid #58708b;
-                                            border-radius:3px; width:12px; height:12px;}
-            QCheckBox:checked {color:#81ead3;}
-        """)
-        self.read_title.setToolTip(
-            "Optional Windows text recognition during SC2 loading only. No images are saved or sent. "
-            "Choose a map manually if the title is missing."
-        )
-        self.enabled.clicked.connect(self.options)
-        self.read_title.clicked.connect(self.options)
-        self.test = button(
-            "Test picker",
-            self.test_picker,
-            tip="Drag the header to move, or a corner to resize. Both save automatically.",
-        )
-        root.addLayout(
-            row(
-                label("MAP", "small"),
-                self.arena,
-                10,
-                self.enabled,
-                self.read_title,
-                None,
-                self.test,
-            )
-        )
+        self.flight = QLabel(self)
+        self.flight.hide()
+        self.flight.setScaledContents(True)
+        self.flight.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.animation = QPropertyAnimation(self.flight, b"geometry", self)
+        self.animation.setDuration(350)
+        self.animation.setEasingCurve(QEasingCurve.OutCubic)
+        self.animation.finished.connect(self.finish_transfer)
+        self.action = button("Enable automatic practice", self.toggle_auto, "primary")
+        root.addLayout(row(label("MAP", "small"), self.arena, None, self.action))
         self.hint = OpeningTitle("hint")
         root.addWidget(self.hint)
         self.panel = QGridLayout()
@@ -277,9 +260,8 @@ class Maps(QWidget):
         self.backlog = self.lists[""]
         self.arrange()
         self.fallback = OpeningTitle("good")
-        self.action = button("Arm selected", self.arm_selected, "primary")
         self.key = label("", "hint")
-        footer = row(self.fallback, self.action, self.key)
+        footer = row(self.fallback, self.key)
         footer.setStretch(0, 1)
         root.addLayout(footer)
         self.refresh()
@@ -309,44 +291,28 @@ class Maps(QWidget):
         self.memory.setValue("maps/arena", arena)
         self.fill_groups()
 
-    def options(self):
-        cfg = self.service.presets.model_copy(deep=True)
-        cfg.enabled = self.enabled.isChecked()
-        cfg.read_title = self.read_title.isChecked()
-        self.service.set_presets(cfg)
-        self.refresh()
-
     def refresh(self):
         s = self.service
         with s.lock:
             self.revision = s.revision
             self.builds = dict(s.builds)
             self.info = {key: opening(b) for key, b in self.builds.items()}
-            self.enabled.setChecked(s.presets.enabled)
-            self.read_title.setChecked(s.presets.read_title)
-            self.read_title.setEnabled(s.presets.enabled)
-            self.action.setVisible(bool(s.active or s.selected))
-            self.action.setText("Disarm" if s.active else "Arm for SC2")
+            self.action.setEnabled(bool(s.active or s.selected))
+            self.action.setText(
+                "Disable automatic practice" if s.active else "Enable automatic practice"
+            )
             self.action.setObjectName("flat" if s.active else "primary")
             self.action.style().unpolish(self.action)
             self.action.style().polish(self.action)
             self.key.setText(f"{s.settings.companion_key}   ·   Picker / details")
-            self.action.setToolTip(
-                "Stop automatic practice"
-                if s.active
-                else f"Arm {s.get(s.selected).name}"
-                if s.selected
-                else ""
-            )
+            defaults = s.presets.entries(ALL_MAPS, DEFAULT)
+            fallback = defaults[0] if s.presets.enabled and defaults else s.active or s.selected
+            state = "Automatic practice on" if s.active else "Automatic practice off"
             base = (
-                f"Armed fallback   ·   {s.get(s.active).name}"
-                if s.active
-                else f"Disarmed   ·   Selected fallback   ·   {s.get(s.selected).name}"
-                if s.selected
-                else "Disarmed   ·   Add an opening in Library to enable automatic practice"
+                f"{state}   ·   All maps fallback   ·   {s.get(fallback).name}"
+                if fallback
+                else "Add a build to Library to begin"
             )
-            if not s.presets.enabled:
-                base = "Presets off   ·   " + base
             self.fallback.setText(base)
             self.fallback.setToolTip(base)
         self.fill_backlog()
@@ -386,9 +352,10 @@ class Maps(QWidget):
     def fill_groups(self):
         cfg = self.service.presets
         arena = self.arena.currentText()
-        text = "Drag builds from Library. ◆ First plays automatically. Drag back to remove. Click for details or right-click for actions."
-        if arena != ALL_MAPS:
-            text = "Empty lists use All maps. " + text
+        if arena == ALL_MAPS:
+            text = "Drag builds into a list. SC2 player races select the matchup. Empty or unknown matchups use Default."
+        else:
+            text = "Choose this map manually during loading. Empty lists use All maps."
         self.hint.setText(text)
         self.hint.setToolTip(text)
         for group in GROUPS:
@@ -399,9 +366,8 @@ class Maps(QWidget):
                 if build:
                     text = f"Using All maps\n{build.name}\n\nDrop here to override"
             elif not keys:
-                text += "\n\nUses armed build" if group == DEFAULT else "\n\nUses Default"
+                text += "\n\nUses fallback" if group == DEFAULT else "\n\nUses Default"
             self.fill(group, keys, text)
-        self.test.setEnabled(bool(self.builds))
 
     def fill(self, group, keys, empty):
         view = self.lists[group]
@@ -466,12 +432,69 @@ class Maps(QWidget):
         if self.host.list.currentItem():
             self.host.list.scrollToItem(self.host.list.currentItem())
 
-    def arm_selected(self):
+    def toggle_auto(self):
         if self.service.active:
             self.host.control("disarm")
-        else:
-            self.host.arm()
+        elif self.service.selected:
+            defaults = self.service.presets.entries(ALL_MAPS, DEFAULT)
+            self.service.enable_practice(defaults[0] if defaults else self.service.selected)
+            self.host.tick()
         self.refresh()
 
-    def test_picker(self):
-        self.host.test_picker(self.arena.currentText())
+    def reveal_default(self, key, *, animate):
+        self.finish_transfer()
+        self.arena.setCurrentText(ALL_MAPS)
+        # Column geometry and viewport widths settle after the page is shown.
+        QTimer.singleShot(0, self, lambda: self.show_transfer(key, animate))
+
+    def show_transfer(self, key, animate):
+        target = self.lists[DEFAULT]
+        item = target.item(0)
+        if not self.isVisible() or not item or item.data(Qt.UserRole) != key:
+            return
+        target.setCurrentRow(0)
+        target.scrollToTop()
+        if not animate:
+            return
+        source = self.backlog
+        card = next(
+            (
+                source.item(i)
+                for i in range(source.count())
+                if source.item(i).data(Qt.UserRole) == key
+            ),
+            None,
+        )
+        end = target.visualItemRect(item)
+        if card:
+            source.scrollToItem(card)
+            start = source.visualItemRect(card)
+            image = source.viewport().grab(start)
+        else:
+            # Keep any existing backlog search. The selected card may be
+            # filtered out, but its destination already has the right artwork.
+            start = QRect(0, 0, source.viewport().width(), end.height())
+            image = target.viewport().grab(end)
+        if not start.isValid() or not end.isValid():
+            return
+        self.flight.setPixmap(image)
+        item.setData(OpeningCard.arriving, True)
+        for view, rect in ((source, start), (target, end)):
+            rect.moveTopLeft(view.viewport().mapTo(self, rect.topLeft()))
+        self.flight.setGeometry(start)
+        self.flight.show()
+        self.flight.raise_()
+        self.animation.setStartValue(QRect(start))
+        self.animation.setEndValue(QRect(end))
+        self.animation.start()
+
+    def finish_transfer(self):
+        self.animation.stop()
+        self.flight.hide()
+        item = self.lists[DEFAULT].item(0)
+        if item and item.data(OpeningCard.arriving):
+            item.setData(OpeningCard.arriving, False)
+
+    def hideEvent(self, event):
+        self.finish_transfer()
+        super().hideEvent(event)

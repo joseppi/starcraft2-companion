@@ -41,7 +41,7 @@ The much larger **Discover catalogue** is loaded on demand. [ReplayStore](../com
 | `windows.ini` | Window geometry, sidebar widths, Discover ordering, last edited map, picker and Reference placement, and both test images’ framing |
 | `menu-check.json` | Optional, single-match diagnostic of screen transitions and end-of-game fields |
 | `overlay-preview.jpg` or `overlay-preview.png` | Optional personal gameplay still for desktop placement tests |
-| `loading-preview.jpg` or `loading-preview.png` | Optional personal loading screen for Maps → Test picker |
+| `loading-preview.jpg` or `loading-preview.png` | Optional personal loading screen for Settings → Customize loading screen |
 | `Terran-icons-…/` | Local PNG crops from a Hotkeys screenshot. SQLite stores the selected folder path. |
 | `updates.ini` | Automatic-check preference, last attempt and cached release information |
 | `discover/files/` | Verified tournament files downloaded on request |
@@ -69,7 +69,7 @@ A remote service still sees an ordinary request from your network.
 
 ## Match selection
 
-[Presets](../companion/maps.py) stores ordered Library IDs by map and matchup. A [clock](../companion/session.py) owns the transient match selection, so loading choices do not rewrite the saved armed ID. [Service](../companion/service.py) resolves the effective build for the strip and the local session endpoint. [The picker](../companion/match_ui.py) takes mouse input during loading. The strip and reference panel are click-through. Optional [Windows text recognition](../companion/map_title.py) runs on a worker and discards late results after a manual selection or the start of play. A separate [one-match diagnostic](../companion/menu_check.py) saves only a limited set of screen IDs, clock readings and result metadata.
+[Presets](../companion/maps.py) stores ordered Library IDs by map and matchup. A [clock](../companion/session.py) owns the transient match selection, so loading choices do not rewrite the saved armed ID. [Service](../companion/service.py) resolves the effective build for the strip and the local session endpoint. [The picker](../companion/match_ui.py) takes mouse input during loading. Each match starts with All maps and uses only the player list from SC2’s local API for automatic matchup selection. Map selection is manual. The strip and reference panel are click-through. A separate [one-match diagnostic](../companion/menu_check.py) saves only a limited set of screen IDs, clock readings and result metadata.
 
 The [loading preview](../companion/loading_preview.py) hosts the same picker as a child of a full-screen dialog, with a temporary match. Both pickers read `maps/pickerAnchor` and `maps/pickerScale` from `windows.ini`. Each anchor coordinate is a fraction of the available travel on that axis. A smaller game client can limit the displayed scale without overwriting the preference. The dialog discards the background when hidden.
 
@@ -80,6 +80,8 @@ The [loading preview](../companion/loading_preview.py) hosts the same picker as 
 Application versions and database versions are independent. Each SQLite file records an integer in `PRAGMA user_version`. Append a callable to its migration tuple for each new schema version. [The migration runner](../companion/migrations.py) takes a write reservation, backs up an existing populated database with SQLite's backup API, verifies the copy and executes all pending steps for that file in one transaction. Each step must leave commit and rollback to the runner.
 
 A failed step leaves the previous schema and data intact. A newer schema blocks startup before either file is upgraded. Discover upgrades its own catalogue when opened. Its second migration recalculates search and card information while preserving the original replay timelines and IDs. Legacy event JSON files remain available after import.
+
+Library v3 and catalog v6 reserve producer rows in existing replay tracks. New imports retain creator tags while decoding each game and store chronological completions, deaths, upgrades, flights and add-on changes against the physical producer. The preview first uses matching embedded data or the reviewed recordings. An older tournament entry can recover its rows in memory on a worker thread from a hash-verified local game. A stale response is ignored when the selection changes. Opening a preview never triggers a network request.
 
 Only new profiles receive the starter collection automatically. On an existing profile, **Settings → App & updates** offers any missing starters. Applying the change inserts those openings and the new preferences together. The existing selection and armed opening are preserved. An empty library selects the first new opening and leaves automatic practice off.
 

@@ -101,10 +101,10 @@ def test_inspect_click_and_keys(studio, app):
     QTest.keyClick(p.slider, Qt.Key_Left, Qt.AltModifier)
     assert p.canvas.t == 119
     QTest.keyClick(p.slider, Qt.Key_Space, Qt.ControlModifier)
-    assert p.timer.isActive()
+    assert p.canvas.t == 119 and not hasattr(p, "timer")
     p.slider.setValue(259000)
     QTest.mouseClick(p.canvas, Qt.LeftButton, pos=center(259))
-    assert "Factory Tech Lab" in p.info.text() and not p.timer.isActive()
+    assert "Factory Tech Lab" in p.info.text()
     assert studio.service.snapshot()["elapsed"] == 0
 
 
@@ -115,14 +115,13 @@ def test_grid_scrubs_visible_range_without_drift(studio, app, size):
     p = studio.preview
     c = p.canvas
     p.jump(p.cues[8])
-    p.play.click()
     head, speed = c.axis()
     origin = head - c.t * speed
     y = c.height() - 3
     start = QPoint(c.width() // 3, y)
     assert not c.hit(start)
     QTest.mousePress(c, Qt.LeftButton, pos=start)
-    assert not p.timer.isActive() and p.focus_cue is None
+    assert p.focus_cue is None
     assert c.t == pytest.approx((start.x() - origin) / speed, abs=0.001)
     # Moving over icons after starting in the background must keep scrubbing.
     end = QPoint(c.width() * 2 // 3, 110)
@@ -139,7 +138,7 @@ def test_grid_scrubs_visible_range_without_drift(studio, app, size):
         QTest.mouseClick(c, Qt.LeftButton, pos=QPoint(c.width() - 2, y))
         assert c.t == 275 and len(list(c.sprites())) == 21
         QTest.mouseClick(c, Qt.LeftButton, pos=QPoint(2, y))
-        assert c.t == 0 and p.buildings.totals["Buildings"] == (1, 0)
+        assert c.t == 0 and not any(p.history.counts) and p.production.alive["SCV"] == 12
 
 
 def test_simultaneous_and_fractional(studio):
@@ -157,19 +156,16 @@ def test_simultaneous_and_fractional(studio):
     assert p.canvas.t == 1949 / 22.4 and "1:27.01" in p.info.text()
 
 
-def test_loop_first_last_and_favorite(studio, service):
+def test_favorite_keeps_active_recall(studio, service):
     p = studio.preview
-    for t, bounds in [(17, (12000, 42000)), (265, (245000, 275000))]:
-        p.slider.setValue(t * 1000)
-        p.loop.click()
-        assert p.slider.interval == bounds
-        assert p.canvas.t < t
-        studio.fav()
-        studio.tick()
-        assert p.slider.interval == bounds and p.timer.isActive()
-        p.loop.click()
-        assert not p.slider.interval
-        p.stop()
+    p.jump_time(123)
+    p.recall.click()
+    p.drill.choices.buttons["Supply Depot"].click()
+    studio.fav()
+    studio.tick()
+    assert p.drill.session.index == 1
+    p.drill.exit.click()
+    assert p.slider.value() == 123000 and service.snapshot()["elapsed"] == 0
 
 
 def test_draft_per_player(studio, service):
@@ -197,22 +193,22 @@ def test_inactive_selection_and_finish(studio, service, monkeypatch):
     service.patch(key, {"cutoff": 3})
     studio.tick()
     assert service.active == 1 and service.selected == key
-    studio.start.click()
+    studio.control("toggle")
     t = 2.999
     studio.tick()
     assert studio.overlay.isVisible()
-    studio.disarm.click()
+    studio.control("disarm")
     assert service.snapshot()["manual"]
     t = 3
     studio.tick()
-    assert not studio.overlay.isVisible() and studio.start.text() == "Retry"
+    assert not studio.overlay.isVisible() and "Complete" in studio.status.text()
     t = 65000
-    studio.start.click()
+    studio.control("toggle")
     assert service.snapshot()["elapsed"] == 0
     studio.control("reset")
     t += 4
     assert service.snapshot()["elapsed"] == 0
-    studio.exit.click()
+    studio.control("auto")
     assert service.snapshot()["status"] == "Inactive"
 
 

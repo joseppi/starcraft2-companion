@@ -152,13 +152,11 @@ class VideoControls:
 
     def play(self):
         if self.page.current and self.video:
-            self.page.preview.stop()
             open_url(self.page, self.video.url)
 
     def manage(self):
         if not self.page.current:
             return
-        self.page.preview.stop()
         dialog = VideoEditor(self.page, self.event, self.page.current, self.custom)
         if dialog.exec():
             self.page.populate()

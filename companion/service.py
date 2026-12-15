@@ -6,7 +6,7 @@ from sqlalchemy import URL, Column, Integer, MetaData, Table, Text, create_engin
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.schema import CreateTable
 
-from .maps import Presets
+from .maps import ALL_MAPS, DEFAULT, Presets
 from .menu_check import MenuCheck
 from .migrations import migrate
 from .model import Build, Settings, layout, seed
@@ -56,7 +56,23 @@ def library_v2(db):
         )
 
 
-LIBRARY_MIGRATIONS = (library_v1, library_v2)
+def library_v3(db):
+    """Unattributed legacy tracks keep their verified totals and library IDs."""
+    db.execute(
+        """UPDATE library SET data=json_insert(data, '$.track.producers', json('[]'))
+           WHERE json_type(data, '$.track')='object' AND json_type(data, '$.track.producers') IS NULL"""
+    )
+
+
+def library_v4(db):
+    """Retire the loading-screen reader without touching preset lists or activation."""
+    db.execute(
+        """UPDATE prefs SET value=json_remove(value, '$.read_title')
+           WHERE name='map_presets' AND json_type(value, '$.read_title') IS NOT NULL"""
+    )
+
+
+LIBRARY_MIGRATIONS = (library_v1, library_v2, library_v3, library_v4)
 
 
 def put(conn, **values):
@@ -154,6 +170,34 @@ class Service:
                     put(conn, map_presets=updated.model_dump_json())
                 self.presets = updated
                 self.revision += 1
+
+    @property
+    def automatic_default(self):
+        if self.active and self.presets.enabled:
+            return self.presets.preferred(ALL_MAPS, DEFAULT, self.active)
+        return self.active
+
+    def use_default(self, key):
+        """Promote a reference atomically, without restarting an ongoing match or practice."""
+        self.enable_practice(key, promote=True)
+
+    def enable_practice(self, key, *, promote=False):
+        with self.lock:
+            self.get(key)
+            cfg = self.presets.model_copy(deep=True)
+            cfg.enabled = True
+            if promote:
+                cfg.replace(ALL_MAPS, DEFAULT, [key, *cfg.entries(ALL_MAPS, DEFAULT)])
+            match = self.clock.match
+            playing = match is not None and not match.loading and not self.clock.manual
+            current = self.snapshot()["id"] if playing else None
+            with self.engine.begin() as conn:
+                put(conn, active=key, map_presets=cfg.model_dump_json())
+            if playing:
+                match.frozen = current
+            self.presets = cfg
+            self.active = key
+            self.revision += 1
 
     def pick(self, match, key):
         """A loading-screen choice belongs to this match, even if a click arrives late."""
@@ -315,7 +359,7 @@ class Service:
         with self.lock:
             c = self.clock
             i = self.manual_id if c.manual else self.active
-            if not c.manual and c.match and self.presets.lists:
+            if not c.manual and c.match and (self.presets.lists or c.match.frozen is not None):
                 i = c.match.resolve(self.presets, self.active, self.builds)
             elapsed = c.elapsed(monotonic())
             cutoff = self.builds[i].cutoff if i else 0

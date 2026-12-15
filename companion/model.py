@@ -77,6 +77,40 @@ class Cue(Model):
         return self
 
 
+class Producer(Model):
+    """One physical structure. A lift or upgrade never creates another row."""
+
+    kind: Literal["Command Center", "Barracks", "Factory", "Starport"]
+    start: int
+    ready: int | None = None
+    lost: int | None = None
+    # Frame, attachment or upgrade, completion frame. An empty name detaches it.
+    attachments: list[tuple[int, str, int | None]] = Field(default_factory=list)
+    flights: list[tuple[int, bool]] = Field(default_factory=list)
+    births: list[tuple[int, str]] = Field(default_factory=list)
+    # Birth index -> death frame, linked by the replay unit tag.
+    deaths: dict[int, int] = Field(default_factory=dict)
+    complete_history: bool = True
+
+    @model_validator(mode="after")
+    def ordered_history(self):
+        from .planning.producers import PRODUCTION_UNITS
+
+        # The preview bisects the saved birth frames. Sorting an inconsistent
+        # track here would silently attach death indexes to the wrong unit.
+        if self.ready is not None and self.ready < self.start:
+            raise ValueError("Producer completion precedes construction")
+        previous = self.ready
+        for frame, unit in self.births:
+            if previous is None or frame < previous or unit not in PRODUCTION_UNITS[self.kind]:
+                raise ValueError("Invalid production sequence")
+            previous = frame
+        for index, death in self.deaths.items():
+            if not 0 <= index < len(self.births) or death < self.births[index][0]:
+                raise ValueError("Invalid production loss")
+        return self
+
+
 class ReplayTrack(Model):
     """Observed counts bound to one player's unchanged opening. Times are game loops."""
 
@@ -85,8 +119,9 @@ class ReplayTrack(Model):
     end: int
     units: dict[str, tuple[list[int], list[int]]]
     buildings: dict[str, tuple[list[int], list[int], list[int], list[int]]]
+    producers: list[Producer] = Field(default_factory=list)
     target: str
-    ready: int
+    ready: int | None
     tag: str
     opponent: str
     played: str
@@ -97,7 +132,12 @@ class ReplayTrack(Model):
     def valid_track(self):
         from .planning.extract import BUILDINGS, TROOPS
 
-        if not 0 < self.ready <= self.end or "Command Center" not in self.buildings:
+        if self.ready is None:
+            if self.target or not self.producers:
+                raise ValueError("Missing milestone timing")
+        elif not 0 < self.ready <= self.end:
+            raise ValueError("Invalid replay timing")
+        if "Command Center" not in self.buildings:
             raise ValueError("Invalid replay timing or starting base")
         if self.units.keys() - set(TROOPS.values()) or self.buildings.keys() - (
             set(BUILDINGS.values()) | set(ADDONS)
@@ -226,7 +266,7 @@ def groups(build):
     return clusters
 
 
-def layout(build, speed, *, clusters=None, min_gap=18):
+def layout(build, speed, *, clusters=None, min_gap=18, icon_size=60, third_row_size=40):
     lanes = [None, None]
     result = []
     for cluster in groups(build) if clusters is None else clusters:
@@ -240,13 +280,15 @@ def layout(build, speed, *, clusters=None, min_gap=18):
             raise DensityError(
                 f"{precise(cue.at)} is too dense for three rows. Uncheck a cue or increase speed."
             )
-        lane = next((i for i, gap in enumerate(room) if gap >= 62), room.index(max(room)))
-        if room[lane] < 62:
-            lanes[lane][2] = room[lane] - 2
-        item = [x, lane, 60, cue]
+        lane = next(
+            (i for i, gap in enumerate(room) if gap >= icon_size + 2), room.index(max(room))
+        )
+        if room[lane] < icon_size + 2:
+            lanes[lane][2] = room[lane] - min(2, room[lane] / 4)
+        item = [x, lane, icon_size, cue]
         lanes[lane] = item
         result.append(item)
     if len(lanes) == 3:
         for item in result:
-            item[2] = min(item[2], 40)
+            item[2] = min(item[2], third_row_size)
     return result

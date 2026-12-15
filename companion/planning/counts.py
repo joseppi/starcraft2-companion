@@ -1,14 +1,20 @@
 """Observed Terran counts and explicitly separate, partial build-sheet orders."""
 
 from bisect import bisect_right
+from collections import Counter
 from dataclasses import dataclass
+from typing import ClassVar
 
+from ..model import Producer
 from .benchmarks import fingerprint, observed
+from .producer_records import PRODUCTION
 from .profiles import PROFILES
 from .recordings import RECORDINGS
 from .reference import (
     BASE_COMPLETIONS,
     BIRTHS,
+    GAME5_HASH,
+    LOSSES,
     STRUCTURE_STARTS,
     is_game5,
     production_at,
@@ -51,9 +57,46 @@ SHEET_ORDERS = {
 }
 
 
+OTHER_MODE = {"Hellion": "Hellbat", "Hellbat": "Hellion"}
+
+
+def unreplaced_losses(track, t):
+    """Last completion before a loss, cleared by a replacement anywhere in the army."""
+    if track.sheet:
+        return {}
+    frame = round(t * LOOPS, 6)
+    result = {}
+    for kind, (born, lost) in track.units.items():
+        exits = bisect_right(lost, frame)
+        if not exits or kind == "MULE":
+            continue
+        # A mode switch creates an exit and an arrival on the same frame.
+        # Subtract paired events so a transformation neither kills nor
+        # replaces a unit, including a batch transforming during a fight.
+        if (other := OTHER_MODE.get(kind)) and other in track.units:
+            arrivals, departures = track.units[other]
+            losses = Counter(lost[:exits]) - Counter(arrivals)
+            if not losses:
+                continue
+            trained = (Counter(born) + Counter(arrivals)) - (Counter(lost) + Counter(departures))
+            last_birth = max((f for f in trained if f <= frame), default=-1)
+            last_loss = max(losses)
+        else:
+            births = bisect_right(born, frame)
+            last_birth = born[births - 1] if births else -1
+            last_loss = lost[exits - 1]
+        if last_loss > last_birth:
+            result[kind] = last_birth
+    return result
+
+
 class GameFive:
     sheet = False
     third_start = STRUCTURE_STARTS[CC][2] / LOOPS
+    units: ClassVar = {
+        unit: (sorted(f for _, name, frames in BIRTHS if name == unit for f in frames), losses)
+        for unit, losses in LOSSES.items()
+    }
 
     def units_at(self, t):
         alive = production_at(t, surviving=True)
@@ -65,6 +108,23 @@ class GameFive:
         return alive, workers[: bisect_right(BASE_COMPLETIONS, frame)]
 
     buildings_at = staticmethod(structures_at)
+
+    def card_events(self, cutoff):
+        births = {"SCV": [0]}
+        for _, name, frames in BIRTHS:
+            births.setdefault(name, []).extend(frames)
+        return _in_range(births, STRUCTURE_STARTS, cutoff)
+
+
+def _in_range(births, starts, cutoff):
+    """Reserve places for types appearing in this opening, including those later lost."""
+    end = round(cutoff * LOOPS, 6)
+    units = {
+        name: tuple(sorted(f / LOOPS for f in frames if 0 < f <= end))
+        for name, frames in births.items()
+        if any(f <= end for f in frames)
+    }
+    return units, tuple(k for k, frames in starts.items() if frames and frames[0] <= end)
 
 
 @dataclass
@@ -97,6 +157,13 @@ class Recording:
                 counts[kind] = complete, pending
         return counts
 
+    def card_events(self, cutoff):
+        return _in_range(
+            {name: data[0] for name, data in self.units.items()},
+            {name: data[0] for name, data in self.buildings.items()},
+            cutoff,
+        )
+
 
 @dataclass
 class Sheet:
@@ -110,6 +177,31 @@ class Sheet:
 
     def buildings_at(self, t):
         return {k: (n, 0) for k, times in self.starts.items() if (n := bisect_right(times, t))}
+
+    def card_events(self, cutoff):
+        return {k: tuple(t for t in times if t < cutoff) for k, times in self.units.items()}, tuple(
+            self.starts
+        )
+
+
+def producers_for(build):
+    """Only display events from this exact opening, player and selected cutoff."""
+    if build.plan:
+        return []
+    game5 = build.cutoff <= HORIZON and is_game5(build)
+    if game5:
+        key = GAME5_HASH, 1
+    elif track := observed(build):
+        key = build.origin, track.pid
+        if track.producers:
+            return [r for r in track.producers if r.start < build.cutoff * LOOPS]
+    else:
+        profile = PROFILES.get(fingerprint(build))
+        if not profile or build.cutoff * LOOPS > RECORDINGS.get(profile[:2], (0,))[0]:
+            return []
+        key = profile[:2]
+    rows = [Producer.model_validate(r) for r in PRODUCTION.get(key, ())]
+    return [r for r in rows if r.start < build.cutoff * LOOPS]
 
 
 def counts_for(build):

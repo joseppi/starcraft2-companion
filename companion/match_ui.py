@@ -14,7 +14,6 @@ from PySide6.QtWidgets import (
 )
 
 from .loading_preview import LoadingPreview
-from .map_title import request_title
 from .maps import ALL_MAPS, DEFAULT, GROUPS, LADDER_MAPS, Match
 from .maps_ui import add_build
 from .model import stamp
@@ -295,10 +294,9 @@ class Picker(QWidget):
 
     def select_map(self, arena):
         with self.host.service.lock:
-            if (self.state.arena or ALL_MAPS) != arena:
+            if self.state.arena != arena:
                 self.state.chosen = 0
             self.state.arena = arena
-            self.state.manual_map = True
         self.location.setChecked(False)
         self.toggle_maps()
 
@@ -333,7 +331,7 @@ class Picker(QWidget):
         s = self.host.service
         state = self.state
         with s.lock:
-            arena = state.arena or ALL_MAPS
+            arena = state.arena
             group = state.group
             sig = (arena, group, state.chosen, s.revision, self.location.isChecked(), self.area)
             if sig == self.signature:
@@ -344,13 +342,24 @@ class Picker(QWidget):
                 f"{arena}     ▴" if self.location.isChecked() else f"{arena}     ▾"
             )
             for name, btn in self.map_buttons.items():
-                btn.setText(("◆  " if name in s.presets.lists else "") + name.removesuffix(" LE"))
+                assigned = not self.testing and name in s.presets.lists
+                btn.setText(("◆  " if assigned else "") + name.removesuffix(" LE"))
+            self.list.clear()
+            if self.testing:
+                scene = self.parentWidget()
+                sample = scene.sample
+                add_build(self.list, scene.pack, 0, sample, opening(sample), first=True)
+                self.auto.setText("Preview   ·   " + sample.name)
+                self.auto.setToolTip(self.auto.text())
+                self.source = ""
+                scene.set_match(arena, group)
+                self.place()
+                return
             available = s.presets.choices(arena, group)
             chosen = available or s.presets.choices(arena, DEFAULT)
             keys = [k for k in chosen if k in s.builds]
-            if not keys and (key := s.active or (s.selected if self.testing else 0)):
-                keys.append(key)
-            self.list.clear()
+            if not keys and s.active:
+                keys.append(s.active)
             for n, key in enumerate(keys):
                 b = s.get(key)
                 add_build(self.list, self.host.pack, key, b, opening(b), first=n == 0)
@@ -366,13 +375,15 @@ class Picker(QWidget):
             source = ""
             if not available:
                 source = (
-                    "Default list" if chosen else "Armed fallback" if s.active else "Preview only"
+                    "Default list"
+                    if chosen
+                    else "Automatic fallback"
+                    if s.active
+                    else "Preview only"
                 )
             elif arena != ALL_MAPS and not s.presets.entries(arena, group):
                 source = "All maps"
             self.source = source
-        if self.testing:
-            self.parentWidget().set_match(arena, group)
         self.place()
 
     def select_gizmo(self):
@@ -647,14 +658,19 @@ class MatchOverlay:
         self.details_clock = None
         self.pending = None
         self.expiry = 0
-        self.attempt = None
 
-    def test(self, arena):
+    def test(self, settings):
         if self.preview is None:
-            self.scene = LoadingPreview(self.host)
+            self.scene = LoadingPreview(settings)
             self.preview = Picker(self.host, self.test_choice, backdrop=self.scene)
-        self.scene.begin(self.preview, Match(arena=arena))
+        self.scene.begin(self.preview, Match(group=settings.sample.matchup))
         self.host.tick()
+
+    def release_preview(self, settings):
+        if self.scene is not None and self.scene.parentWidget() is settings:
+            self.stop_test()
+            self.scene.deleteLater()
+            self.scene = self.preview = None
 
     @property
     def testing(self):
@@ -666,12 +682,6 @@ class MatchOverlay:
 
     def test_choice(self, match, key):
         self.stop_test()
-        if key and key in self.service.builds:
-            self.host.maps.hint.setText(
-                "Test choice   ·   "
-                + self.service.get(key).name
-                + "   ·   Your armed build is unchanged."
-            )
 
     def done(self, match, key):
         with self.service.lock:
@@ -691,7 +701,7 @@ class MatchOverlay:
             self.picker.close_panel()
             return
         if state["visible"]:
-            if self.host.native and not state["manual"] and not self.game_area()[1]:
+            if self.host.native and not state["manual"] and not self.game_area():
                 return
             self.expanded = not self.expanded
             self.details_clock = s.clock
@@ -706,7 +716,7 @@ class MatchOverlay:
             or state["status"] in ("Replay", "Complete")
         ):
             return
-        if not self.game_area()[1]:
+        if not self.game_area():
             return
         match = s.clock.match
         if match and match.loading:
@@ -721,7 +731,7 @@ class MatchOverlay:
     def game_area(self):
         hwnd = find_game() if self.host.native else None
         rect = bounds(hwnd, "") if hwnd or not self.host.native else None
-        return hwnd, rect if rect and rect.width() >= 420 and rect.height() >= 400 else None
+        return rect if rect and rect.width() >= 420 and rect.height() >= 400 else None
 
     def update_picker(self, state, now):
         s = self.service
@@ -737,9 +747,7 @@ class MatchOverlay:
         if self.pending and match:
             with s.lock:
                 pending = self.pending
-                if pending.manual_map:
-                    match.manual_map = True
-                    match.arena = pending.arena
+                match.arena = pending.arena
                 if pending.manual_group:
                     match.manual_group = True
                     match.group = pending.group
@@ -761,24 +769,12 @@ class MatchOverlay:
             and not state["hidden"]
             and not QApplication.activeModalWidget()
             and (candidate is self.pending or state["status"] == "Menu / loading")
+            and (area := self.game_area())
         ):
-            hwnd, area = self.game_area()
-            if area:
-                if (
-                    hwnd
-                    and match
-                    and match.screen_loading
-                    and s.presets.read_title
-                    and not match.arena
-                    and not match.manual_map
-                    and self.attempt is not match
-                ):
-                    self.attempt = match
-                    request_title(s, match, hwnd, area)
-                if self.picker is None:
-                    self.picker = Picker(self.host, self.done)
-                self.picker.display(candidate, area)
-                return
+            if self.picker is None:
+                self.picker = Picker(self.host, self.done)
+            self.picker.display(candidate, area)
+            return
         if self.picker:
             self.picker.hide()
 

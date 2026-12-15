@@ -338,8 +338,9 @@ class Review(QDialog):
         )
         self.count = label("", "hint", True)
         self.alert = label("", "warn", True)
-        self.save = button("Save", self.persist)
-        self.activate = button("Save && activate", lambda: self.persist(True), "primary")
+        self.use_saved = False
+        self.save = button("Save", self.persist, "primary")
+        self.activate = button("Save && use as default", lambda: self.persist(True))
         outer = box(self, 22, 14)
         outer.addLayout(row(label("Review opening", "title"), None, self.players))
         outer.addWidget(self.source)
@@ -503,7 +504,6 @@ class Review(QDialog):
             if cue.enabled and cue.at < self.build.cutoff:
                 self.preview.jump(cue)
             else:
-                self.preview.stop()
                 self.preview.slider.setValue(round(cue.at * 1000))
 
     def update_preview(self, *args):
@@ -638,11 +638,14 @@ class Review(QDialog):
                     suffix = f" (copy {number})"
                 b.name = stem + suffix
         try:
-            self.service.save(b, key, activate, expected=expected)
+            self.service.save(b, key, expected=expected)
         except (ValueError, KeyError) as exc:
             self.alert.setText(str(exc))
             return
+        self.use_saved = activate
         self.accept()
+        if activate:
+            self.host.use_opening()
 
 
 class Preferences(QDialog):
@@ -663,32 +666,50 @@ class Preferences(QDialog):
         s = parent.service.settings
         layout = box(self, 12, 8)
         self.tabs = QTabWidget()
+        if parent.screen().availableGeometry().height() < 810:
+            self.tabs.setStyleSheet("""
+                QSpinBox, QDoubleSpinBox, QKeySequenceEdit, QComboBox, QPushButton {
+                    padding-top:3px; padding-bottom:3px;
+                }
+                QKeySequenceEdit QLineEdit { padding:0 6px; }
+            """)
         layout.addWidget(self.tabs)
         overlay = QWidget()
         outer = box(overlay, 12, 7)
         self.tabs.addTab(overlay, "Overlay && shortcuts")
         self.test = button(
-            "Test overlay",
+            "Customize in-game overlay",
             self.toggle_test,
             "primary",
             "Show a 20-second ByuN sample with the current settings",
         )
-        self.test.setMinimumWidth(146)
+        self.test_loading = button(
+            "Customize loading screen",
+            self.open_loading_preview,
+            "primary",
+            "Move and resize the opening picker with the bundled ByuN sample",
+        )
+        for action in (self.test, self.test_loading):
+            action.setMinimumHeight(28)
+        actions = row(self.test, self.test_loading)
+        actions.setStretch(0, 1)
+        actions.setStretch(1, 1)
+        outer.addLayout(actions)
         self.test_status = label(
-            "Preview for 20 seconds. Click the strip, Reference or background to move and resize it. Editing keeps the preview open.",
+            "Both previews use ByuN’s 2-1-1 vs Dark. Drag a layer or resize it from a corner. Loading screen changes save automatically.",
             "hint",
             True,
         )
         self.test_status.setMaximumWidth(555)
         self.test_status.setMinimumHeight(2 * self.test_status.fontMetrics().lineSpacing())
-        self.show_reference = QCheckBox("Preview Reference")
+        self.show_reference = QCheckBox("Show reference panel")
         self.show_reference.setChecked(True)
         self.show_reference.setToolTip(
             "Show the optional reference panel during desktop testing. In a match, use the Picker / details shortcut."
         )
         self.show_reference.clicked.connect(self.update_test)
-        outer.addLayout(row(label("Overlay preview", "head"), None, self.show_reference, self.test))
         outer.addWidget(self.test_status)
+        outer.addLayout(row(label("In-game overlay", "head"), None, self.show_reference))
         self.idle_text = self.test_status.text()
         self.sample = seed()
         self.icon_delay = QTimer(self)
@@ -869,12 +890,20 @@ class Preferences(QDialog):
             **{k: w.value() for k, w in self.fields.items()},
         )
 
+    def open_loading_preview(self):
+        if self.host.closing:
+            return
+        self.stop_test(restore=False)
+        self.refresh()
+        self.host.match_overlay.test(self)
+
     def toggle_test(self):
         if self.host.trial is self:
             self.stop_test()
             return
         if self.host.closing or self.host.trial:
             return
+        self.host.match_overlay.stop_test()
         self.refresh()
         self.started = monotonic()
         self.arranging = False
@@ -985,7 +1014,7 @@ class Preferences(QDialog):
         self.host.current_plan = None
         self.host.next_bounds = 0
         self.arranging = False
-        self.test.setText("Test overlay")
+        self.test.setText("Customize in-game overlay")
         self.test.setToolTip("Show a 20-second ByuN sample with the current settings")
         self.test_status.setText(self.idle_text)
         if restore:
@@ -994,6 +1023,7 @@ class Preferences(QDialog):
     def hideEvent(self, event):
         self.icon_delay.stop()
         self.stop_test()
+        self.host.match_overlay.release_preview(self)
         super().hideEvent(event)
 
     def defaults(self):

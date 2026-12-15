@@ -10,7 +10,8 @@ from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, Q
 from PySide6.QtTest import QTest
 
 from companion.app import unsaved
-from companion.maps import ALL_MAPS, DEFAULT, GROUPS, LADDER_MAPS, Presets, identify_map, matchup
+from companion.dialogs import Preferences
+from companion.maps import ALL_MAPS, DEFAULT, GROUPS, Presets, matchup
 from companion.maps_ui import MIME
 from companion.match_ui import POSITION
 from companion.service import Service
@@ -27,6 +28,79 @@ def report(s, t, races=("Terr", "Zerg"), screens=(), arena=None, *, replay=False
         game["mapName"] = arena
     s.clock.update(game, {"activeScreens": list(screens)}, now)
     return s.snapshot()
+
+
+def test_use_build_goes_to_setup_and_promotes_only_all_maps_default(host, configured, app):
+    w, s = host, configured
+    w.maps_tab.click()
+    page = w.maps
+    page.arena.setCurrentText(MAP)
+    page.transfer(5, "", DEFAULT)
+    page.search.setText("unrelated filter")
+    w.library_tab.click()
+    s.control("disarm")
+    s.choose(5)
+    w.tick()
+    w.activate.click()
+    app.processEvents()
+    assert page.isVisible() and page.arena.currentText() == ALL_MAPS
+    assert page.animation.duration() == 350
+    assert page.flight.isVisible()
+    assert s.active == 5 and s.presets.enabled
+    assert s.presets.entries(ALL_MAPS, DEFAULT) == [5, 2]
+    assert s.presets.entries(ALL_MAPS, "TvZ") == [3, 5]
+    assert s.presets.entries(MAP, DEFAULT) == [5]
+    assert s.presets.entries(MAP, "TvZ") == [4, 5]
+    assert page.lists[DEFAULT].item(0).data(OpeningCard.default_choice)
+    assert not page.lists[DEFAULT].item(1).data(OpeningCard.default_choice)
+    w.library_tab.click()
+    assert not page.flight.isVisible() and w.activate.text() == "Using as default"
+    w.activate.click()
+    app.processEvents()
+    assert not page.flight.isVisible() and s.presets.entries(ALL_MAPS, DEFAULT) == [5, 2]
+    w.library_tab.click()
+    s.choose(1)
+    w.tick()
+    assert w.activate.text() == "Use this Build Order"
+    assert w.help.text() == "Active · Alternative"
+    assert "Alternative" not in w.status.text()
+    reopened = Service(s.folder / "library.sqlite")
+    try:
+        assert reopened.active == 5 and reopened.presets == s.presets
+    finally:
+        reopened.engine.dispose()
+
+
+def test_dragged_default_matches_library_status_without_replacing_active_match(host, configured):
+    s = configured
+    s.choose(1)
+    host.tick()
+    assert host.help.text() == "Active · Fallback"
+    host.maps_tab.click()
+    host.maps.transfer(5, "", DEFAULT, 0)
+    host.library_tab.click()
+    host.tick()
+    assert host.help.text() == "Active · Alternative"
+    assert report(s, 1, arena=MAP)["id"] == 3
+    host.tick()
+    assert host.help.text() == "Active · Global"
+
+
+def test_use_default_respects_choice_match_and_manual_session(configured):
+    s = configured
+    report(s, 0, screens=LOADING, arena=MAP)
+    assert s.pick(s.clock.match, 4)
+    s.use_default(5)
+    assert s.snapshot()["id"] == 4
+    assert report(s, 1, now=2)["id"] == 4
+    s.use_default(2)
+    assert s.snapshot()["id"] == 4 and s.active == 2
+    s.control("start", 3)
+    s.use_default(5)
+    assert s.snapshot()["id"] == 3 and s.snapshot()["manual"]
+    s.control("auto")
+    assert report(s, 0, screens=LOADING, arena=MAP)["id"] == 3
+    assert s.pick(s.clock.match, 1) and s.snapshot()["id"] == 1
 
 
 @pytest.fixture
@@ -75,34 +149,45 @@ def test_matchup_is_independent_of_player_order(races, expected):
     assert matchup([{"race": "Terran", "isObserver": True}, {"race": "Protoss"}]) == DEFAULT
 
 
-def test_title_must_match_one_whole_map():
-    for name in LADDER_MAPS:
-        assert identify_map(name) == name
-        assert identify_map(name.upper().removesuffix(" LE")) == name
-    assert identify_map("At Eternity’s Edge LE") == LADDER_MAPS[0]
-    assert identify_map("Loading\nWASHOUT   le\nOther") == "Washout LE"
-    for text in (
-        "Old Sun",
-        "XBlackrock LE",
-        "Rainfall LE\nLockdown LE",
-        "Team",
-        "Blackrock Gaming",
-        "",
-    ):
-        assert not identify_map(text)
+def test_old_screen_reader_setting_is_retired_without_losing_presets(configured):
+    s = configured
+    path = s.folder / "library.sqlite"
+    legacy = {**s.presets.model_dump(), "read_title": True}
+    s.engine.dispose()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA user_version=3")
+        db.execute("UPDATE prefs SET value=? WHERE name='map_presets'", (json.dumps(legacy),))
+
+    def saved_presets(source):
+        with closing(sqlite3.connect(source)) as db:
+            return json.loads(
+                db.execute("SELECT value FROM prefs WHERE name='map_presets'").fetchone()[0]
+            )
+
+    for _ in range(2):
+        reopened = Service(path)
+        try:
+            assert reopened.presets == s.presets
+            assert reopened.active == s.active and reopened.selected == s.selected
+            assert saved_presets(path) == s.presets.model_dump()
+            assert "read_title" not in reopened.presets.model_dump()
+            assert report(reopened, 0, screens=LOADING, arena=MAP)["id"] == 3
+        finally:
+            reopened.engine.dispose()
+    (backup,) = (s.folder / "backups").glob("library-v3-*.sqlite")
+    assert saved_presets(backup) == legacy
 
 
 def test_options_survive_restart_rename_and_delete(configured):
     s = configured
     cfg = s.presets.model_copy(deep=True)
     cfg.replace(MAP, "TvP", [4, 4, 99])
-    cfg.read_title = True
     s.set_presets(cfg)
     s.patch(4, {"name": "My opening"})
     db = s.folder / "library.sqlite"
     other = Service(db)
     try:
-        assert other.presets.entries(MAP, "TvP") == [4] and other.presets.read_title
+        assert other.presets.entries(MAP, "TvP") == [4]
         assert other.get(4).name == "My opening"
         assert other.active == other.selected == 1
         other.delete(4)
@@ -141,10 +226,37 @@ def test_v1_profile_upgrade_preserves_choices_and_old_shortcuts(service):
         assert not db.execute("SELECT value FROM prefs WHERE name='map_presets'").fetchall()
 
 
-def test_loading_auto_fallback_and_mismatched_map(configured):
+def test_only_matchup_is_automatic_and_manual_map_survives_late_reports(host, configured, app):
+    s = configured
+    host.maps_tab.click()
+    host.maps.arena.setCurrentText(MAP)
+    assert not hasattr(host.maps, "read_title")
+    assert report(s, 0, (), LOADING, arena=MAP)["id"] == 2
+    host.tick()
+    app.processEvents()
+    picker = host.match_overlay.picker
+    assert picker.isVisible() and picker.state.arena == ALL_MAPS
+    assert picker.buttons[DEFAULT].isChecked()
+    assert report(s, 0, screens=LOADING, arena=MAP)["id"] == 3
+    host.tick()
+    assert picker.buttons["TvZ"].isChecked()
+    assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [3, 5]
+    picker.location.click()
+    picker.map_buttons[MAP].click()
+    assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [4, 5]
+    assert report(s, 0, (), now=2)["id"] == 4
+    assert report(s, 0, screens=LOADING, arena="Rainfall LE", now=3)["id"] == 4
+    assert report(s, 1, now=4)["id"] == 4
+    assert report(s, 0, screens=LOADING, arena=MAP, now=5)["id"] == 3
+    assert s.clock.match.arena == ALL_MAPS
+
+
+def test_loading_auto_fallback_and_manual_map(host, configured):
     s = configured
     assert report(s, 0, (), LOADING)["id"] == 2
     assert report(s, 0, screens=LOADING)["id"] == 3
+    host.tick()
+    host.match_overlay.picker.select_map(MAP)
     assert report(s, 0, screens=LOADING, arena=MAP)["id"] == 4
     assert report(s, 1)["id"] == 4
     # Editing during a match never rewrites the selected default in the current game.
@@ -313,20 +425,24 @@ def test_responsive_map_board_and_test_picker(host, app, size):
         assert view.isVisible() and view.width() > 200
         assert page.rect().contains(QRect(view.mapTo(page, QPoint()), view.size()))
     page.arena.setCurrentText(MAP)
-    page.test.click()
+    settings = Preferences(w)
+    settings.show()
+    settings.test_loading.click()
     app.processEvents()
     picker = w.match_overlay.preview
     scene = w.match_overlay.scene
     assert scene.isFullScreen() and scene.isVisible() and not unsaved(scene)
     assert scene.rect().contains(picker.geometry()) and picker.parentWidget() is scene
     assert not scene.portraits.isNull()
-    picker.buttons["TvZ"].click()
+    assert scene.scene == (ALL_MAPS, "TvZ")
+    picker.select_map(MAP)
     assert scene.scene == (MAP, "TvZ")
-    assert picker.isVisible() and picker.list.item(0).data(Qt.UserRole) == 4
-    click(picker.list, 1)
+    assert picker.isVisible() and picker.list.item(0).data(Qt.UserRole) == 0
+    assert picker.list.count() == 1 and settings.sample.name in picker.auto.text()
+    click(picker.list, 0)
     assert not picker.isVisible() and not scene.isVisible()
     assert scene.cached is None
-    assert "Alternative" in page.hint.text()
+    settings.reject()
     assert w.service.snapshot() == before
     assert not w.service.clock.match
 
@@ -352,8 +468,9 @@ def test_picker_remembers_position_and_maps_it_to_game_client(host, configured, 
     s, w = configured, host
     before = s.snapshot()
     settings = s.settings.model_copy(deep=True)
-    w.maps_tab.click()
-    w.maps.test.click()
+    dialog = Preferences(w)
+    dialog.show()
+    dialog.test_loading.click()
     app.processEvents()
     ctrl = w.match_overlay
     picker = ctrl.preview
@@ -371,12 +488,13 @@ def test_picker_remembers_position_and_maps_it_to_game_client(host, configured, 
     assert s.settings == settings
     saved = QSettings(str(s.folder / "windows.ini"), QSettings.IniFormat).value(POSITION)
     assert isinstance(saved, QPointF)
-    w.maps.test.click()
+    dialog.test_loading.click()
     app.processEvents()
     assert picker.pos() == target
     picker.dismiss.click()
+    dialog.reject()
     area = QRect(-1200, 120, 1100, 650)
-    monkeypatch.setattr(ctrl, "game_area", lambda: (None, area))
+    monkeypatch.setattr(ctrl, "game_area", lambda: area)
     report(s, 0, (), LOADING)
     w.tick()
     app.processEvents()
@@ -392,12 +510,15 @@ def test_picker_remembers_position_and_maps_it_to_game_client(host, configured, 
     live.location.click()
     assert area.contains(live.geometry()) and live.geometry().bottomRight() == area.bottomRight()
     live.close_panel()
-    w.maps.test.click()
+    dialog.show()
+    dialog.test_loading.click()
     app.processEvents()
+    picker = ctrl.preview
     assert picker.geometry().bottomRight() == ctrl.scene.rect().bottomRight()
     picker.reset.click()
     assert picker.pos() == original and not picker.memory.contains(POSITION)
     picker.dismiss.click()
+    dialog.reject()
     assert s.settings == settings and before["active"] == s.active
 
 
@@ -406,19 +527,20 @@ def test_loading_picture_override_only_in_test_picker(host, configured, app):
     custom = QImage(160, 90, QImage.Format_RGB32)
     custom.fill(QColor("#316871"))
     assert custom.save(str(s.folder / "loading-preview.png"))
-    w.maps_tab.click()
-    w.maps.test.click()
+    dialog = Preferences(w)
+    dialog.show()
+    dialog.test_loading.click()
     app.processEvents()
     scene = w.match_overlay.scene
     assert scene.grab().toImage().pixelColor(1, 1) == QColor("#316871")
     scene.reject()
     assert scene.personal.isNull() and not scene.isVisible()
     (s.folder / "loading-preview.png").write_bytes(b"invalid")
-    w.maps.test.click()
+    dialog.test_loading.click()
     app.processEvents()
     assert scene.personal.isNull() and not scene.portraits.isNull()
-    w.library_tab.click()
-    assert not scene.isVisible()
+    dialog.reject()
+    assert not w.match_overlay.testing
 
 
 def test_loading_picker_default_and_override(host, configured, app):
@@ -489,6 +611,6 @@ def test_manual_picker_timeout_and_focus_loss(host, configured, app, monkeypatch
     report(s, 0, (), LOADING)
     w.tick()
     assert p.isVisible()
-    monkeypatch.setattr(w.match_overlay, "game_area", lambda: (None, None))
+    monkeypatch.setattr(w.match_overlay, "game_area", lambda: None)
     w.tick()
     assert not p.isVisible()

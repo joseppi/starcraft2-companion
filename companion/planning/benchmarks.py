@@ -59,7 +59,7 @@ def milestones(build):
         )
     profile = PROFILES.get(fingerprint(build))
     if not profile:
-        if track := observed(build):
+        if (track := observed(build)) and track.ready is not None:
             marks = [
                 Milestone(
                     track.ready / LOOPS,

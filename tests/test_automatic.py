@@ -135,7 +135,7 @@ def test_hidden_library_and_no_game_window(app, service, monkeypatch):
     monkeypatch.setattr("companion.service.monotonic", lambda: now)
     w = Window(service, False)
     assert "Waiting for SC2" in w.status.text()
-    assert "Manual practice" in w.help.text()
+    assert "Setup" in w.help.text() and not hasattr(w, "start")
     sample(service.clock, 0, now, ["ScreenBackgroundSC2/Home", "ScreenBackgroundSC2/Menu"])
     w.tick()
     assert "Waiting for match" in w.status.text() and not w.overlay.isVisible()

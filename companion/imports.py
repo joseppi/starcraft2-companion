@@ -12,6 +12,7 @@ from . import research
 from .model import ADDONS, PARENTS, STRUCTURES, Build, Cue, seed
 from .planning.benchmarks import fingerprint
 from .planning.profiles import REPLAY_DEFAULTS
+from .planning.spec import LOOPS
 
 MAX_REPLAY = 16 * 1024 * 1024
 URL = re.compile(
@@ -282,13 +283,15 @@ def decode_replay(data):
     if len(data) > MAX_REPLAY or data[:3] != b"MPQ":
         raise ValueError("Invalid replay or larger than 16 MB.")
     import mpyq
-    import sc2reader
+    from sc2reader.factories import SC2Factory
+
+    from .producer_replay import ProducerReplay
 
     try:
         archive = mpyq.MPQArchive(io.BytesIO(data), listfile=False)
         if sum(b.size for b in archive.block_table) > 128 * 1024 * 1024:
             raise ValueError()
-        game = sc2reader.load_replay(io.BytesIO(data), load_level=4, load_map=False)
+        game = SC2Factory().load(ProducerReplay, io.BytesIO(data), load_level=4, load_map=False)
     except Exception as exc:
         raise ValueError("Cannot read this replay. Check the file and game version.") from exc
     if game.speed != "Faster" or game.expansion != "LotV":
@@ -352,6 +355,11 @@ def replay_builds(game, data):
 
             try:
                 inspect_opening(game, p, imported)
+                if imported.track and not preset and cutoff == 300:
+                    # The default can't extend past the last observed frame.
+                    end = int(imported.track.end / LOOPS)
+                    if 0 < end < cutoff and any(c.at < end for c in imported.visible):
+                        imported.cutoff = end
             except (KeyError, ValueError, AttributeError, IndexError):
                 # Unsupported event variants must not break plain timing imports.
                 imported.track = None
@@ -361,8 +369,10 @@ def replay_builds(game, data):
 
 
 def events(stream, pid, base_build=None):
+    from .planning.producers import UPGRADE_LOOPS
+
     # A completed morph changes type once. Landing changes it again without an upgrade.
-    durations = {"OrbitalCommand": 560, "PlanetaryFortress": 800}
+    durations = UPGRADE_LOOPS
     commands = {k: [] for k in durations}
     starts = {}
     owners = {}

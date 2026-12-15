@@ -100,22 +100,23 @@ def test_manual_and_scrub(window, app):
     assert w.preview.canvas.t == 132
     w.preview.prev.click()
     assert w.preview.canvas.t == 123
-    w.preview.play.click()
-    assert w.preview.timer.isActive()
-    w.start.click()
-    assert not w.preview.timer.isActive()
-    assert w.overlay.isVisible() and w.start.text() == "Pause"
-    w.start.click()
-    assert w.start.text() == "Resume"
+    w.control("toggle")
+    assert w.preview.canvas.t == 123
+    assert w.overlay.isVisible() and "Running" in w.status.text()
+    w.control("toggle")
+    assert "Paused" in w.status.text()
     w.control("visibility")
     assert not w.overlay.isVisible()
     w.show_overlay.click()
     assert w.overlay.isVisible()
-    w.retry.click()
+    w.control("start")
     assert w.service.snapshot()["elapsed"] < 1
-    w.exit.click()
+    w.control("auto")
     assert not w.service.snapshot()["manual"]
-    w.disarm.click()
+    w.maps_tab.click()
+    w.maps.action.click()
+    assert not w.service.active
+    w.library_tab.click()
     assert w.activate.isEnabled()
     w.activate.click()
     assert w.service.active == 1

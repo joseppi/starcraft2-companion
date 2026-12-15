@@ -23,6 +23,7 @@ from PySide6.QtWidgets import QApplication, QKeySequenceEdit, QMessageBox
 from .api import Server, install_token
 from .dialogs import ImportDialog, Preferences, Review
 from .loading_preview import LoadingPreview
+from .maps import ALL_MAPS, DEFAULT
 from .migrations import preflight
 from .model import BYUN, Build, stamp
 from .replay_store import CATALOG_MIGRATIONS
@@ -201,7 +202,12 @@ def icon_folder():
 
 def smoke(app, window, api, token, output):
     output.mkdir(exist_ok=True, parents=True)
-    with httpx.Client(base_url=f"http://127.0.0.1:{api.port}", trust_env=False) as client:
+    # Rendering the desktop can outlast the API's one-second keep-alive on Windows.
+    with httpx.Client(
+        base_url=f"http://127.0.0.1:{api.port}",
+        trust_env=False,
+        limits=httpx.Limits(max_keepalive_connections=0),
+    ) as client:
         assert client.get("/session").status_code == 401
         client.headers.update({"Authorization": "Bearer " + token})
         builds = client.get("/builds").raise_for_status().json()
@@ -294,20 +300,42 @@ def smoke(app, window, api, token, output):
         window.goal.click()
         assert window.preview.production.alive["Marine"] == 16
         assert window.preview.production.alive["Medivac"] == 2
+        assert window.preview.history.counts == [18, 4, 13, 4, 0, 2]
         assert window.grab().save(str(output / "benchmark.png"))
-        window.maps_tab.click()
+        window.preview.recall.click()
+        app.processEvents()
+        drill = window.preview.drill
+        assert drill.isVisible() and not window.preview.splitter.isVisible()
+        assert drill.progress.maximum() == 15 and len(window.preview.cues) == 21
+        assert window.grab().save(str(output / "recall.png"))
+        drill.choices.buttons["Barracks"].click()
+        for cue in reference.visible:
+            if cue.structure in ("Tech Lab", "Reactor", "Orbital Command"):
+                assert cue.label not in drill.choices.buttons
+            else:
+                drill.choices.buttons[cue.label].click()
+        assert drill.session.finished and set(drill.session.misses) == {0}
+        drill.exit.click()
+        app.processEvents()
+        assert window.preview.slider.value() == 273527
+        window.activate.click()
         app.processEvents()
         maps = window.maps
-        maps.transfer(1, "", "Default")
+        assert maps.isVisible() and window.service.presets.entries(ALL_MAPS, DEFAULT) == [1]
+        assert maps.animation.duration() == 350
+        maps.finish_transfer()
         for key, build in window.service.builds.items():
             if build.matchup in maps.lists:
                 maps.transfer(key, "", build.matchup)
         assert maps.lists["TvZ"].count() and window.service.active == 1
         assert window.grab().save(str(output / "maps.png"))
-        maps.test.click()
+        preview_settings = Preferences(window)
+        preview_settings.show()
+        preview_settings.test_loading.click()
         app.processEvents()
         picker = window.match_overlay.preview
-        assert picker.isVisible() and picker.list.count()
+        assert picker.isVisible() and picker.list.count() == 1
+        assert window.match_overlay.scene.sample.name == reference.name
         scene = window.match_overlay.scene
         assert (
             scene.isVisible() and scene.isFullScreen() and scene.rect().contains(picker.geometry())
@@ -316,7 +344,9 @@ def smoke(app, window, api, token, output):
         assert scene.grab().save(str(output / "loading-preview.png"))
         assert picker.grab().save(str(output / "picker.png"))
         picker.dismiss.click()
+        preview_settings.reject()
         window.library_tab.click()
+        assert window.activate.text() == "Using as default"
         window.preview.slider.setValue(123000)
         for widget, name in [
             (window, "library"),
