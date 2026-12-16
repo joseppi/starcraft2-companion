@@ -1,3 +1,4 @@
+import re
 from bisect import bisect_left, bisect_right
 from math import ceil
 from threading import Thread
@@ -83,6 +84,16 @@ QMenu::item {padding:7px 20px;}
 QMenu::item:selected {background:#253d53;}
 QToolTip {color:#ffffff;background:#213249;padding:4px;}
 """
+
+
+def desktop_style(percent):
+    if percent == 100:
+        return STYLE
+    return re.sub(
+        r"(font(?:-size)?:\s*(?:\d+\s+)?)(\d+)px",
+        lambda m: f"{m[1]}{round(int(m[2]) * percent / 100)}px",
+        STYLE,
+    )
 
 
 def label(text="", style="", wrap=False):
@@ -505,7 +516,8 @@ class Preview(QWidget):
     def history_header(self):
         panel = self.history_section
         width = panel.width()
-        caption = "PRODUCTION" if width < 263 else "PRODUCTION HISTORY"
+        extra = max(0, panel.caption.font().pixelSize() - 11)
+        caption = "PRODUCTION" if width < 263 + 16 * extra else "PRODUCTION HISTORY"
         panel.caption.setText(caption)
         label = "Group bases" if self.history.expanded else "Expand bases"
         self.bases.setAccessibleName(label)

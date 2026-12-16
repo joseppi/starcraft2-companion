@@ -1,10 +1,10 @@
-"""Private, opt-in Hotkeys screenshot import for the Settings dialog."""
+"""Game icon downloads, local PNGs and private screenshot imports."""
 
 from pathlib import Path
 
-from PySide6.QtCore import QStandardPaths, Qt, QTemporaryDir
+from PySide6.QtCore import QEvent, QStandardPaths, Qt, QTemporaryDir
 from PySide6.QtGui import QKeySequence, QPixmap, QShortcut
-from PySide6.QtWidgets import QApplication, QFileDialog, QLineEdit, QWidget
+from PySide6.QtWidgets import QApplication, QCheckBox, QFileDialog, QLineEdit, QWidget
 
 from .artwork import ICON_FILES
 from .hotkey_icons import BUILDINGS, UNITS, UPGRADES, extract_icons, read_screenshot
@@ -12,40 +12,62 @@ from .widgets import box, button, label, row
 
 
 class IconSettings(QWidget):
-    def __init__(self, service):
+    def __init__(self, window):
         super().__init__()
+        service = window.service
         self.profile = service.folder
+        self.game = window.game_icons
+        self.original = service.settings.icons
         self.pending = None
         self.tiles = {}
-        body = box(self, 16, 10)
-        body.addWidget(label("Terran Hotkeys", "head"))
-        body.addWidget(
-            label(
-                "In StarCraft II, open Hotkeys → Terran. Select Engineering Bay "
-                "(first building in the second row) to include its upgrades. "
-                "Capture the full game window.",
-                "hint",
-                True,
-            )
+        body = box(self, 12, 5)
+        controls = box(gap=5)
+        controls.addWidget(label("StarCraft II icons", "head"))
+        self.automatic = QCheckBox("Download at launch if no icon pack is loaded")
+        self.automatic.setToolTip("Fetch missing game icons from Blizzard. Keep your custom pack.")
+        self.automatic.setChecked(self.game.automatic)
+        controls.addWidget(self.automatic)
+        self.upscale = QCheckBox("Upscale game icons 4× in the timeline and overlay")
+        self.upscale.setToolTip(
+            "Smooth enlarged icons locally in the timeline and overlay. Keeps the original PNGs."
         )
-        body.addLayout(
-            row(
-                button("Paste screenshot  ·  Ctrl+V", self.paste, "primary"),
-                button("Choose image…", self.choose_image),
-                None,
-            )
+        self.upscale.setChecked(self.game.upscale)
+        controls.addWidget(self.upscale)
+        self.check = button(
+            "Download or repair",
+            self.check_icons,
+            "primary",
+            "Use cached icons and download missing or damaged files from Blizzard.",
         )
+        self.refresh = button(
+            "Refresh all",
+            lambda: self.check_icons(True),
+            "",
+            "Download all 35 game icons again from Blizzard.",
+        )
+        controls.addLayout(row(self.check, self.refresh, None))
+        self.status = label("", "hint")
+        controls.addWidget(self.status)
+        self.sample = label()
+        self.sample.setFixedSize(120, 120)
+        self.sample.setAlignment(Qt.AlignCenter)
+        self.sample_name = "Barracks"
+        self.pack = None
+        body.addLayout(row(controls, None, self.sample))
+        self.game.changed.connect(self.update_status)
+        self.game.ready.connect(self.select_game)
+        self.update_status()
         shortcut = QShortcut(QKeySequence.Paste, self)
         shortcut.activated.connect(self.paste)
         self.error = label("", "warn", True)
         self.error.hide()
         body.addWidget(self.error)
-        body.addSpacing(4)
         self.summary = label("", "head")
-        body.addWidget(self.summary)
-        for title, names in (("Units", UNITS), ("Structures", BUILDINGS)):
+        self.caption = label("", "hint")
+        body.addLayout(row(self.summary, None, self.caption))
+        for title, names in (("Units", (*UNITS, "Hellbat")), ("Structures", BUILDINGS)):
             body.addWidget(label(title, "hint"))
-            body.addLayout(row(*(self.tile(name) for name in names), None, gap=4))
+            body.addLayout(row(*(self.tile(name) for name in names), None, gap=3))
         body.addWidget(label("Engineering Bay", "hint"))
         upgrades = row(gap=6)
         for name, caption in zip(
@@ -58,7 +80,21 @@ class IconSettings(QWidget):
         self.details = label("", "hint", True)
         body.addWidget(self.details)
         body.addStretch()
-        body.addWidget(label("Custom PNG folder", "head"))
+        body.addWidget(label("Terran Hotkeys screenshot", "head"))
+        body.addWidget(
+            label(
+                "Open Hotkeys → Terran, select Engineering Bay and capture the full window.", "hint"
+            )
+        )
+        body.addLayout(
+            row(
+                button("Paste screenshot  ·  Ctrl+V", self.paste),
+                button("Choose image…", self.choose_image),
+                None,
+            )
+        )
+        body.addSpacing(4)
+        body.addWidget(label("Icon source", "head"))
         self.folder = QLineEdit(service.settings.icons)
         self.folder.setPlaceholderText("Leave empty for built-in icons")
         self.folder.setMaxLength(1000)
@@ -66,33 +102,81 @@ class IconSettings(QWidget):
         self.folder.setToolTip(self.folder.text())
         self.folder.textChanged.connect(self.folder.setToolTip)
         self.folder.textChanged.connect(self.error.hide)
-        body.addLayout(row(self.folder, button("Browse…", self.choose_folder)))
+        self.cached = label("Blizzard · Saved on this PC")
+        self.cached.setToolTip(str(self.game.folder))
+        body.addLayout(
+            row(
+                self.cached,
+                self.folder,
+                button("Browse…", self.choose_folder),
+                button("Use built-in", self.built_in),
+            )
+        )
         body.addWidget(
             label(
-                "Only the cropped icons are saved on this PC. Cancel discards the preview.",
+                "Apply selects the preview. Downloads stay cached on this PC.",
                 "hint",
                 True,
             )
         )
+
+    def built_in(self):
+        self.original = None
+        self.automatic.setChecked(False)
+        self.folder.clear()
+
+    def update_status(self):
+        self.check.setEnabled(not self.game.busy)
+        self.refresh.setEnabled(not self.game.busy)
+        self.status.setText(self.game.message or "35 icons from Blizzard · 76 × 76 px each")
+
+    def check_icons(self, refresh=False):
+        self.original = self.folder.text()
+        self.game.check(manual=True, refresh=refresh)
+
+    def select_game(self, path):
+        if self.folder.text() == self.original and (self.game.manual or self.automatic.isChecked()):
+            self.folder.setText(path)
 
     def tile(self, name):
         tile = self.tiles[name] = label()
         tile.setFixedSize(27, 27)
         tile.setAlignment(Qt.AlignCenter)
         tile.setAccessibleName(name)
+        tile.installEventFilter(self)
         return tile
 
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Enter and self.pack:
+            self.sample_name = watched.accessibleName()
+            self.update_sample()
+        return super().eventFilter(watched, event)
+
+    def update_sample(self):
+        pixels = self.sample.size() * self.sample.devicePixelRatioF()
+        image = self.pack.display_image(self.sample_name, pixels.width())
+        preview = image.scaled(pixels, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        preview.setDevicePixelRatio(self.sample.devicePixelRatioF())
+        self.sample.setPixmap(QPixmap.fromImage(preview))
+        self.sample.setAccessibleName(self.sample_name)
+        self.sample.setToolTip(self.sample_name)
+        self.caption.setText(self.sample_name + "  ·  Hover to preview")
+
     def preview(self, pack):
-        self.summary.setText(
-            f"{len(pack.custom)} custom icons" if pack.custom else "Built-in icons"
-        )
+        self.pack = pack
+        self.update_sample()
+        managed = Path(pack.folder) == self.game.folder
+        self.cached.setVisible(managed)
+        self.folder.setVisible(not managed)
+        source = "Game" if managed else "Custom"
+        self.summary.setText(f"{source} icons" if pack.custom else "Built-in icons")
         for name, tile in self.tiles.items():
             image = pack.images[name].scaled(
                 tile.size() * tile.devicePixelRatioF(), Qt.KeepAspectRatio, Qt.SmoothTransformation
             )
             image.setDevicePixelRatio(tile.devicePixelRatioF())
             tile.setPixmap(QPixmap.fromImage(image))
-            tile.setToolTip(name + (" · Custom" if name in pack.custom else " · Built-in"))
+            tile.setToolTip(name + (" · " + source if name in pack.custom else " · Built-in"))
         notes = []
         if "Hellion" in pack.custom and "Hellbat" not in pack.custom:
             notes.append("Hellbats use the Hellion icon.")
@@ -108,6 +192,7 @@ class IconSettings(QWidget):
         else:
             notes.append(pack.warning())
         self.details.setText(" ".join(filter(None, notes)))
+        self.details.setVisible(bool(self.details.text()))
 
     def choose_folder(self):
         path = QFileDialog.getExistingDirectory(self, "Choose external icon pack")
@@ -151,6 +236,8 @@ class IconSettings(QWidget):
         self.folder.setText(str(path))
 
     def finish(self, saved_folder=None):
+        if saved_folder is None and self.game.manual and self.game.busy:
+            self.game.cancelled.set()
         if self.pending and saved_folder and Path(saved_folder) == Path(self.pending.path()):
             self.pending.setAutoRemove(False)
         self.pending = None

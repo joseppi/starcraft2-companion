@@ -33,6 +33,36 @@ def _lane_distance(point, base, resource):
     return dist(point, (base[0] + t * dx, base[1] + t * dy))
 
 
+def tower_sites(site, bases, minerals, geysers):
+    """Local 2x2 alternatives for a replay defense deliberately inside a mineral line."""
+    # A tech building normally avoids the entire mineral line. For a tower, keep
+    # every previously clear mining lane clear, including those of adjacent bases.
+    lanes = [
+        (base, resource)
+        for base in bases
+        for resource in (*minerals, *geysers)
+        if dist(base, resource) < 12 and _lane_distance(site, base, resource) >= 2.5
+    ]
+
+    def clear(x, y):
+        # Half the tower footprint plus half the occupied footprint on each axis.
+        if any(abs(x - bx) < 3.5 and abs(y - by) < 3.5 for bx, by in bases):
+            return False
+        if any(abs(x - mx) < 2 and abs(y - my) < 1.5 for mx, my in minerals):
+            return False
+        if any(abs(x - gx) < 2.5 and abs(y - gy) < 2.5 for gx, gy in geysers):
+            return False
+        return all(_lane_distance((x, y), b, r) >= 2.5 for b, r in lanes)
+
+    points = [
+        (site[0] + dx, site[1] + dy)
+        for dx in range(-3, 4)
+        for dy in range(-3, 4)
+        if 0 < dx * dx + dy * dy <= 9 and clear(site[0] + dx, site[1] + dy)
+    ]
+    return sorted(points, key=lambda p: dist(site, p))
+
+
 def candidate_sites(base, center, preferred, resources, reserved):
     """Prefer the replay site, then the open side of this base. Keep mining lanes free."""
     near = [p for p in resources if dist(base, p) < 12]

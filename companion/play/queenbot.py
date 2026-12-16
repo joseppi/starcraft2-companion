@@ -43,7 +43,12 @@ class QueenMatch:
     """The pilot has one verified Zerg opening and map, independent of ladder settings."""
 
     use_hotkeys: bool = True
+    human: str = "Terran"
     arena = ARENA
+
+    def __post_init__(self):
+        if self.human not in client.RACES or type(self.use_hotkeys) is not bool:
+            raise ValueError("Invalid human race or controls.")
 
 
 def installed():
@@ -66,16 +71,24 @@ def local_ports():
     ports = []
     with ExitStack() as stack:
         for index in range(6):
-            for _ in range(32):
-                tcp = stack.enter_context(socket.socket())
-                tcp.bind((HOST, 0))
-                if index >= 2:
-                    udp = stack.enter_context(socket.socket(type=socket.SOCK_DGRAM))
+            for attempt in range(32):
+                # Windows can allocate a long sequence of TCP ports that
+                # are unavailable for UDP. Alternate which protocol asks
+                # the OS to choose, holding only the successful pairs.
+                with ExitStack() as candidate:
+                    tcp = candidate.enter_context(socket.socket())
                     try:
-                        udp.bind(tcp.getsockname())
+                        if index < 2:
+                            tcp.bind((HOST, 0))
+                        else:
+                            udp = candidate.enter_context(socket.socket(type=socket.SOCK_DGRAM))
+                            first, second = (udp, tcp) if attempt % 2 else (tcp, udp)
+                            first.bind((HOST, 0))
+                            second.bind(first.getsockname())
                     except OSError:
                         continue
-                ports.append(tcp.getsockname()[1])
+                    ports.append(tcp.getsockname()[1])
+                    stack.enter_context(candidate.pop_all())
                 break
             else:
                 raise RuntimeError("Could not reserve local practice ports.")
@@ -108,45 +121,45 @@ class Minimized:
             user.ShowWindowAsync(hwnd, 6 if hwnd == user.GetForegroundWindow() else 7)
 
 
-def join(game, race, ports):
+def join(game, race, ports, *, controller):
     options = {
         "raw": True,
-        "score": race == common.Zerg,
+        "score": controller,
         "raw_affects_selection": False,
         "show_cloaked": False,
         "show_burrowed_shadows": False,
         "show_placeholders": False,
     }
-    if race == common.Zerg:
+    if controller:
         tiny = {"x": 1, "y": 1}
         options["feature_layer"] = {"resolution": tiny, "minimap_resolution": tiny}
     game.player = game.request(
         "join_game",
-        player_name="QueenBot" if race == common.Zerg else "Terran",
-        race=race,
+        player_name="QueenBot" if controller else race,
+        race=client.RACES[race],
         options=options,
         server_ports={"game_port": ports[2], "base_port": ports[3]},
         client_ports=[{"game_port": ports[4], "base_port": ports[5]}],
     ).player_id
 
 
-def verify(player, bot):
+def verify(player, bot, human="Terran"):
     if (
         player.child.pid == bot.child.pid
         or not player.player
         or not bot.player
         or player.player == bot.player
     ):
-        raise RuntimeError("Expected distinct Terran and QueenBot participants.")
+        raise RuntimeError("Expected distinct human and Companion Bot participants.")
     for game in (player, bot):
         info = game.request("game_info")
-        slots = {p.player_id: (p.type, p.race_requested or p.race_actual) for p in info.player_info}
+        slots = client.participants(info)
         if (
             game.status != sc.in_game
             or len(info.player_info) != 2
             or slots
             != {
-                player.player: (sc.Participant, common.Terran),
+                player.player: (sc.Participant, client.RACES[human]),
                 bot.player: (sc.Participant, common.Zerg),
             }
             or "kingsejongstation" not in "".join(info.map_name.casefold().split())
@@ -156,7 +169,7 @@ def verify(player, bot):
     player.check_keys()
 
 
-def start(player, bot, data, ports, pool):
+def start(player, bot, data, ports, pool, human="Terran"):
     with player.profile() as player.expected_keys:
         player.request(
             "create_game",
@@ -165,10 +178,10 @@ def start(player, bot, data, ports, pool):
             disable_fog=False,
             realtime=True,
         )
-        other = pool.submit(join, bot, common.Zerg, ports)
-        join(player, common.Terran, ports)
+        other = pool.submit(join, bot, "Zerg", ports, controller=True)
+        join(player, human, ports, controller=False)
         other.result()
-    verify(player, bot)
+    verify(player, bot, human)
 
 
 def relay(bot, process):
@@ -257,7 +270,7 @@ def session(spec, folder, progress, cancelled):
             progress("Starting SC2")
             player = games.enter_context(client.open_client(exe, folder, ports[1], spec, done))
             progress("Loading map")
-            start(player, bot, data, ports, pool)
+            start(player, bot, data, ports, pool, spec.human)
             serving = pool.submit(relay, bot, process)
 
             def monitor():

@@ -1,11 +1,14 @@
 import math
+from functools import lru_cache
 from pathlib import Path
 
+from PIL import Image
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap, QPolygonF, QTransform
 from PySide6.QtWidgets import QWidget
 
 from .artwork import default_icon
+from .cue_highlights import CueHighlights, draw_badges, draw_cursor, draw_icon
 from .model import STRUCTURES, groups, layout, precise, stamp
 from .planning.catalog import timeline_goals
 from .planning.spec import CC, MOVES, UNITS
@@ -65,12 +68,23 @@ def trim(image):
     )
 
 
+@lru_cache(maxsize=40)
+def enlarged_icon(width, height, rgba):
+    """Keep one 4× copy per distinct icon, prepared outside the animation loop."""
+    source = Image.frombytes("RGBA", (width, height), rgba)
+    # Pillow resamples RGBA in premultiplied space, keeping invisible colors out of the edges.
+    large = source.resize((width * 4, height * 4), Image.Resampling.LANCZOS)
+    image = QImage(large.tobytes(), *large.size, QImage.Format_RGBA8888)
+    return image.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+
+
 class Pack:
-    def __init__(self, folder):
+    def __init__(self, folder, *, upscale=False):
         self.folder = folder
         self.missing = []
         self.custom = set()
         self.images = {}
+        self.large = {}
         self.armies = {}
         variants = {}
         if folder:
@@ -106,6 +120,11 @@ class Pack:
                                 break
             if not image.isNull():
                 self.custom.add(name)
+                if upscale and max(image.width(), image.height()) <= 76:
+                    rgba = image.convertToFormat(QImage.Format_RGBA8888)
+                    self.large[name] = enlarged_icon(
+                        rgba.width(), rgba.height(), bytes(rgba.constBits())
+                    )
             elif name == "Hellbat" and "Hellion" in self.custom:
                 # The Terran Hotkeys grid has one button for both modes.
                 image = self.images["Hellion"]
@@ -114,6 +133,12 @@ class Pack:
                     self.missing.append(name)
                 image = default_icon(name)
             self.images[name] = image
+
+    def display_image(self, name, pixels):
+        image = self.images[name]
+        if pixels > max(image.width(), image.height()):
+            return self.large.get(name, image)
+        return image
 
     def warning(self, build=None):
         needed = {c.structure for c in build.visible} if build else set(STRUCTURES)
@@ -160,6 +185,7 @@ class Timeline(QWidget):
         self.ruler = False
         self.clusters = {}
         self.expansions = {}
+        self.highlights = CueHighlights()
         self.rows = 2
         self.show_end = not overlay
         self.drag_axis = None
@@ -193,6 +219,7 @@ class Timeline(QWidget):
             self.setCursor(Qt.SizeHorCursor)
 
     def load(self, build, pack, settings):
+        self.highlights = CueHighlights()
         self.drag_axis = None
         self.pan = None
         self.related_cue = None
@@ -360,21 +387,28 @@ class Timeline(QWidget):
             .scale(scale, scale)
         )
 
-    def sprites(self):
+    def sprites(self, focus=None):
         if self.t >= self.cutoff and not self.show_end:
             return
         width = self.track_width
         head, speed = self.axis()
         lane_height = self.track_height / self.rows
+        pixel_scale = self.devicePixelRatioF() * self.transform().m11()
         for offset, lane, size, cue in self.plan:
             if self.fit:
                 size = min(size, lane_height - 8)
             x = head + (cue.at - self.t) * speed if self.fit else head + offset - self.t * speed
+            if self.overlay and cue is focus:
+                # Keep the next cue in sight across a long gap. It joins the
+                # moving strip at its actual position as soon as it fits.
+                x = min(x, width - size - 5)
             if x >= width:
+                if focus is not None and cue.at < focus.at:
+                    continue
                 break
             if x + size <= 0:
                 continue
-            image = self.pack.images[cue.structure]
+            image = self.pack.display_image(cue.structure, size * pixel_scale)
             ratio = size / max(image.width(), image.height())
             w, h = image.width() * ratio, image.height() * ratio
             if x + w > 0:
@@ -486,6 +520,19 @@ class Timeline(QWidget):
         p.drawText(badge, Qt.AlignCenter, text)
         p.restore()
 
+    def next_cue(self):
+        head, speed = self.axis()
+        for offset, _, size, cue in self.plan:
+            if self.highlights.done(cue, self.t):
+                continue
+            x = head + offset - self.t * speed
+            # Follow an outstanding cue until its last visible pixel, including
+            # narrow artwork. A skipped cue must not lock the entire opening.
+            image = self.pack.images[cue.structure]
+            if x + size * image.width() / max(image.width(), image.height()) > 0:
+                return cue
+        return None
+
     def paintEvent(self, event):
         p = QPainter(self)
         try:
@@ -518,13 +565,20 @@ class Timeline(QWidget):
             ticks = [head + speed * (t - self.t) for t in self.unit_times]
             for x in ticks:
                 p.fillRect(QRectF(x - 1, 0, 2, height), QColor(100, 230, 209, 98))
-            for cue, rect, image in self.sprites():
+            focus = self.next_cue() if self.overlay else None
+            if self.overlay:
+                draw_cursor(p, head, height)
+            sprites = list(self.sprites(focus)) if self.overlay else self.sprites()
+            for cue, rect, image in sprites:
                 related = cue is self.related_cue
                 if self.related_cue is not None and not related:
                     related = any(c is self.related_cue for c in self.clusters.get(id(cue), ()))
                 if related:
                     p.fillRect(rect, QColor(100, 230, 209, 55))
-                if number := self.expansions.get(id(cue)):
+                if self.overlay:
+                    state = self.highlights.state(cue, self.t, focus)
+                    draw_icon(p, rect, image, state, cue is focus)
+                elif number := self.expansions.get(id(cue)):
                     self.draw_expansion(p, rect, image, number, cue is self.hovered)
                 else:
                     p.drawImage(rect, image)
@@ -541,14 +595,21 @@ class Timeline(QWidget):
                     p.setFont(font)
                     text = f"×{len(members)}"
                     size = p.fontMetrics().horizontalAdvance(text) + 7
-                    badge = QRectF(rect.right() - size, max(0, rect.top() - 5), size, 17)
+                    if self.overlay:
+                        # The top edge carries timing and the lower right carries the check.
+                        badge = QRectF(rect.left(), rect.bottom() - 17, size, 17)
+                    else:
+                        badge = QRectF(rect.right() - size, max(0, rect.top() - 5), size, 17)
                     p.setBrush(QColor("#69e3cb"))
                     p.setPen(Qt.NoPen)
                     p.drawRoundedRect(badge, 5, 5)
                     p.setPen(QColor("#06201e"))
                     p.drawText(badge, Qt.AlignCenter, text)
                     p.restore()
-            p.fillRect(QRectF(head - 1, 0, 2, height), QColor(255, 255, 255, 179))
+            if not self.overlay:
+                p.fillRect(QRectF(head - 1, 0, 2, height), QColor(255, 255, 255, 179))
+            else:
+                draw_badges(p, sprites, self.highlights, focus, self.t, width, height / self.rows)
             for x in ticks:
                 p.fillRect(QRectF(x - 3, 0, 6, 10), QColor("#69e3cb"))
             for goal, color in markers:

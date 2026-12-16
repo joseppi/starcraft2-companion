@@ -43,10 +43,12 @@ On first run, the bundled **Discovery catalogue** populates 1,169 openings after
 | `overlay-preview.jpg` or `overlay-preview.png` | Optional personal gameplay still for desktop placement tests |
 | `loading-preview.jpg` or `loading-preview.png` | Optional personal loading screen for Settings → Customize loading screen |
 | `Terran-icons-…/` | Local PNG crops from a Hotkeys screenshot. SQLite stores the selected folder path. |
+| `SC2-icons-98745/`, `icons.ini` | Verified game textures, decoded PNGs and the download and upscaling preferences. Keep all downloaded artwork outside Git and release artifacts. |
 | `updates.ini` | Automatic-check preference, last attempt and cached release information |
 | `discover/files/` | Verified tournament files downloaded on request |
 | `discover/catalog.sqlite` | Searchable event summaries and timelines |
 | `backups/` | SQLite snapshots created before upgrading existing schemas |
+| `map-previews/` | Locally rendered map PNGs and a replay-to-map checksum index |
 | `api.token`, `api.port`, `instance.lock` | Windows account-protected local credential, running server port and process lock |
 
 All rows except the first live under `%LOCALAPPDATA%\SC2 Companion`. To test with another profile, set `SC2_COMPANION_HOME` to an absolute, writable folder outside the application. Each profile has an independent lock. Do not share that folder or put it under version control.
@@ -56,15 +58,19 @@ All rows except the first live under `%LOCALAPPDATA%\SC2 Companion`. To test wit
 | Action | Data flow |
 | --- | --- |
 | Manual practice or review | Local models, icons and clock |
+| Missing game icons at launch or manual check | [Download only pinned byte ranges](../companion/sc2_icons.py) from Blizzard’s HTTPS CDN. Verify SHA-256 before decoding. Refresh bypasses the cache. No game installation, account or replay is sent. |
 | Import Hotkeys icons | [Read the chosen image locally](../companion/hotkey_icons.py). [Settings](../companion/icon_settings.py) keeps the preview folder on Apply and removes it on Cancel. |
 | Import a replay | Read the file locally and store the selected build on save |
-| Import a Spawning Tool page | Fetch a supported public URL and parse the timed table locally |
+| Hover over a Library or Discover card | Read cached terrain or request a missing map by SHA-256 from Blizzard’s HTTPS depot. Only the map identifier is sent. |
+| Import a Spawning Tool page | Reuse up to 16 parsed results in memory within five-minute intervals. Otherwise fetch a supported public URL and parse the timed table locally. |
 | Get replays | Download selected files from the configured event source and verify their digests before parsing |
 | Check for updates | GET public release metadata for this repository on GitHub, with the application version in the user agent |
 | Download update | Open a validated GitHub release page in the user's browser |
 
 The app sends no player library, replay bytes, match results or telemetry to a backend.
 A remote service still sees an ordinary request from your network.
+
+The [timeline](../companion/timeline.py) prepares 4× copies of downloaded game icons in memory with Pillow's Lanczos filter. It uses the larger copy only when the rendered size in physical pixels exceeds the trimmed source. The cache key includes the source pixels so repairs take effect without restarting. Personal PNGs, Hotkeys imports and bundled artwork retain their original rendering.
 [Replay processing](replays.md) describes the event sources, filters and timing limits.
 
 ## Match selection
@@ -81,7 +87,7 @@ Application versions and database versions are independent. Each SQLite file rec
 
 A failed step leaves the previous schema and data intact. A newer schema blocks startup before either file is upgraded. Discover upgrades its own catalogue when opened. Its second migration recalculates search and card information while preserving the original replay timelines and IDs. Legacy event JSON files remain available after import.
 
-Library v3 and catalog v6 reserve producer rows in existing replay tracks. New imports retain creator tags while decoding each game and store chronological completions, deaths, upgrades, flights and add-on changes against the physical producer. The preview first uses matching embedded data or the reviewed recordings. An older tournament entry can recover its rows in memory on a worker thread from a hash-verified local game. A stale response is ignored when the selection changes. Opening a preview never triggers a network request.
+Library v3 and catalog v6 reserve producer rows in existing replay tracks. New imports retain creator tags while decoding each game and store chronological completions, deaths, upgrades, flights and add-on changes against the physical producer. The preview first uses matching embedded data or the reviewed recordings. An older tournament entry can recover its rows in memory on a worker thread from a hash-verified local game. A stale response is ignored when the selection changes. Opening the production timeline never triggers a network request.
 
 **Settings → App & updates** offers any missing [starter openings](../companion/starters.json) on both new and existing profiles. Applying the change inserts those openings and the new preferences together. The existing selection and armed opening are preserved. An empty library selects the first new opening and leaves automatic practice off.
 

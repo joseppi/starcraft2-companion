@@ -16,26 +16,38 @@ Choose a checklist step marked **↗** to see a gold ball guide you to the next 
 
 **Find One-Base Tank Drop** searches Discovery for a historical opening. Follow the ball to the card, then **Add to Library**. The ball points to **Use this Build Order** in Library. Your active opening stays unchanged until you click that button. Choose **Use One-Base Tank Drop** in the checklist to see the cue again.
 
-Put Tank Drop first in each matchup under **Game Plan → All maps**. The final first-match goal uses a regular SC2 match with the strip visible. Private **Play** uses the ByuN opening and hides the checklist during the session.
+Put Tank Drop first in each matchup under **Game Plan → All maps**. The final first-match goal uses a regular SC2 match with the strip visible. Private **Play** uses its own opening selection and hides the checklist during the session.
 
 ## Play against the AI
 
-The private Windows build includes **Play** beside **Game Plan**. It uses the installed StarCraft II client (build 98745) and an existing local map. It always starts you as Terran with ByuN’s 2-1-1. Your Library selection and Game Plan stay unchanged.
+The private Windows build includes **Play** beside **Game Plan**. It uses the installed StarCraft II client (build 98745) and a local map. Choose a Terran, Protoss or Zerg opening. Click a ticket or drag it to **Your opening** in **Custom Match**. Play uses that opening for your timeline, overlay and timing comparisons. Your saved Library selection and Game Plan stay unchanged.
 
-1. Close SC2 and choose **Play**. Select a cached ladder map, the computer’s race and a difficulty from Very Easy to Very Hard. If the map is missing, open it in SC2 once, close SC2 and click **Check again**.
+1. Close SC2 and choose **Play → Custom Match → Built-in AI**. Select a cached ladder map, the computer’s race and a difficulty from Very Easy to Very Hard. If the map is missing, open it in SC2 once, close SC2 and click **Check again**.
 2. **Use my hotkeys** starts on when Play finds a single compatible active SC2 profile. Play shows its name and uses a temporary copy at launch and restart. Your original stays unchanged. Turn the switch off to use offline controls for this session. If the profile is unavailable or ambiguous, Play uses SC2’s offline controls and leaves existing files alone.
-3. Click **Start match**. You control the game with normal fog at Faster speed. Companion shows the build timeline while the practice game has focus. The overlay toggle and **Ctrl+Alt+F10** control its visibility.
-4. **Alt+Tab** back to Play to see your resources, worker count and the first observed starts of your Supply Depot, Barracks and Refinery. Choose **Return to game**, **Restart match** for a fresh attempt, or **End practice** to close the practice client. Display changes made in this session won’t be saved.
+3. Click **Start practice**. You control the game with normal fog at Faster speed. Companion shows the build timeline while the practice game has focus. The overlay toggle and **Ctrl+Alt+F10** control its visibility.
+4. **Alt+Tab** back to Play to compare observed starts with your chosen opening. Choose **Return to game**, **Restart match** for a fresh attempt, or **End practice** to close the practice client. Display changes made in this session won’t be saved.
 
-With the optional [QueenBot pilot](queenbot.md) installed, choose **Play → QueenBot → Play QueenBot**. The map and Zerg opening are fixed for this opponent. **Built-in AI** restores your previous map, race and difficulty. Both modes use real time, normal fog and your saved SC2 display settings. To play borderless, choose **Windowed (Fullscreen)** in SC2 before starting practice.
+With the optional bot runtime, choose **Companion Bot** to [practice against a recorded opening](replay-opponents.md). In **Custom Match**, choose openings independently. The selected map determines whether Play uses original or [adaptive placement](replay-opponents.md#practice-on-another-map). Dark’s [original QueenBot preset](queenbot.md) requires King Sejong Station LE. Switching back to **Built-in AI** restores your previous map, race and difficulty.
 
-QueenBot uses a second SC2 client. Play keeps that window minimized and directs **Return to game** to Terran. **Restart match** closes both clients and starts a fresh opponent, so expect a loading screen. **End practice** closes both clients and the bot.
+**From Replay** keeps the original map. Search for a game or open a local `.SC2Replay`, then choose either player. Companion Bot takes the other side. **Customize matchup** transfers both openings and their roles into Custom Match. You can change the opponent’s **Opening** duration independently of the unit counts shown on the tickets.
 
-Play uses the local SC2 API only for a match it launches. You control Terran. Only QueenBot can send commands to the Zerg participant. Play needs no LLM and never attaches to an existing game. During practice, only Play can show an in-game overlay. The normal timing strip, loading picker and automatic reminders stay hidden even if you have another Companion profile open. Turning off the Play overlay keeps the game clear. Your normal settings take effect again when practice ends.
+Both modes use real time, normal fog and your saved SC2 display settings. To play borderless, choose **Windowed (Fullscreen)** in SC2 before starting practice.
 
-If SC2 closes during startup, check that your monitor is connected and awake. Open SC2 normally to check the display and any pending game updates, then close it and retry **Start match**.
+Check map compatibility separately from **Experimental** or **Verified** status. **Needs retest** preserves the previous result when the bot or its dependencies change. Hover for the recorded move or milestone and the largest individual step difference. **Verified** requires a matching local game on this controller.
+
+Companion Bot uses a second SC2 client. Play keeps that window minimized and directs **Return to game** to your player window. **Restart match** closes both clients and starts a fresh opponent, so expect a loading screen. **End practice** closes both clients and the bot.
+
+Play uses the local SC2 API only for a match it launches. Only the opponent’s connection can send bot commands. Play needs no LLM and never attaches to an existing game. During practice, only Play can show an in-game overlay. The normal timing strip, loading picker and automatic reminders stay hidden even if you have another Companion profile open. Turning off the Play overlay keeps the game clear. Your normal settings take effect again when practice ends.
+
+If SC2 closes during startup, check that your monitor is connected and awake. Open SC2 normally to check the display and any pending game updates, then close it and retry **Start practice**.
 
 ## Overlay and automatic practice
+
+Both strips outline the next action. Green **READY** appears five game seconds before the target. Amber **NOW** marks the moment to start. The green line marks the current game time. In multiplayer, focus advances on schedule. **NOW** stays on the previous icon for one second, then a blue check marks it as passed. The multiplayer clock cannot verify construction, so this strip never shows a delay.
+
+In **Play**, a tracked step stays marked **NOW** until construction starts or the icon scrolls off. If you're late, a timer counts up above the icon. Starting construction freezes the delay and adds a blue check. **+0.8s** means eight tenths of a second late against your opening. Early and on-time starts get no number. Actions without a reliable game signal follow the schedule. Use **Alt+Tab** to compare the observed starts in Play, including early results. Restarting clears the attempt.
+
+Play compares game loops before rounding. The first observation of construction can trail the actual start by a polling interval, typically around 0.1 seconds. Each observed foundation counts in order, even if construction is later cancelled. Buildings already complete when first seen and extra buildings without a replay target get no timing score.
 
 **Before your first match**, open **Settings → Customization → In-game overlay** and choose **Customize in-game overlay**. The timing strip and loading picker previews use the bundled ByuN opening, even with an empty Library. Settings stays above the moving ByuN sample, which starts at 2:03 and plays for 20 seconds. Selecting a layer keeps the desktop test running while you arrange it.
 
@@ -113,7 +125,16 @@ Screen changes and a stopped clock are separate signals. If opening Options leav
 
 ## Offline icons and personal PNGs
 
-Every Windows ZIP includes original 512×512 PNGs in the `icons` folder next to the executable. The app can also draw them from its built-in designs if a file is missing. It never needs a connection or a StarCraft II installation to load icons.
+The Windows ZIP includes original 512×512 PNGs for offline use. At launch, if no usable personal pack is selected, Companion looks for cached game icons and downloads missing files from Blizzard in the background. The first download uses about 82 KiB of image data for 17 structures and 18 units. These are native 76×76 textures. Practice works during the download and offline. Research keeps its built-in labels unless you supply artwork.
+
+In **Settings → Icons**, hover over a tile to see a larger preview. Click **Apply** to use your selection. **Cancel** leaves any completed downloads cached.
+
+- **Download or repair** checks the cache. Companion can rebuild a damaged PNG offline from its verified game texture. It requests missing or corrupt source files from Blizzard.
+- **Refresh all** requests all 35 textures again for the supported SC2 build.
+- **Upscale game icons 4×** smooths enlarged timeline and overlay icons on this PC. Toggle it to compare the preview. Small icons and the original files stay unchanged. Upscaling runs offline without a model and cannot recover missing detail.
+- Turn off **Download at launch** for manual downloads only. **Use built-in** switches to the bundled artwork and turns off automatic icon downloads.
+
+**Settings → App & updates → Check for updates** checks for a newer Companion release. This is separate from refreshing icons.
 
 ### Use one Terran screenshot
 
@@ -127,7 +148,7 @@ Companion saves only the cropped PNGs in a new `Terran-icons-…` folder under *
 
 ### Use a PNG folder
 
-Select **Settings → Icons → Browse…**, choose your folder and click **Apply**. The app uses your files first and fills gaps with its own artwork. A dedicated `hellbat.png` takes priority over `hellion.png`. Clear the folder field and click **Apply** to use only the bundled artwork.
+Select **Settings → Icons → Browse…**, choose your folder and click **Apply**. The app uses your files first and fills gaps with its own artwork. A dedicated `hellbat.png` takes priority over `hellion.png`.
 
 Keep personal files in `%LOCALAPPDATA%\SC2 Companion\icons` so they survive updates. If you set `SC2_COMPANION_HOME`, use the `icons` subfolder there instead. The app detects this folder on first launch or if your selected folder becomes unavailable. On an existing profile, you can select the folder in **Settings**. Only share artwork you have permission to distribute.
 

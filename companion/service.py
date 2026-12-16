@@ -302,6 +302,17 @@ class Service:
                 self.clock = Clock()
             self.revision += 1
 
+    def named_openings(self, name, player, *, exclude=None):
+        """A missing player cannot distinguish two otherwise identical titles."""
+        with self.lock:
+            return {
+                key: build
+                for key, build in self.builds.items()
+                if key != exclude
+                and build.name.strip().casefold() == name.strip().casefold()
+                and not (player and build.player and player != build.player)
+            }
+
     def save(self, b, i=None, activate=False, select_saved=True, expected=None):
         # Review edits a mutable draft. Validate and detach it before persistence.
         b = Build.model_validate(b.model_dump())
@@ -320,6 +331,12 @@ class Service:
         with self.lock:
             if expected is not None and self.get(i) is not expected:
                 raise ValueError("This opening changed during review. Reopen it before replacing.")
+            if (
+                i is not None
+                and self.get(i).name.strip().casefold() != b.name.strip().casefold()
+                and self.named_openings(b.name, b.player, exclude=i)
+            ):
+                raise ValueError("Another opening uses this name. Choose a different name.")
             if not b.visible:
                 raise ValueError("Include at least one action before cutoff.")
             layout(b, self.settings.speed)
@@ -329,7 +346,6 @@ class Service:
                         library.insert().values(data=b.model_dump_json())
                     ).inserted_primary_key[0]
                 else:
-                    self.get(i)
                     conn.execute(
                         library.update().where(library.c.id == i).values(data=b.model_dump_json())
                     )

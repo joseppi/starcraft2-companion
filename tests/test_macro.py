@@ -132,7 +132,7 @@ def test_settings_preview(host, service, app, monkeypatch, width):
     d = Preferences(host)
     d.show()
     app.processEvents()
-    assert d.tabs.count() == 5 and d.pages.count() == 3
+    assert d.tabs.count() == 5 and d.pages.count() == 4
     assert d.tabs.tabText(d.tabs.indexOf(d.guide_page)) == "Getting Started"
     d.test.click()
     d.sections.setCurrentRow(1)

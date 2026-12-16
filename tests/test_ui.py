@@ -5,6 +5,7 @@ import pytest
 from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QScreen
 
+from companion.app import unsaved
 from companion.dialogs import ImportDialog, Preferences, Review
 from companion.imports import paste
 from companion.model import Settings, layout, seed
@@ -75,20 +76,27 @@ def test_pixels(app, tmp_path):
         and w.windowFlags() & Qt.WindowDoesNotAcceptFocus
     )
     assert w.testAttribute(Qt.WA_ShowWithoutActivating)
-    for t in (60, 30, 20, 100, 60):
+    for t in (60, 30, 20, 54, 55, 100, 61):
         w.seek(t)
         pix = w.grab().toImage()
+        assert pix.pixelColor(204, 1) == QColor("#63ee99")
         if t == 60:
-            assert pix.pixelColor(205, 105).red() == 255
-            assert pix.pixelColor(202, 105).red() < 10
-            assert 170 <= pix.pixelColor(204, 105).green() <= 185
-            assert pix.pixelColor(204, 1).alpha() > 200
-        elif t == 30:
-            assert pix.pixelColor(407, 105).red() == 255
-        elif t == 20:
+            assert pix.pixelColor(202, 105) == QColor("#ffca77")
+            assert pix.pixelColor(214, 105).red() == 255
+        elif t == 61:
+            assert 130 < pix.pixelColor(205, 105).red() < 180
+            assert pix.pixelColor(250, 133) == QColor("#80b9e6")
+        elif t in (20, 30):
+            # Keep the entire next icon in view, even before it enters the strip.
+            assert 190 < pix.pixelColor(362, 105).red() < 230
             assert pix.pixelColor(407, 105).red() < 10
+        elif t == 54:
+            assert pix.pixelColor(256, 133).red() < 230
+        elif t == 55:
+            assert pix.pixelColor(232, 105) == QColor("#63ee99")
+            assert pix.pixelColor(256, 133).red() == 255
         else:
-            assert pix.pixelColor(0, 105).red() == 255
+            assert 130 < pix.pixelColor(0, 105).red() < 180
     w.seek(300)
     assert w.grab().toImage().pixelColor(204, 105).alpha() == 0
 
@@ -258,6 +266,40 @@ def test_first_run_layout(app, service, monkeypatch, area, expected, sidebar):
         w.shutdown()
         w.close()
         w.deleteLater()
+
+
+def test_desktop_text_size(window, service, app):
+    dlg = Preferences(window)
+    assert dlg.text_size.currentData() == 100
+    assert not unsaved(dlg)
+    dlg.text_size.setCurrentIndex(dlg.text_size.findData(120))
+    assert unsaved(dlg)
+    dlg.reject()
+    assert window.settings.font().pixelSize() == 14
+
+    dlg = Preferences(window)
+    assert dlg.text_size.currentData() == 100
+    dlg.text_size.setCurrentIndex(dlg.text_size.findData(120))
+    dlg.apply()
+    app.processEvents()
+    assert window.settings.font().pixelSize() == 17
+    assert window.list.visualItemRect(window.list.item(0)).height() == 115
+    assert service.settings.scale == service.settings.macro_layout.scale == 1
+
+    restored = Window(service, False)
+    try:
+        restored.show()
+        app.processEvents()
+        assert restored.settings.font().pixelSize() == 17
+        dlg = Preferences(restored)
+        assert dlg.text_size.currentData() == 120
+        dlg.defaults()
+        dlg.apply()
+        assert restored.settings.font().pixelSize() == 14
+    finally:
+        restored.shutdown()
+        restored.close()
+        restored.deleteLater()
 
 
 def test_settings(window, service):

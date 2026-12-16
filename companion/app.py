@@ -29,6 +29,7 @@ from .model import BYUN, Build, stamp
 from .replay_store import CATALOG_MIGRATIONS, ReplayStore
 from .service import LIBRARY_MIGRATIONS, Service
 from .session import Poller
+from .timeline import enlarged_icon
 from .window import Window
 
 
@@ -66,7 +67,10 @@ def unsaved(dialog):
             return (
                 dialog.read_settings() != dialog.host.service.settings
                 or dialog.placement_changed()
+                or dialog.text_size.currentData() != dialog.original_text_size
                 or dialog.auto_updates.isChecked() != dialog.host.updates.automatic
+                or dialog.icon_page.automatic.isChecked() != dialog.host.game_icons.automatic
+                or dialog.icon_page.upscale.isChecked() != dialog.host.game_icons.upscale
                 or dialog.menu_test.isChecked() != dialog.was_enabled
                 or dialog.add_starters.isChecked()
                 or dialog.show_guide.isChecked() != dialog.host.guide.enabled
@@ -207,6 +211,35 @@ def icon_folder():
         return ""
 
 
+def smoke_overlay_timing(window, reference, output):
+    """Exercise the packaged strip in both modes without launching StarCraft."""
+    from .play.hud import PracticeHud
+    from .play.telemetry import Sample
+
+    strip = window.overlay
+    strip.seek(12)
+    depot = strip.next_cue()
+    assert depot.structure == "Supply Depot"
+    assert strip.highlights.state(depot, strip.t, depot) == "ready"
+    strip.seek(18)
+    assert strip.next_cue().structure == "Barracks"
+    assert strip.highlights.delay(depot, None) is None
+
+    hud = PracticeHud(window, reference)
+    hud.begin(None)
+    try:
+        sample = Sample(400, 110, 0, 14, 15, 14, ())
+        hud.update(sample, 0)
+        strip.resize(816, 300)
+        strip.seek(sample.seconds)
+        depot = strip.next_cue()
+        assert depot.structure == "Supply Depot"
+        assert strip.highlights.delay(depot, depot) == "+0.8s"
+        assert strip.grab().save(str(output / "overlay-practice.png"))
+    finally:
+        hud.reset()
+
+
 def smoke(app, window, api, token, output):
     output.mkdir(exist_ok=True, parents=True)
     # Rendering the desktop can outlast the API's one-second keep-alive on Windows.
@@ -224,6 +257,10 @@ def smoke(app, window, api, token, output):
         if not os.getenv("SC2_SMOKE_DISCOVER"):
             assert ReplayStore(window.service.folder / "discover").page().total == 1169
         assert not window.updates.busy
+        assert not window.game_icons.busy
+        # Exercise the frozen Pillow runtime without downloading any game artwork.
+        sample = enlarged_icon(2, 1, bytes.fromhex("ff0000ff 00000000"))
+        assert sample.width() == 8 and sample.height() == 4 and sample.hasAlphaChannel()
         reference = window.service.get(1)
         if os.getenv("SC2_SMOKE_ICONS") == "1":
             assert not window.pack.warning(reference), "Missing reference icons"
@@ -424,6 +461,7 @@ def smoke(app, window, api, token, output):
             assert window.overlay.grab().save(str(output / (name + ".png")))
         window.control("toggle")
         assert client.get("/session").json()["status"] == "Paused"
+        smoke_overlay_timing(window, reference, output)
         if not dataset:
             window.control("auto")
             window.show()
@@ -441,6 +479,12 @@ def smoke(app, window, api, token, output):
             assert window.service.presets.entries(ALL_MAPS, DEFAULT) == [window.service.selected, 1]
             app.processEvents()
             maps.finish_transfer()
+            # Play loads lazily. The portable app excludes the private bot tooling.
+            window.show_play()
+            assert window.play.builtin.isChecked()
+            window.play.replays.click()
+            assert window.play.replays.isChecked() and not window.play.start_button.isEnabled()
+            assert not window.play.busy
             window.hide()
     (output / "result.txt").write_text("PASS")
 
@@ -497,6 +541,7 @@ def run(app, folder, output=None):
         app.installEventFilter(shortcut)
         window.show()
         QTimer.singleShot(0, window.updates.check)
+        QTimer.singleShot(0, window.game_icons.check)
         if len(sys.argv) == 4 and sys.argv[1] == "--resume":
             ms = int(sys.argv[3])
             QTimer.singleShot(0, lambda: resume(window, sys.argv[2], ms))

@@ -16,15 +16,16 @@ from PySide6.QtWidgets import (
 )
 
 from . import discovery
+from .browsing.discover import RaceDiscovery
 from .dialogs import Review
 from .getting_started import TANK_NAME, GuideCue, is_tank_drop
+from .map_depot import MapCard
 from .model import DensityError, layout, precise, stamp
 from .planning.catalog import TAGS, opening
 from .planning.spec import LOOPS
 from .replay_store import PAGE_SIZE, REVIEWED, REVIEWED_NAME, SORTS, ReplayStore, patch_warning
 from .sidebar import OpeningList, OpeningTitle, SidebarSplit
-from .vod_ui import VideoControls
-from .vods import DEFAULTS
+from .vods import DEFAULTS, card_links
 from .widgets import Preview, box, button, card, combo, label, row, set_badge
 
 
@@ -92,7 +93,7 @@ class Discover(QWidget):
         self.compatible.setChecked(True)
         self.with_vod = QCheckBox("VOD")
         self.with_vod.setAccessibleName("Only games with a VOD")
-        self.with_vod.setToolTip("Show only games with a YouTube or Twitch recording.")
+        self.with_vod.setToolTip("Show only games with a timed YouTube, Twitch or Bilibili video.")
         left.addLayout(row(self.compatible, None, self.with_vod, gap=3))
         self.sort = combo(list(SORTS))
         self.sort.setAccessibleName("Sort openings by")
@@ -101,7 +102,7 @@ class Discover(QWidget):
         order = row(label("Sort by", "hint"), self.sort, self.direction, gap=6)
         order.setStretch(1, 1)
         left.addLayout(order)
-        self.list = OpeningList()
+        self.list = OpeningList(self.service.folder)
         self.list.setAccessibleName("Competitive openings")
         left.addWidget(self.list, 1)
         self.pager = QWidget()
@@ -110,7 +111,6 @@ class Discover(QWidget):
         self.position = label("", "hint")
         self.pager.setLayout(row(self.previous, None, self.position, None, self.next_page, gap=3))
         left.addWidget(self.pager)
-        left.addWidget(button("Clear filters", self.reset, "flat"))
         self.detail = QWidget()
         right = box(self.detail, gap=9)
         self.title = OpeningTitle("head", wrap=True)
@@ -122,8 +122,9 @@ class Discover(QWidget):
         self.source = short_label("hint")
         self.summary = short_label("good")
         self.evidence = short_label("hint")
-        self.vod = VideoControls(self)
-        source_row = row(self.source, self.vod.watch, self.vod.edit, gap=3)
+        self.edit_video = button("•••", lambda: self.host.edit_video(self.current), "flat")
+        self.edit_video.setStyleSheet("padding: 2px 6px; font-size: 13px;")
+        source_row = row(self.source, self.edit_video, gap=3)
         source_row.setStretch(0, 1)
         right.addLayout(source_row)
         right.addWidget(self.summary)
@@ -153,16 +154,19 @@ class Discover(QWidget):
         self.with_vod.toggled.connect(self.filter_changed)
         self.clean.toggled.connect(self.filter_changed)
         self.list.currentRowChanged.connect(self.select)
-        self.progress.connect(self.status.setText)
         self.finished.connect(self.done)
         errors = self.store.migrate(discovery.EVENTS)
         self.update_catalogs()
+        self.browse = RaceDiscovery(self, left, inside, heading, order)
+        self.progress.connect(self.browse.practice_status)
         if errors:
             self.status.setText("Download again · " + ", ".join(errors))
-        if not self.catalogs and not errors:
-            self.event_picker.setCurrentIndex(self.event_picker.findData("hsc28"))
-        else:
-            self.change_event()
+        if not self.browse.active and not self.catalogs and not errors:
+            with QSignalBlocker(self.event_picker):
+                if not self.browse.prefs.contains(self.browse.prefix + "event"):
+                    self.event_picker.setCurrentIndex(self.event_picker.findData("hsc28"))
+        self.change_event()
+        self.browse.index()
 
     def update_catalogs(self):
         self.catalogs = self.store.events()
@@ -195,6 +199,7 @@ class Discover(QWidget):
         self.change_event(0, find_tank=find_tank)
 
     def find_tank_drop(self):
+        self.browse.practice()
         if REVIEWED not in self.catalogs:
             # Existing profiles can opt into the guide without losing custom catalogs.
             self.store.install_bundled()
@@ -212,7 +217,7 @@ class Discover(QWidget):
 
     def change_event(self, index=None, *, find_tank=False):
         key = self.event_picker.currentData()
-        if self.cancel is None:
+        if self.cancel is None and not self.browse.active:
             if index is not None:
                 self.status.clear()
             self.fetch.setVisible(key in discovery.EVENTS)
@@ -222,7 +227,8 @@ class Discover(QWidget):
                     if key in self.catalogs
                     else f"Get replays · {discovery.EVENTS[key].size}"
                 )
-        self.offset = 0
+        self.offset = self.browse.offset if index is None else 0
+        self.browse.offset = 0
         self.populate(find_tank=find_tank)
 
     def filter_changed(self):
@@ -249,8 +255,9 @@ class Discover(QWidget):
             self.descending = key in ("Date", "Patch")
         self.show_direction()
         prefs = self.splitter.settings
-        prefs.setValue("discover/sort", self.sort.currentText())
-        prefs.setValue("discover/descending", self.descending)
+        if not self.browse.active:
+            prefs.setValue("discover/sort", self.sort.currentText())
+            prefs.setValue("discover/descending", self.descending)
         self.filter_changed()
         self.list.scrollToTop()
 
@@ -260,21 +267,26 @@ class Discover(QWidget):
         self.list.scrollToTop()
 
     def populate(self, *, find_tank=False):
+        self.browse.prioritize_ui()
         self.status.setVisible(bool(self.status.text()))
         key = self.event_picker.currentData()
         self.custom_vods = self.store.custom_vods()
         linked = DEFAULTS.keys() | self.custom_vods.keys() if self.with_vod.isChecked() else None
-        page = self.store.page(
-            key,
-            self.search.text(),
-            self.matchup.currentText() if self.matchup.currentIndex() else "",
-            self.strategy.currentText() if self.strategy.currentIndex() else "",
-            self.clean.isChecked(),
-            self.compatible.isChecked(),
-            self.offset,
-            sort=self.sort.currentText(),
-            descending=self.descending,
-            vod_origins=linked,
+        page = (
+            self.browse.search(linked)
+            if self.browse.active
+            else self.store.page(
+                key,
+                self.search.text(),
+                self.matchup.currentText() if self.matchup.currentIndex() else "",
+                self.strategy.currentText() if self.strategy.currentIndex() else "",
+                self.clean.isChecked(),
+                self.compatible.isChecked(),
+                self.offset,
+                sort=self.sort.currentText(),
+                descending=self.descending,
+                vod_origins=linked,
+            )
         )
         if self.offset and self.offset >= page.matches:
             self.offset = max(0, (page.matches - 1) // PAGE_SIZE * PAGE_SIZE)
@@ -293,39 +305,41 @@ class Discover(QWidget):
             for i, b in enumerate(self.rows):
                 if find_tank and b.event == REVIEWED and b.name == TANK_NAME:
                     self.guided_id = b.id
-                if not find_tank and b.id == self.current_id:
+                if not find_tank and str(b.id) == self.browse.wanted:
                     selected = i
+                if self.browse.active:
+                    self.browse.add_card(b)
+                    continue
                 event = REVIEWED_NAME if b.event == REVIEWED else discovery.EVENTS[b.event].name
                 when = stamp(b.ready / LOOPS)
-                players = (
-                    f"vs {b.opponent}"
-                    if b.name.endswith(" · " + b.player)
-                    else f"{b.player} vs {b.opponent}"
-                )
-                map_name = b.map_name.removesuffix(" LE")
-                subtitle = f"{players}   ·   {map_name}"
-                if self.sort.currentText() == "Date" and b.played:
-                    subtitle = f"{b.played[:10]}   ·   {players}   ·   {map_name}"
-                elif self.sort.currentText() == "Patch":
-                    subtitle = f"{b.version or 'Unknown patch'}   ·   {players}"
-                elif self.sort.currentText() == "Map":
-                    subtitle = f"{map_name}   ·   {players}"
-                video = self.custom_vods.get(b.origin) or DEFAULTS.get(b.origin)
+                date = b.played[:10]
+                if self.sort.currentText() == "Patch":
+                    date = b.version or "Unknown patch"
+                links = card_links(b.origin, self.custom_vods.get(b.origin))
                 self.list.add_opening(
                     self.host.pack,
                     b.name,
-                    subtitle,
+                    date,
                     f"{b.matchup}  ·  {when}",
                     b.tag,
                     b.army,
+                    links=links,
+                    map_card=MapCard(
+                        b.map_name,
+                        b.origin,
+                        event,
+                        f"{b.player} vs {b.opponent}   ·   {b.played[:10]}",
+                    ),
                     note=(
                         f"{b.player} vs {b.opponent} · {event} · {b.played} · {b.version}\n"
                         f"{b.map_name} · {b.disruption or 'No early loss flagged'}"
-                        + (f"\n{video.platform} VOD · {video.clock}" if video else "")
+                        + "".join(f"\n{link.label}" for link in links)
                     ),
                 )
             self.list.setCurrentRow(selected if self.rows else -1)
-        if self.guided_id is not None:
+        if self.browse.active:
+            self.blank.setText(self.browse.empty_message(page.total))
+        elif self.guided_id is not None:
             self.blank.setText("Select an opening to preview it.")
         elif page.total and self.compatible.isChecked() and not page.compatible:
             self.blank.setText(
@@ -352,6 +366,10 @@ class Discover(QWidget):
 
     def select(self, index):
         row_id = self.rows[index].id if index >= 0 else None
+        self.browse.remember(row_id)
+        if self.browse.active:
+            self.browse.select(index)
+            return
         if row_id != self.current_id:
             try:
                 self.current = self.store.load(row_id) if row_id is not None else None
@@ -367,7 +385,13 @@ class Discover(QWidget):
         self.blank.setVisible(not b)
         if not b:
             return
-        self.vod.select(self.rows[index].event, b, self.custom_vods.get(b.origin))
+        tip = (
+            "Edit video link"
+            if b.origin in self.custom_vods or b.origin in DEFAULTS
+            else "Add video link"
+        )
+        self.edit_video.setAccessibleName(tip)
+        self.edit_video.setToolTip(tip)
         t = b.track
         info = opening(b)
         ready = self.rows[index].ready
@@ -441,6 +465,9 @@ class Discover(QWidget):
         b = self.current
         if not b:
             return
+        if self.browse.active:
+            self.browse.save()
+            return
         existing = self.existing()
         reviewed = False
         try:
@@ -464,6 +491,7 @@ class Discover(QWidget):
         elif not existing:
             self.host.guide.complete("save")
         if not reviewed:
+            self.host.browsing.practice()
             self.host.show_library()
         guided = self.guided_id is not None and self.guided_id == self.current_id
         if guided:
@@ -475,10 +503,13 @@ class Discover(QWidget):
             self.host.show_tank_drop(self.add)
 
     def stop(self):
+        self.browse.stop()
         if self.cancel:
             self.cancel.set()
 
     def download(self):
+        if self.browse.active:
+            return
         if self.cancel:
             self.cancel.set()
             self.fetch.setEnabled(False)
@@ -521,11 +552,15 @@ class Discover(QWidget):
     def done(self, key, count, msg):
         if count:
             self.catalogs.add(key)
-            self.event_picker.setItemText(
-                self.event_picker.findData(key), discovery.EVENTS[key].name
-            )
+            if not self.browse.active:
+                self.event_picker.setItemText(
+                    self.event_picker.findData(key), discovery.EVENTS[key].name
+                )
         self.cancel = None
-        self.status.setText(msg)
+        self.browse.practice_status(msg)
         self.fetch.setEnabled(True)
         self.event_picker.setEnabled(True)
-        self.change_event()
+        if count:
+            self.browse.downloaded()
+        if not self.browse.active:
+            self.change_event()

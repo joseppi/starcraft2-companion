@@ -35,6 +35,7 @@ def test_application(app, tmp_path, monkeypatch):
         "overlay",
         "overlay-4k",
         "overlay-example",
+        "overlay-practice",
         "benchmark",
         "recall",
         "maps",

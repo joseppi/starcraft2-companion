@@ -1,5 +1,6 @@
 import math
 import re
+from functools import partial
 from threading import Thread
 from time import perf_counter as monotonic
 
@@ -29,7 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import imports
-from .geometry import WindowGeometry
+from .geometry import TEXT_SIZES, WindowGeometry, text_size
 from .getting_started import GuideSettings
 from .icon_settings import IconSettings
 from .model import (
@@ -47,10 +48,10 @@ from .model import (
 from .overlay_preview import GameplayBackdrop, pin_settings
 from .planning.spec import CC, MOVES
 from .research import RESEARCH
-from .timeline import CC_ACCENT, Pack, strip_factor
+from .timeline import CC_ACCENT, strip_factor
 from .transforms import GAME_IMAGE, clamp, fit, read_view, write_view
 from .version import VERSION
-from .widgets import Preview, box, button, card, combo, label, row
+from .widgets import Preview, box, button, card, combo, desktop_style, label, row
 
 
 class RowEditor(QPlainTextEdit):
@@ -177,7 +178,7 @@ class ImportDialog(QDialog):
         job = self.generation
         fn, arg = [
             (imports.fetch, self.url.text()),
-            (imports.replay_path, self.file.text()),
+            (partial(imports.replay_path, folder=self.parent().service.folder), self.file.text()),
             (imports.paste, self.text.toPlainText()),
         ][self.tabs.currentIndex()]
         if not arg.strip():
@@ -570,16 +571,47 @@ class Review(QDialog):
             error = str(exc)
         else:
             self.preview.setEnabled(True)
+        renamed = False
+        notice = ""
+        if self.key is not None and self.service.named_openings(
+            self.name.text(), b.player, exclude=self.key
+        ):
+            renamed = self.name.text().strip().casefold() != self.original.name.strip().casefold()
+            notice = (
+                "Another opening uses this name. Choose a different name or save a copy."
+                if renamed
+                else "This name is shared. Save updates only this opening."
+            )
         self.alert.setText(
             error
-            or "\n".join(filter(None, [" · ".join(sorted(warnings)), self.host.pack.warning(b)]))
+            or "\n".join(
+                filter(None, [notice, " · ".join(sorted(warnings)), self.host.pack.warning(b)])
+            )
         )
-        self.save.setEnabled(not error)
+        self.save.setEnabled(not error and not renamed)
         self.copy.setEnabled(not error)
-        self.activate.setEnabled(not error)
+        self.activate.setEnabled(not error and not renamed)
+
+    def import_matches(self, b):
+        with self.service.lock:
+            by_name = {
+                i: x
+                for i, x in self.service.named_openings(b.name, b.player).items()
+                if x.plan is None
+            }
+            by_source = {
+                i: x
+                for i, x in self.service.builds.items()
+                if b.origin
+                and x.plan is None
+                and (b.origin, b.player, b.team) == (x.origin, x.player, x.team)
+            }
+        # A re-import can share its source with copies under other names.
+        exact = {i: x for i, x in by_name.items() if i in by_source}
+        return exact or by_name | by_source
 
     def persist(self, activate=False, as_copy=False):
-        if not self.save.isEnabled():
+        if not (self.copy if as_copy else self.save).isEnabled():
             return
         b = self.build.model_copy(deep=True)
         b.name = self.name.text().strip()
@@ -588,55 +620,33 @@ class Review(QDialog):
         expected = self.original
         if as_copy:
             key = expected = None
-        with self.service.lock:
-            duplicates = [
-                (i, x)
-                for i, x in self.service.builds.items()
-                if i != key
-                and x.plan is None
-                and (
-                    (
-                        x.name.casefold() == b.name.casefold()
-                        and not (b.player and x.player and b.player != x.player)
-                    )
-                    or (
-                        key is None
-                        and b.origin
-                        and b.origin == x.origin
-                        and b.player == x.player
-                        and b.team == x.team
-                    )
-                )
-            ]
-        if duplicates and not as_copy:
-            i, old = max(
-                duplicates,
-                key=lambda pair: (
-                    bool(
-                        b.origin
-                        and b.origin == pair[1].origin
-                        and b.player == pair[1].player
-                        and b.team == pair[1].team
-                    ),
-                    b.name.casefold() == pair[1].name.casefold(),
-                ),
-            )
+        elif key is None and (matches := self.import_matches(b)):
             box_ = QMessageBox(self)
             box_.setWindowTitle("Duplicate opening")
             box_.setTextFormat(Qt.PlainText)
-            player = f" ({old.player})" if old.player else ""
-            box_.setText(f"Replace “{old.name}”{player} or save a separate copy?")
             copy = box_.addButton("Save copy", QMessageBox.AcceptRole)
-            replace = box_.addButton("Replace", QMessageBox.DestructiveRole)
+            box_.setDefaultButton(copy)
+            replace = None
+            if len(matches) == 1:
+                i, old = next(iter(matches.items()))
+                box_.setText(f"Replace “{old.name}” or save a separate copy?")
+                details = [old.player, old.matchup, old.source, f"Cutoff {stamp(old.cutoff)}"]
+                if self.service.active == i:
+                    details.append("Active opening")
+                box_.setInformativeText("  ·  ".join(filter(None, details)))
+                replace = box_.addButton("Replace", QMessageBox.DestructiveRole)
+            else:
+                box_.setText(f"{len(matches)} saved openings match this import.")
+                box_.setInformativeText(
+                    "Save a separate copy, or cancel and edit the intended opening in Library."
+                )
             box_.addButton(QMessageBox.Cancel)
             box_.exec()
-            if box_.clickedButton() == replace:
+            if replace is not None and box_.clickedButton() == replace:
                 key = i
                 expected = old
                 b.favorite = old.favorite
             elif box_.clickedButton() == copy:
-                key = None
-                expected = None
                 as_copy = True
             else:
                 return
@@ -680,7 +690,7 @@ class Preferences(QDialog):
         s = parent.service.settings
         layout = box(self, 12, 8)
         self.tabs = QTabWidget()
-        if parent.font().pixelSize() > 14:
+        if parent.text_percent > 100:
             self.tabs.tabBar().setStyleSheet("QTabBar::tab {padding:10px 10px;}")
         if parent.screen().availableGeometry().height() < 810:
             self.tabs.setStyleSheet("""
@@ -691,11 +701,12 @@ class Preferences(QDialog):
             """)
         layout.addWidget(self.tabs)
         customization = QWidget()
-        customization.setStyleSheet("""
+        checkbox_style = """
             QCheckBox::indicator {width:14px; height:14px; border:1px solid #6c8499; border-radius:4px; background:#142335;}
             QCheckBox::indicator:checked {background:#65dec9; border-color:#65dec9;}
             QCheckBox::indicator:hover {border-color:#eaf5ff;}
-        """)
+        """
+        customization.setStyleSheet(checkbox_style)
         self.tabs.addTab(customization, "Customization")
         columns = box(customization, 10, 12, h=True)
         self.sections = QListWidget()
@@ -803,6 +814,31 @@ class Preferences(QDialog):
             )
         )
         picker.addStretch()
+
+        self.sections.addItem("Desktop")
+        desktop = QWidget()
+        self.pages.addWidget(desktop)
+        controls = box(desktop, 6, 12)
+        self.text_size = combo([])
+        self.text_size.setAccessibleName("Desktop text size")
+        for size in TEXT_SIZES:
+            self.text_size.addItem("100% (default)" if size == 100 else f"{size}%", size)
+        self.original_text_size = text_size(self.memory)
+        self.text_size.setCurrentIndex(self.text_size.findData(self.original_text_size))
+        controls.addLayout(row(label("Text size"), self.text_size, None))
+        sample = QWidget()
+        preview = box(sample, 0, 6)
+        preview.addWidget(label("Opening library", "head"))
+        preview.addWidget(label("Choose an opening to practice."))
+        preview.addWidget(label("In-game overlays keep their own scale.", "hint"))
+        controls.addWidget(sample)
+        controls.addStretch()
+
+        def preview_text():
+            sample.setStyleSheet(desktop_style(self.text_size.currentData()))
+
+        self.text_size.currentIndexChanged.connect(preview_text)
+        preview_text()
         self.sample = seed()
         self.icon_delay = QTimer(self)
         self.icon_delay.setSingleShot(True)
@@ -838,7 +874,8 @@ class Preferences(QDialog):
         self.warning.setMaximumWidth(550)
         outer.addStretch()
         layout.addWidget(self.warning)
-        self.icon_page = IconSettings(parent.service)
+        self.icon_page = IconSettings(parent)
+        self.icon_page.setStyleSheet(checkbox_style)
         self.tabs.addTab(self.icon_page, "Icons")
         self.add_application_tab()
         self.guide_page = GuideSettings(parent)
@@ -848,6 +885,9 @@ class Preferences(QDialog):
         self.icons = self.icon_page.folder
         self.rejected.connect(self.icon_page.finish)
         self.icons.textChanged.connect(lambda: self.icon_delay.start(250))
+        # A repair can replace a damaged PNG without changing the selected folder.
+        parent.game_icons.ready.connect(self.refresh)
+        self.icon_page.upscale.toggled.connect(self.refresh)
         for field in (*self.fields.values(), *self.macro_fields.values(), self.macro_duration):
             field.valueChanged.connect(self.update_test)
         self.macro_screen.currentIndexChanged.connect(self.update_test)
@@ -855,6 +895,8 @@ class Preferences(QDialog):
         self.refresh()
         self.tabs.currentChanged.connect(lambda _: self.stop_test())
         self.apply_button = button("Apply", self.apply, "primary")
+        parent.game_icons.changed.connect(self.update_icon_action)
+        self.update_icon_action()
         layout.addLayout(
             row(
                 button("Restore defaults", self.defaults, "flat"),
@@ -863,6 +905,10 @@ class Preferences(QDialog):
                 self.apply_button,
             )
         )
+
+    def update_icon_action(self):
+        game = self.host.game_icons
+        self.apply_button.setEnabled(not (game.busy and game.manual))
 
     @staticmethod
     def layout_controls(form, s, *, strip=False):
@@ -987,7 +1033,9 @@ class Preferences(QDialog):
 
     def refresh(self):
         self.icon_delay.stop()
-        self.test_pack = Pack(self.icons.text().strip())
+        self.test_pack = self.host.game_icons.pack(
+            self.icons.text().strip(), upscale=self.icon_page.upscale.isChecked()
+        )
         self.icon_page.preview(self.test_pack)
         self.warning.setText(self.test_pack.warning())
         self.warning.setVisible(bool(self.warning.text()))
@@ -1182,6 +1230,9 @@ class Preferences(QDialog):
         for attr, field in self.macro_fields.items():
             field.setValue(getattr(s.macro_layout, attr))
         self.icons.clear()
+        self.icon_page.automatic.setChecked(True)
+        self.icon_page.upscale.setChecked(True)
+        self.text_size.setCurrentIndex(self.text_size.findData(100))
         self.auto_updates.setChecked(True)
         self.add_starters.setChecked(False)
 
@@ -1203,13 +1254,24 @@ class Preferences(QDialog):
                 except ValueError:
                     pass
             return
+        size = self.text_size.currentData()
+        if size != text_size(self.memory):
+            self.memory.setValue("desktop/textSize", size)
+            self.memory.sync()
+            self.host.set_text_size(size)
         write_view(self.memory, GAME_IMAGE, self.game_image)
         self.icon_page.finish(s.icons)
         self.host.updates.set_automatic(self.auto_updates.isChecked())
         if self.was_enabled != self.menu_test.isChecked():
             with self.host.service.lock:
                 self.host.service.menu_check.set_enabled(self.menu_test.isChecked())
-        self.host.pack = Pack(s.icons)
+        self.host.game_icons.set_upscale(self.icon_page.upscale.isChecked())
+        self.host.pack = self.host.game_icons.pack(s.icons)
+        auto = self.icon_page.automatic.isChecked()
+        enabled = auto and not self.host.game_icons.automatic
+        self.host.game_icons.set_automatic(auto)
+        if enabled:
+            self.host.game_icons.check()
         guide = self.host.guide
         if self.reset_guide.isChecked():
             guide.reset()

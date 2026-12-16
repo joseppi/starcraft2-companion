@@ -24,6 +24,22 @@ The game file supplies the unit counts and timings. Strategy labels are estimate
 
 The default filter hides games with an enemy kill of an SCV anywhere or another loss near the starting base through 5:00 or the unit checkpoint, whichever comes later. Pressure without losses can still affect execution. The comparison shows the checkpoint time relative to the median of at least three other unflagged games with matching version, matchup, strategy, unit checkpoint and sequence of Command Centers, Barracks, Factories and Starports. A negative value means earlier. The comparison does not account for every spending choice.
 
+## Watch a game from its card
+
+Library and Discover show available links on the second line of each card. On narrow cards the links share space with the date or subtitle. Unit icons keep the same size whichever links are available. The map and opponent remain searchable.
+
+Click the chain to open that series on SC2Links. A video icon jumps to the recorded start of the map. A small arrow means several broadcasts are available on that platform. Pick the channel and start time from the menu. Clicking a link keeps the current opening selected. Use **VOD** in Discover to limit results to games with timed videos.
+
+Links follow the replay file across both views. Cards omit generic searches and tournament pages. Use **••• → Add video link** or **Edit video link** to save a personal YouTube, Twitch or Bilibili recording or correct an existing time. Include the start time in the link or enter it in the editor. Use **0:00** for the start of a video or Bilibili part.
+
+## Inspect a map
+
+Hover over a card for 650 ms, away from the links. The preview shows the map from the replay. Mint rings mark possible starts, orange diamonds mark watchtowers, blue and green dots mark minerals and gas, and gold dots mark rich resources. **Air distance** measures a straight line in tiles between starts. Multiple spawn pairs give a range. Ground travel depends on routes and obstacles.
+
+**1v1 Ladder** and **Off ladder** compare map names with the [published nine-map pool](https://news.blizzard.com/en-us/article/24259080/starcraft-ii-5-0-16-patch-notes) used in 5.0.17. This is a versioned list. **Small**, **Medium** and **Large** compare playable area against the same pool. The smallest three have at most 18,544 square tiles and the largest three at least 21,904.
+
+The replay's map checksum identifies the edition. For a known ladder title without a checksum, **Ladder edition** labels the reference terrain. Map previews use the local Battle.net cache first. A missing map can be fetched from Blizzard by checksum. Cached previews work offline. If the terrain is unavailable, the card still shows the map name on hover.
+
 ## Reading the timeline
 
 The main window and Review remember their size, position and maximized state separately in `windows.ini` beside the library. On large desktops the first launch uses 85% of the available width and height. Use the chevron next to **Build orders** or **Tournaments** to hide the list and the arrow on the left to bring it back. Drag the divider under the timeline down to enlarge the icons and widen the time scale. Scroll horizontally with the wheel or scrollbar. **Fit build** brings the whole opening back into view. Resize the lower panels independently. Double-click a divider to restore its original proportions. Library and Discover remember their layouts separately. The game strip keeps its configured size and speed.

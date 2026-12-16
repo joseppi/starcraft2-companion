@@ -57,15 +57,29 @@ class MatchSpec:
     opponent: str = "Zerg"
     difficulty: str = "Very Easy"
     use_hotkeys: bool = True
+    human: str = "Terran"
 
     def __post_init__(self):
         if (
             self.arena not in LADDER
+            or self.human not in RACES
             or self.opponent not in RACES
             or self.difficulty not in LEVELS
             or type(self.use_hotkeys) is not bool
         ):
             raise ValueError("Choose a cached ladder map, a race and a standard AI difficulty.")
+
+
+def participants(info):
+    """A mirror still has two different player IDs. Reject conflicting race reports."""
+    slots = {}
+    for player in info.player_info:
+        requested = getattr(player, "race_requested", 0)
+        actual = getattr(player, "race_actual", 0)
+        if requested and actual and actual != requested:
+            raise RuntimeError("The participant joined with a different race.")
+        slots[player.player_id] = (player.type, actual or requested)
+    return slots
 
 
 def documents():
@@ -300,7 +314,9 @@ class LocalGame:
         return response
 
     def profile(self):
-        return profiles.temporary(documents()) if self.spec.use_hotkeys else nullcontext({})
+        if self.spec.use_hotkeys:
+            return profiles.temporary(documents(), self.spec.human)
+        return nullcontext({})
 
     def create(self, data):
         if self.status != sc.launched:
@@ -326,7 +342,7 @@ class LocalGame:
         )
         self.player = self.request(
             "join_game",
-            race=common.Terran,
+            race=RACES[self.spec.human],
             options={
                 "raw": True,
                 "score": False,
@@ -359,17 +375,20 @@ class LocalGame:
             or not any(
                 p.type == sc.Participant
                 and p.player_id == self.player
-                and p.race_actual == common.Terran
+                and p.race_actual == RACES[self.spec.human]
+                and (not p.race_requested or p.race_requested == p.race_actual)
                 for p in slots
             )
             or not any(
                 p.type == sc.Computer
+                and p.player_id != self.player
                 and p.race_requested == RACES[self.spec.opponent]
+                and (not p.race_actual or p.race_actual == p.race_requested)
                 and p.difficulty == LEVELS[self.spec.difficulty]
                 for p in slots
             )
         ):
-            raise RuntimeError("Practice requires one human Terran and the selected built-in AI.")
+            raise RuntimeError("Practice requires the selected human race and built-in AI.")
         self.check_keys()
         return info.map_name
 
@@ -387,7 +406,7 @@ class LocalGame:
 
 @contextmanager
 def open_client(exe, folder, port, spec, cancelled, *, bot=False):
-    """Only the bot gets a window override. Terran inherits SC2's saved display settings."""
+    """Only the bot gets a window override. The human inherits SC2's display settings."""
     root = exe.parents[2]
     with TemporaryDirectory(dir=folder, prefix="match-", ignore_cleanup_errors=True) as temp:
         args = [

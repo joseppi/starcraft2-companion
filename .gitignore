@@ -32,11 +32,22 @@
 !/tools/check_version.ps1
 !/tools/drop_benchmark.py
 !/tools/export_counts.py
+!/tools/export_discover.py
 !/tools/inspect_benchmarks.py
 !/tools/notices.py
 !/tools/planner_check.py
+!/tools/queenbot_ares.py
+!/tools/queenbot_combat.py
+!/tools/queenbot_combat_ares.py
+!/tools/queenbot_opening.py
 !/tools/queenbot_placement.py
+!/tools/queenbot_plan.py
 !/tools/queenbot_player.py
+!/tools/queenbot_replay.py
+!/tools/replay_bots/
+!/tools/replay_bots/*.py
+!/tools/replay_references.py
+!/tools/visual_references.py
 
 # Only the shared workflow tests belong with the release automation.
 /tests/test_release*.py
@@ -85,6 +96,8 @@ dist/
 backups/
 discover/
 icons/
+SC2-icons-*/
+*.blte
 previews/
 replays/
 scratch/

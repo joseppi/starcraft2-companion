@@ -43,7 +43,14 @@ def available(root):
     return source(root)
 
 
-def controls(data):
+BUILD_KEYS = {
+    "Terran": ("SCV", ("SupplyDepot", "Barracks", "Refinery")),
+    "Protoss": ("Probe", ("Pylon", "Gateway", "Assimilator")),
+    "Zerg": ("Drone", ("Hatchery", "SpawningPool", "Extractor")),
+}
+
+
+def controls(data, race="Terran"):
     """Compare simple build shortcuts with SC2 ability metadata."""
     try:
         lines = data.decode("utf-8-sig").splitlines()
@@ -52,18 +59,17 @@ def controls(data):
     values = {
         k: v for line in lines for k, _, v in [line.partition("=")] if re.fullmatch("[A-Z]", v)
     }
-    base = values.get("TerranBuild/SCV")
+    worker, commands = BUILD_KEYS[race]
+    base = values.get(f"{race}Build/{worker}")
     if not base:
         return {}
     return {
-        key: base + values[key + "/SCV"]
-        for key in ("SupplyDepot", "Barracks", "Refinery")
-        if key + "/SCV" in values
+        key: base + values[f"{key}/{worker}"] for key in commands if f"{key}/{worker}" in values
     }
 
 
 @contextmanager
-def temporary(root):
+def temporary(root, race="Terran"):
     original = available(root)
     data = original.read_bytes()
     target = root / "Hotkeys"
@@ -76,7 +82,7 @@ def temporary(root):
         with profile.open("xb") as output:
             file_id = plain(profile).st_ino
             output.write(data)
-        yield controls(data)
+        yield controls(data, race)
     finally:
         if plain(target).st_ino != folder_id:
             raise RuntimeError("The temporary profile folder changed. Preserving it.")

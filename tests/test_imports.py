@@ -3,8 +3,8 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from companion.imports import events, fetch, parse_page, paste, replay
-from companion.model import BYUN, DensityError, layout, seed
+from companion.imports import copied_table, events, fetch, parse_page, paste, replay
+from companion.model import BYUN, DensityError, layout, precise, seed
 
 
 def test_paste():
@@ -23,6 +23,86 @@ def test_paste():
     assert b.cues[0].supply == 14
     assert b.cues[4].supply == 55
     assert len(layout(b, 6)) == 4
+
+
+@pytest.mark.parametrize("separator", ["\t", "  "])
+def test_paste_displayed_byun_cues(separator):
+    cues = seed().cues
+    text = "\n".join(separator.join((str(c.supply), precise(c.at), c.label)) for c in cues)
+    (build,) = paste(text)
+    assert len(cues) == 21
+    assert build.cues == cues
+    assert build.ignored == 0
+    # Review also numbers expansions in the action column.
+    (review,) = paste(text.replace("Command Center", "Command Center #2"))
+    assert review.cues == cues
+
+
+def test_paste_numbered_addons_and_annotations():
+    (build,) = paste(
+        "1:26 Reaper (Scout), Orbital Command\n"
+        "21\t1:59.125\tRax #1 Reactor (swap, Factory)\tBarracks\n"
+        "2:37 Factory #2 Tech-Lab + Starport #3 Reactor - then Barracks, Bunker\n"
+        "3:20 2x Barracks Reactor # optional, Starport"
+    )
+    assert [c.label for c in build.visible] == [
+        "Orbital Command",
+        "Barracks #1 Reactor",
+        "Factory #2 Tech Lab",
+        "Starport #3 Reactor",
+        "Barracks Reactor",
+        "Barracks Reactor",
+    ]
+    assert build.ignored == 1
+    assert (build.cues[1].at, build.cues[1].supply) == (119.125, 21)
+
+
+def test_paste_numbered_addons_keep_aligned_and_inline_notes_out():
+    (build,) = paste(
+        "2 Rax opening\n"
+        "\t1:59\tBarracks   #1 Reactor    then, Factory\n"
+        "2:03 Reaper (Scout (enemy base), Depot), CC #note, Bunker\n"
+        "2:37 Rax   #2   Tech Lab (swap, Depot)    next, Refinery"
+    )
+    assert [c.label for c in build.visible] == [
+        "Barracks #1 Reactor",
+        "Command Center",
+        "Barracks #2 Tech Lab",
+    ]
+    assert build.ignored == 1
+
+
+def test_paste_uncertain_parent_is_not_a_new_building():
+    (build,) = paste("0:17 Depot\n1:59 Barracks #1 Reaktor\n2:37 Factory #? Tech Lab")
+    assert [c.label for c in build.visible] == ["Supply Depot"]
+    assert len(build.cues) == 3
+    assert all(c.warning and not c.enabled for c in build.cues[1:])
+
+
+@pytest.mark.parametrize(
+    "row, field",
+    [
+        ("20\t1:30\t\tFactory", "action"),
+        ("20\t1:30\t   \tFactory", "action"),
+        ("1:30\t\tFactory", "action"),
+        ("20\t1:30", "action"),
+        ("20\t\tBarracks", "time"),
+        ("20\t\t1:30\tBarracks", "time"),
+        ("20 1:63 Barracks", "time"),
+    ],
+)
+def test_paste_invalid_row_identifies_line_without_shifting_columns(row, field):
+    with pytest.raises(ValueError, match=rf"Line 3.*{field}"):
+        paste(f"Supply\tTime\tAction\n0:17 Depot\n{row}")
+
+
+def test_paste_html_empty_action_never_uses_notes():
+    rows = copied_table(
+        "<table><tr><td>14</td><td>0:17</td><td>Depot</td></tr>"
+        "<tr><td>20</td><td>1:30</td><td></td><td>Factory</td></tr></table>"
+    )
+    with pytest.raises(ValueError, match="Line 2.*action"):
+        paste(rows)
 
 
 @pytest.mark.parametrize(
@@ -47,6 +127,12 @@ def test_density():
 
 def table(i, name, race, kind):
     return f'<div id="player-{i}"><h3>{name}<img alt="{race}"></h3><table id="build-{i}"><tr><td>12</td><td>0:10</td><td>{kind}</td><td>Supply Depot</td></tr></table></div>'
+
+
+def test_page_preserves_explicit_parent_over_byun_fallback():
+    html = table(1, "ByuN", "Terran", "Barracks #7 Reactor").replace("0:10", "1:59")
+    (build,) = parse_page(html, BYUN)
+    assert build.cues[0].label == "Barracks #7 Reactor"
 
 
 def test_table_isolation():

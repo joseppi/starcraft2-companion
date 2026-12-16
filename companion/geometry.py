@@ -3,11 +3,25 @@
 from PySide6.QtCore import QByteArray, QEvent, QObject, QSettings, QSize
 from PySide6.QtWidgets import QApplication
 
+TEXT_SIZES = (90, 100, 110, 120)
+
+
+def desktop_settings(folder):
+    return QSettings(str(folder / "windows.ini"), QSettings.IniFormat)
+
+
+def text_size(settings):
+    try:
+        value = int(settings.value("desktop/textSize", 100))
+    except (TypeError, ValueError):
+        return 100
+    return value if value in TEXT_SIZES else 100
+
 
 class WindowGeometry(QObject):
     def __init__(self, window, key, default):
         super().__init__(window)
-        self.settings = QSettings(str(window.service.folder / "windows.ini"), QSettings.IniFormat)
+        self.settings = desktop_settings(window.service.folder)
         self.key = key
         parent = window.parentWidget()
         screen = parent.screen() if parent else window.screen()

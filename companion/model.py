@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .maps import COMPANION_KEY
-from .planning.spec import MOVES, Plan
+from .planning.spec import LOOPS, MOVES, Plan
 from .research import RESEARCH
 
 MATCHES = ["TvX", "TvZ", "TvP", "TvT"]
@@ -35,6 +35,12 @@ BYUN = "https://lotv.spawningtool.com/23543/"
 def stamp(t):
     m, s = divmod(int(t), 60)
     return f"{m}:{s:02d}"
+
+
+def loop_tenths(loops: int) -> int:
+    """Keep the 22.4 Hz rate exact at half-tenth boundaries, such as 140 loops."""
+    loops_per_ten_seconds = round(10 * LOOPS)
+    return round(loops * 100 / loops_per_ten_seconds)
 
 
 def precise(t):

@@ -1,14 +1,16 @@
-"""Render the verified practice map from its local MPQ archive."""
+"""Render playable terrain and landmarks from the map's own MPQ, off the UI thread."""
 
+import json
 from dataclasses import dataclass
+from functools import lru_cache
 from io import BytesIO
 from itertools import combinations
 from math import dist, floor, log2
 from xml.etree import ElementTree
 
 import mpyq
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
+from PySide6.QtCore import QIODevice, QPointF, QSaveFile, Qt
+from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPen, QPolygonF
 
 from . import map_depot
 
@@ -137,3 +139,49 @@ def render(data):
     if not info or not objects or len(objects) > 12 * 1024 * 1024:
         raise ValueError("Missing melee map data")
     return terrain(MapInfo(info), mpq.read_file("Minimap.tga") or b"", objects)
+
+
+def cached_preview(path):
+    reader = QImageReader(str(path), b"png")
+    if not reader.size().isValid() or max(reader.size().toTuple()) > EDGE:
+        return None
+    image = reader.read()
+    try:
+        meta = json.loads(image.text("melee"))
+        result = Preview(image, **meta)
+        if (
+            not image.isNull()
+            and all(
+                type(value) is int and 16 <= value <= 512 for value in (result.width, result.height)
+            )
+            and type(result.spawns) is int
+            and 2 <= result.spawns <= 16
+            and type(result.towers) is int
+            and 0 <= result.towers <= 512
+            and isinstance(result.air, str)
+            and len(result.air) <= 12
+        ):
+            return result
+    except (ValueError, TypeError):
+        return None
+
+
+@lru_cache(maxsize=24)
+def preview(folder, key):
+    """Cache only the annotated PNG and its measurements, never a downloaded game archive."""
+    if not map_depot.DIGEST.fullmatch(key):
+        raise ValueError("Invalid map key")
+    path = folder / "map-previews" / f"v1-{key}.png"
+    if path.is_file() and (cached := cached_preview(path)):
+        return cached
+    result = render(map_depot.archive(key))
+    meta = {k: v for k, v in vars(result).items() if k != "image"}
+    result.image.setText("melee", json.dumps(meta))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        target = QSaveFile(str(path))
+        if target.open(QIODevice.WriteOnly) and result.image.save(target, "PNG"):
+            target.commit()
+    except OSError:
+        pass
+    return result

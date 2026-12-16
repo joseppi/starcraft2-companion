@@ -1,0 +1,698 @@
+"""One opening-specific move, followed by ordinary local Ares macro and defense."""
+
+from collections import Counter
+from math import dist
+
+from ares.behaviors.macro import AutoSupply, BuildWorkers
+from ares.consts import UnitRole
+from sc2.ids.ability_id import AbilityId as A
+from sc2.ids.buff_id import BuffId as B
+from sc2.ids.unit_typeid import UnitTypeId as U
+from sc2.ids.upgrade_id import UpgradeId
+from sc2.position import Point2
+
+from companion.opponents.moves import dispatch_time, gateway_size, hellion_size, objective
+from companion.opponents.tracker import ARMY, FPS
+from tools.queenbot_combat import GroundApproach, raid_approach, reinforcements
+from tools.queenbot_opening import baneling_ability
+from tools.replay_bots.schedule import (
+    escort_site,
+    first_group,
+    landing_exits,
+    only_construction_left,
+    transport_routes,
+)
+
+WORKERS = {U.DRONE, U.SCV, U.PROBE}
+SUPPORT = {U.OBSERVER, U.WARPPRISM, U.MEDIVAC, U.RAVEN}
+SQUADS = (
+    ("blink", {"STALKER"}),
+    ("immortal", {"IMMORTAL", "WARPPRISM", "STALKER", "ADEPT", "ZEALOT", "SENTRY"}),
+    ("bio", {"MARINE", "MARAUDER", "MEDIVAC"}),
+    ("hellions", {"HELLION"}),
+    ("gateway", {"STALKER", "ADEPT", "ZEALOT"}),
+    ("speed", {"ZERGLING", "BANELING"}),
+    ("proxy", {"MARINE", "REAPER", "ZEALOT", "STALKER", "ADEPT", "IMMORTAL"}),
+)
+
+
+class Movement:
+    def __init__(self, ai, plan, emit):
+        self.ai = ai
+        self.emit = emit
+        self.zerg = plan["race"] == "Zerg"
+        self.intent = objective(plan)
+        self.move = plan.get("move")
+        self.payload = (plan.get("move") or {}).get("payload")
+        self.double_drop = self.intent == "bio" and bool(self.payload)
+        self.boarding = {}
+        self.gateway_size = gateway_size(plan) if self.intent == "gateway" else 0
+        self.hellion_size = hellion_size(plan) if self.intent == "hellions" else 0
+        if self.intent in {"mutalisk", "roach"}:
+            # QueenBot's replay combat adapter has first claim on these.
+            self.intent = None
+        self.dispatch = dispatch_time(plan)
+        self.next = 0
+        self.last = {}
+        self.started = None
+        self.finished = False
+        self.picked = set()
+        self.drop_phase = "load"
+        self.flank = None
+        self.drop_site = None
+        self.blinked = set()
+        self.beams = {}
+        self.cloaks = {}
+        self.retreat_until = {}
+        self.target = ai.enemy_start_locations[0]
+        self.home = ai.start_location
+        self.adaptive = getattr(ai, "adaptive", None)
+        self.ground = GroundApproach()
+        self.count = Counter(j["kind"] for j in plan["goals"])
+        self.goals = plan["goals"]
+        self.attacking = False
+        self.next_reserve = 0
+        self.cutoff = plan["cutoff"]
+        self.training = False
+
+    def send(self, u, action, target, force=False):
+        if u.tag in self.ai.unit_tags_received_action:
+            return False
+        key = (action, getattr(target, "tag", target))
+        if not force and self.last.get(u.tag) == key and not u.is_idle:
+            return False
+        ok = u.attack(target) if action == "attack" else u.move(target)
+        if ok:
+            self.last[u.tag] = key
+        return bool(ok)
+
+    def troops(self):
+        return [u for u in self.ai.units.ready if u.type_id.name in ARMY and not u.is_hallucination]
+
+    def ready(self):
+        ai = self.ai
+        if ai.state.game_loop < self.dispatch:
+            return False
+        if self.intent == "speed":
+            return (
+                (
+                    not self.count["ZERGLINGMOVEMENTSPEED"]
+                    or UpgradeId.ZERGLINGMOVEMENTSPEED in ai.state.upgrades
+                )
+                and (not self.count["BANELING"] or ai.units(U.BANELING).ready)
+                and len(ai.units({U.ZERGLING, U.BANELING}).ready)
+                >= min(6, self.count["ZERGLING"] * 2)
+            )
+        if self.intent == "blink":
+            return UpgradeId.BLINKTECH in ai.state.upgrades and len(ai.units(U.STALKER).ready) >= 3
+        if self.intent == "immortal":
+            if self.payload:
+                crew = ai.units(U[self.payload["kind"]]).ready
+                return bool(ai.units(U.WARPPRISM).ready) and len(crew) >= self.payload["count"]
+            return bool(ai.units(U.IMMORTAL).ready)
+        if self.intent == "bio":
+            if self.double_drop:
+                # The two Medivacs can leave before Stim finishes in transit.
+                return (
+                    len(ai.units(U.MEDIVAC).ready) >= 2
+                    and len(ai.units(U.MARINE).ready) >= self.payload["count"]
+                )
+            return (
+                (not self.count["STIMPACK"] or UpgradeId.STIMPACK in ai.state.upgrades)
+                and len(ai.units(U.MEDIVAC).ready) >= min(2, self.count["MEDIVAC"])
+                and len(ai.units({U.MARINE, U.MARAUDER}).ready)
+                >= min(6, self.count["MARINE"] + self.count["MARAUDER"])
+            )
+        if self.intent == "drop":
+            return bool(ai.units(U.MEDIVAC).ready) and len(ai.units(U.WIDOWMINE).ready) >= min(
+                2, self.count["WIDOWMINE"]
+            )
+        if self.intent == "hellions":
+            return len(ai.units(U.HELLION).ready) >= self.hellion_size
+        if self.intent == "gateway":
+            return len(ai.units({U.STALKER, U.ADEPT, U.ZEALOT}).ready) >= self.gateway_size
+        if self.intent == "oracle":
+            return bool(ai.units(U.ORACLE).ready)
+        if self.intent == "banshee":
+            return bool(ai.units(U.BANSHEE).ready)
+        return bool(self.troops())
+
+    def squad(self):
+        if self.double_drop:
+            ships = list(self.ai.units(U.MEDIVAC).ready)[:2]
+            marines = list(self.ai.units(U.MARINE).ready)
+            crew = []
+            for i, ship in enumerate(ships):
+                marines.sort(key=lambda u: dist(u.position, ship.position))
+                n = (self.payload["count"] + 1 - i) // 2
+                for u in marines[:n]:
+                    self.boarding[u.tag] = ship.tag
+                    crew.append(u)
+                del marines[:n]
+            return [*ships, *crew]
+        if self.payload:
+            prism = self.ai.units(U.WARPPRISM).ready.first
+            crew = sorted(
+                self.ai.units(U[self.payload["kind"]]).ready,
+                key=lambda u: dist(u.position, prism.position),
+            )
+            return [prism, *crew[: self.payload["count"]]]
+        kinds = dict(SQUADS).get(self.intent)
+        if kinds:
+            team = [u for u in self.troops() if u.type_id.name in kinds]
+            return first_group(team, self.move, self.target)
+        if self.intent == "drop":
+            ship = self.ai.units(U.MEDIVAC).ready.first
+            mines = sorted(
+                self.ai.units(U.WIDOWMINE).ready,
+                key=lambda u: dist(u.position, ship.position),
+            )
+            return [ship, *mines[: min(2, self.count["WIDOWMINE"])]]
+        return [
+            u
+            for u in self.troops()
+            if u.type_id.name == {"oracle": "ORACLE", "banshee": "BANSHEE"}[self.intent]
+        ]
+
+    def workers(self, u):
+        return [
+            e
+            for e in self.ai.enemy_units
+            if e.is_visible and e.type_id in WORKERS and dist(e.position, u.position) < 11
+        ]
+
+    def air(self, u):
+        loop = self.ai.state.game_loop
+        workers = self.workers(u)
+        threats = [
+            e
+            for e in (*self.ai.enemy_units, *self.ai.enemy_structures)
+            if e.is_visible
+            and e.can_attack_air
+            and e.is_ready
+            and dist(e.position, u.position) < e.air_range + 2.5
+        ]
+        if (
+            u.type_id == U.BANSHEE
+            and UpgradeId.BANSHEECLOAK in self.ai.state.upgrades
+            and not u.is_cloaked
+            and u.energy >= 30
+            and (threats or dist(u.position, self.target) < 27)
+            and loop >= self.cloaks.get(u.tag, 0)
+        ):
+            u(A.BEHAVIOR_CLOAKON_BANSHEE)
+            self.cloaks[u.tag] = loop + round(5 * FPS)
+            return
+        if (
+            threats
+            and loop >= self.retreat_until.get(u.tag, 0)
+            and (not u.is_cloaked or u.health_percentage < 0.55)
+            and (len(threats) > 1 or u.health_percentage < 0.55)
+            and (
+                u.health_percentage < 0.45
+                or not any(dist(w.position, u.position) < 6 for w in workers)
+            )
+        ):
+            self.retreat_until[u.tag] = loop + round(7 * FPS)
+            self.flank = self.approach(u, threats)
+        if loop < self.retreat_until.get(u.tag, 0):
+            self.send(u, "move", self.flank or self.home)
+        elif self.flank and dist(u.position, self.flank) > 4 and not workers:
+            self.send(u, "move", self.flank)
+        elif workers:
+            self.flank = None
+            if (
+                u.type_id == U.ORACLE
+                and not u.has_buff(B.ORACLEWEAPON)
+                and u.energy >= 25
+                and loop >= self.beams.get(u.tag, 0)
+            ):
+                u(A.BEHAVIOR_PULSARBEAMON)
+                self.beams[u.tag] = loop + round(8 * FPS)
+                self.emit("beam", tag=u.tag, energy=u.energy)
+                return
+            if not any(w.tag == u.order_target for w in workers):
+                self.send(u, "attack", min(workers, key=lambda e: dist(e.position, u.position)))
+        elif dist(u.position, self.target) > 6:
+            self.flank = None
+            self.send(u, "move", self.drop_site or self.target)
+        else:
+            minerals = [m for m in self.ai.mineral_field if dist(m.position, self.target) < 12]
+            if minerals:
+                self.send(u, "move", minerals[0].position)
+
+    def approach(self, unit, threats=()):
+        """Avoid flying straight through the natural to reach the worker line."""
+        ai = self.ai
+        patches = [p.position for p in ai.mineral_field if dist(p.position, self.target) < 11]
+        if self.adaptive:
+            self.drop_site = Point2(self.adaptive.destinations.drop)
+        elif patches:
+            center = Point2.center(patches)
+            self.drop_site = self.target.towards(center, 5)
+        else:
+            self.drop_site = self.target.towards(self.home, -5)
+        if not self.payload:
+            point = raid_approach(
+                unit.position,
+                self.target,
+                self.adaptive.sites.enemy_natural if self.adaptive else ai.mediator.get_enemy_nat,
+                self.drop_site,
+                lambda p: ai.in_map_bounds(Point2(p)),
+                [e.position for e in threats],
+            )
+            if point:
+                self.emit("approach", destination=point)
+                return Point2(point)
+        # A long straight flight over the army exposes the transport before
+        # it can unload. Pick a waypoint near the outside edge of the base.
+        dx, dy = self.target.x - self.home.x, self.target.y - self.home.y
+        options = []
+        for side in (-1, 1):
+            for along in (0.79, 0.72, 0.68):
+                p = self.home.towards(self.target, dist(self.home, self.target) * along)
+                for amount in (0.37, 0.33, 0.29, 0.26):
+                    point = p.offset((-dy * side * amount, dx * side * amount))
+                    if ai.in_map_bounds(point):
+                        options.append(point)
+        if options:
+            return max(
+                options,
+                key=lambda p: (
+                    dist(p, self.target) - dist(p, self.drop_site) + 0.05 * dist(self.home, p)
+                ),
+            )
+        return None
+
+    def drop(self, group):
+        if self.payload:
+            flyer, kind, amount = U.WARPPRISM, U[self.payload["kind"]], self.payload["count"]
+            load, unload = A.LOAD_WARPPRISM, A.UNLOADALLAT_WARPPRISM
+        else:
+            flyer, kind, amount = U.MEDIVAC, U.WIDOWMINE, min(2, self.count["WIDOWMINE"])
+            load, unload = A.LOAD_MEDIVAC, A.UNLOADALLAT_MEDIVAC
+        crew = [u for u in group if u.type_id == kind]
+        if self.drop_phase in {"unload", "burrow"}:
+            if self.payload:
+                self.fight(crew, self.target)
+            else:
+                for mine in crew:
+                    if dist(mine.position, self.target) < 19 and mine.is_idle:
+                        mine(A.BURROWDOWN_WIDOWMINE)
+        transport = next((u for u in group if u.type_id == flyer), None)
+        if not transport:
+            return
+        if self.drop_phase == "load":
+            if len(transport.passengers) >= amount:
+                self.drop_phase = "move"
+                self.emit("cargo", tag=transport.tag, count=len(transport.passengers))
+                self.flank = self.approach(transport)
+                return
+            elif crew:
+                passenger = min(crew, key=lambda u: dist(u.position, transport.position))
+                if not transport.orders or transport.order_target != passenger.tag:
+                    transport(load, passenger)
+                return
+            return
+        if self.drop_phase == "move":
+            distance = dist(transport.position, self.target)
+            # A Prism can disembark on the flank while the Immortal advances
+            # up the middle. Mines need to get closer to the mineral line.
+            reach = 17 if self.payload else 9
+            if (distance < reach or (distance < 15 and transport.health_percentage < 0.55)) and (
+                self.ai.in_pathing_grid(transport.position)
+                or dist(transport.position, self.drop_site) < 2
+            ):
+                self.drop_phase = "unload"
+            elif self.flank and dist(transport.position, self.flank) > 4:
+                self.send(transport, "move", self.flank)
+                return
+            else:
+                if self.flank:
+                    self.flank = None
+                    if not self.payload:
+                        transport(A.EFFECT_MEDIVACIGNITEAFTERBURNERS)
+                        return
+                self.send(transport, "move", self.drop_site)
+                return
+        if self.drop_phase == "unload":
+            if transport.passengers:
+                if transport.is_idle or not transport.is_using_ability(unload):
+                    transport(unload, transport.position)
+                return
+            self.drop_phase = "burrow"
+        self.send(transport, "move", self.home)
+
+    async def landing_route(self):
+        """Keep away from the main ground route. Reject cliffs with no way off."""
+        ai = self.ai
+        natural = self.adaptive.sites.enemy_natural if self.adaptive else ai.mediator.get_enemy_nat
+        routes = [
+            (Point2(via), Point2(site))
+            for via, site in transport_routes(
+                self.home,
+                self.target,
+                lambda p: ai.in_map_bounds(Point2(p)),
+                lambda p: ai.in_pathing_grid(Point2(p)),
+            )
+        ]
+        exits = [
+            Point2(p)
+            for p in landing_exits(
+                natural, self.home, lambda p: ai.in_map_bounds(p) and ai.in_pathing_grid(Point2(p))
+            )
+        ]
+        if routes and exits:
+            lengths = await ai.client.query_pathings(
+                [[spot, end] for _, spot in routes for end in exits]
+            )
+            threats = [
+                e.position
+                for e in ai.enemy_units | ai.enemy_structures
+                if e.is_visible and e.can_attack_air
+            ]
+            best = None
+            for i, (via, spot) in enumerate(routes):
+                paths = lengths[i * len(exits) : (i + 1) * len(exits)]
+                if not any(0 < length < 65 for length in paths):
+                    continue
+                clear = min((min(dist(via, t), dist(spot, t)) for t in threats), default=22)
+                if clear >= 22:
+                    return via, spot
+                if best is None or clear > best[0]:
+                    best = (clear, via, spot)
+            if best:
+                return best[1], best[2]
+        if self.adaptive:
+            return None, Point2(self.adaptive.destinations.approach)
+        return None, exits[0] if exits else natural
+
+    async def infantry_drop(self, group):
+        ships = {u.tag: u for u in group if u.type_id == U.MEDIVAC}
+        crew = [u for u in group if u.type_id == U.MARINE]
+        if not ships:
+            self.fight(crew, self.target)
+            return
+        if self.drop_phase == "load":
+            if crew and self.ai.state.game_loop - self.started < 16 * FPS:
+                for u in crew:
+                    ship = ships.get(self.boarding[u.tag])
+                    if ship and u.order_target != ship.tag:
+                        u(A.SMART, ship)
+                return
+            self.drop_phase = "move"
+            self.flank, self.drop_site = await self.landing_route()
+            self.emit("landing_route", via=self.flank, target=self.drop_site)
+            for ship in ships.values():
+                if ship.passengers:
+                    self.emit("cargo", tag=ship.tag, count=len(ship.passengers))
+                    ship(A.EFFECT_MEDIVACIGNITEAFTERBURNERS)
+            return
+        if self.flank and min(dist(s.position, self.flank) for s in ships.values()) < 4:
+            self.flank = None
+        support = []
+        for ship in ships.values():
+            if not ship.passengers:
+                support.append(ship)
+                continue
+            close = dist(ship.position, self.drop_site) < 2
+            if close or (ship.health_percentage < 0.6 and self.ai.in_pathing_grid(ship.position)):
+                if not ship.is_using_ability(A.UNLOADALLAT_MEDIVAC):
+                    ship(A.UNLOADALLAT_MEDIVAC, self.drop_site if close else ship.position)
+            else:
+                self.send(ship, "move", self.flank or self.drop_site)
+        self.fight([*crew, *support], self.target)
+
+    def proxy(self, group):
+        ai = self.ai
+        site = None
+        if self.count["BUNKER"] and not ai.opening.end_reason:
+            site = escort_site(ai.opening.jobs, self.home, self.target, ai.state.game_loop)
+        if site is None:
+            self.fight(group, self.target)
+            return
+        # An attack-move toward the main can get stuck shooting a Hatchery
+        # while nearby workers kill the construction SCV.
+        threats = [
+            u
+            for u in ai.enemy_units
+            if u.is_visible
+            and not u.is_flying
+            and dist(u.position, site) < 7
+            and (u.can_attack_ground or u.type_id in WORKERS)
+        ]
+        for unit in group:
+            if threats:
+                focus = min(threats, key=lambda u: (dist(u.position, site), u.health))
+                self.send(unit, "attack", focus)
+            elif dist(unit.position, site) > 4:
+                self.send(unit, "move", Point2(site))
+
+    def advance(self, group):
+        """Use Ares for a detour only if the first ground push stops progressing."""
+        if not self.adaptive or not group:
+            return self.target
+        ai = self.ai
+        point = Point2.center([u.position for u in group])
+        target = Point2(self.adaptive.ground_target(point))
+        if any(e.is_visible and dist(e.position, point) < 12 for e in ai.enemy_units):
+            self.ground = GroundApproach()
+            return target
+
+        def detour():
+            return (
+                ai.mediator.find_raw_path(
+                    start=point, target=target, grid=ai.mediator.get_ground_grid, sensitivity=2
+                )
+                or []
+            )
+
+        return Point2(self.ground.advance(ai.state.game_loop, point, target, detour))
+
+    def fight(self, group, target):
+        fighters = [u for u in group if u.type_id not in SUPPORT]
+        if not fighters:
+            return
+        rally = Point2.center([u.position for u in fighters])
+        for u in group:
+            if u.type_id in SUPPORT:
+                if dist(u.position, rally) > 5:
+                    self.send(u, "move", rally)
+                continue
+            if u.type_id == U.WIDOWMINE:
+                if dist(u.position, target) < 10:
+                    u(A.BURROWDOWN_WIDOWMINE)
+                else:
+                    self.send(u, "move", target)
+                continue
+            enemies = [
+                e for e in self.ai.enemy_units if e.is_visible and dist(e.position, u.position) < 9
+            ]
+            if enemies and u.type_id == U.SIEGETANK:
+                u(A.SIEGEMODE_SIEGEMODE)
+                continue
+            if (
+                enemies
+                and u.type_id in {U.MARINE, U.MARAUDER}
+                and UpgradeId.STIMPACK in self.ai.state.upgrades
+                and u.health_percentage > 0.75
+                and not (u.has_buff(B.STIMPACK) or u.has_buff(B.STIMPACKMARAUDER))
+            ):
+                u(A.EFFECT_STIM)
+                continue
+            if (
+                self.intent == "blink"
+                and u.type_id == U.STALKER
+                and UpgradeId.BLINKTECH in self.ai.state.upgrades
+                and u.tag not in self.blinked
+            ):
+                # When met outside the enemy base, save wounded front-line
+                # Stalkers. Otherwise use Blink to close the last stretch.
+                withdraw = enemies and u.shield_percentage < 0.3
+                direction = self.home if withdraw else self.target
+                distance = dist(u.position, direction)
+                if distance > 4 and (withdraw or distance < 28):
+                    destination = u.position.towards(direction, min(6, distance))
+                    if (
+                        self.ai.in_pathing_grid(destination)
+                        and self.ai.is_visible(destination)
+                        and u(A.EFFECT_BLINK_STALKER, destination)
+                    ):
+                        self.blinked.add(u.tag)
+                        continue
+            self.send(u, "attack", target)
+
+    def defense(self):
+        ai = self.ai
+        threats = [
+            e
+            for e in ai.enemy_units
+            if e.is_visible and any(dist(e.position, b.position) < 18 for b in ai.townhalls)
+        ]
+        free = [u for u in self.troops() if u.tag not in self.picked]
+        if (
+            self.started is None
+            and self.intent in {"oracle", "banshee"}
+            and ai.state.game_loop < self.dispatch
+        ):
+            # Keep the planned raider behind the line while ground defenders
+            # meet an early push. It will depart on its own flanking route.
+            raider = U.ORACLE if self.intent == "oracle" else U.BANSHEE
+            free = [u for u in free if u.type_id != raider]
+        if threats:
+            target = min(threats, key=lambda e: dist(e.position, self.home)).position
+            self.fight(free, target)
+        elif self.payload and self.started and not self.finished and ai.units(U.IMMORTAL).ready:
+            self.fight(free, self.target)
+        elif (
+            ai.opening.end_reason
+            and ai.supply_army >= 18
+            and (
+                not self.intent
+                # Don't attach the entire home army to a four-Hellion raid.
+                # Free troops still defend immediately if something gets in.
+                or ai.state.game_loop >= (self.started or self.dispatch) + 20 * FPS
+            )
+        ):
+            self.attacking = True
+            self.fight(free, self.target)
+        elif not self.attacking:
+            for u in free:
+                if u.is_idle and dist(u.position, self.home) < 8:
+                    rally = (
+                        Point2(self.adaptive.destinations.rally)
+                        if self.adaptive
+                        else self.home.towards(self.target, 10)
+                    )
+                    if not self.adaptive or dist(u.position, rally) > 2:
+                        self.send(u, "move", rally)
+        for tank in ai.units(U.SIEGETANKSIEGED):
+            if not any(dist(tank.position, e.position) < 14 for e in ai.enemy_units):
+                tank(A.UNSIEGE_UNSIEGE)
+
+    def support_queens(self):
+        """Only unassigned Lings and Banes may join QueenBot after its opening."""
+        ai = self.ai
+        if not ai.townhalls:
+            return
+        if not ai.opening.end_reason:
+            # Keep Larvae available for the opening until all units, Eggs and
+            # morphs are finished. An observed Hatchery may need another minute.
+            loop = ai.state.game_loop
+            jobs = ai.opening.book.jobs
+            if not only_construction_left(loop, self.cutoff, jobs, zerg=True):
+                self.training = False
+                return
+            if not self.training:
+                self.emit("training", pending=[j.index for j in jobs if j.done is None])
+                self.training = True
+            if loop >= self.next_reserve:
+                ai.register_behavior(AutoSupply(base_location=ai.start_location))
+                ai.register_behavior(BuildWorkers(to_count=min(66, 22 * len(ai.townhalls))))
+                ai.register_behavior(self)
+                self.next_reserve = loop + round(2 * FPS)
+            return
+        if ai.state.game_loop >= self.next_reserve:
+            # Run last, after QueenBot's normal macro, supply and Corruptors.
+            ai.register_behavior(self)
+            self.next_reserve = ai.state.game_loop + round(2 * FPS)
+        group = [
+            u
+            for u in ai.units({U.ZERGLING, U.BANELING}).ready
+            if u.tag not in self.picked and u.is_idle and u.tag not in ai.unit_tags_received_action
+        ]
+        if not group:
+            return
+        attacker = next(
+            (
+                e
+                for e in ai.enemy_units
+                if e.is_visible
+                and not e.is_flying
+                and any(dist(e.position, h.position) < 17 for h in ai.townhalls)
+            ),
+            None,
+        )
+        if attacker:
+            self.fight(group, attacker.position)
+        elif len(group) >= 12:
+            self.fight(group, ai.combat_manager.attack_target)
+
+    def execute(self, ai, config, mediator):
+        if (
+            not self.zerg
+            or not (ai.opening.end_reason or self.training)
+            or not ai.structures(U.SPAWNINGPOOL).ready
+        ):
+            return False
+        available = [u for u in ai.larva if u.tag not in ai.unit_tags_received_action]
+        lings = [u for u in ai.units(U.ZERGLING).ready if u.tag not in self.picked]
+        kind = reinforcements(
+            workers=ai.supply_workers,
+            minerals=ai.minerals,
+            gas=ai.vespene,
+            supply=ai.supply_left,
+            larvae=len(available),
+            lings=len(lings),
+            banes=len(ai.units({U.BANELING, U.BANELINGCOCOON})),
+            nest=bool(ai.structures(U.BANELINGNEST).ready),
+        )
+        if kind == "ZERGLING":
+            larva = available[0]
+            if larva(A.LARVATRAIN_ZERGLING, subtract_cost=True, subtract_supply=True):
+                self.emit("reinforcement", kind=kind, actor=larva.tag)
+                return True
+        if kind == "BANELING":
+            data = ai.game_data.abilities
+            for u in lings:
+                if not u.is_idle or u.tag in ai.unit_tags_received_action:
+                    continue
+                links = {a: data[a.value].link_name for a in u.abilities if a.value in data}
+                ability = baneling_ability(u.abilities, links)
+                if ability and u(ability, subtract_cost=True):
+                    self.emit("reinforcement", kind=kind, actor=u.tag)
+                    return True
+        return False
+
+    async def update(self):
+        ai = self.ai
+        loop = ai.state.game_loop
+        if loop < self.next:
+            return
+        self.next = loop + 12
+        if self.intent and self.started is None and self.ready():
+            squad = self.squad()
+            if squad:
+                self.started = loop
+                self.picked = {u.tag for u in squad}
+                if self.intent in ("oracle", "banshee"):
+                    self.flank = self.approach(squad[0])
+                if self.zerg:
+                    for tag in self.picked:
+                        ai.mediator.assign_role(tag=tag, role=UnitRole.CONTROL_GROUP_NINE)
+                self.emit("wave", intent=self.intent, tags=sorted(self.picked))
+        if self.started is not None and not self.finished:
+            if loop - self.started >= round(100 * FPS):
+                self.finished = True
+                if self.zerg:
+                    for tag in self.picked:
+                        if tag in ai.unit_tag_dict:
+                            ai.mediator.assign_role(tag=tag, role=UnitRole.ATTACKING)
+                self.picked.clear()
+            else:
+                group = [u for u in self.troops() if u.tag in self.picked]
+                if self.intent in ("oracle", "banshee"):
+                    for u in group:
+                        self.air(u)
+                elif self.double_drop:
+                    await self.infantry_drop(group)
+                elif self.intent == "drop" or self.payload:
+                    self.drop(group)
+                elif self.intent == "proxy":
+                    self.proxy(group)
+                else:
+                    self.fight(group, self.advance(group))
+        if self.zerg:
+            self.support_queens()
+        else:
+            self.defense()

@@ -18,7 +18,6 @@ from companion.getting_started import (
 )
 from companion.maps import ALL_MAPS, DEFAULT, GROUPS, LADDER_MAPS
 from companion.service import Service
-from companion.widgets import STYLE
 from companion.window import Window
 
 
@@ -509,7 +508,7 @@ def test_getting_started_stays_accessible_at_every_text_size(app, service):
         w.show()
         w.guide.dismiss.click()
         for scale in (90, 100, 110, 120):
-            w.setStyleSheet(STYLE.replace("font:14px", f"font:{round(14 * scale / 100)}px"))
+            w.set_text_size(scale)
             for width in (900, 980, 1010, 1100, 1230):
                 w.resize(width, 820)
                 app.processEvents()

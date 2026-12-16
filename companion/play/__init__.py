@@ -1,1 +1,1 @@
-"""Private real-time Terran practice against a built-in or local opponent."""
+"""Private real-time practice against a built-in or local opponent."""

@@ -33,6 +33,8 @@ PyInstaller's license includes a bootloader exception. The Microsoft
 runtime DLLs remain subject to Microsoft's redistribution terms.
 The public CA bundle is provided by [certifi](https://github.com/certifi/python-certifi)
 from [Mozilla's certificate data](https://curl.se/docs/caextract.html).
+[Pillow](https://python-pillow.org/) provides local icon resampling. Its
+[license](https://github.com/python-pillow/Pillow/blob/main/LICENSE) is included in the ZIP.
 
 ## Local practice
 

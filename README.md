@@ -20,7 +20,9 @@ Practice Terran openings in StarCraft II with a moving build-order overlay. Foll
 
 Start a Faster game. Begin each action when its icon’s **left edge reaches the white line**. Selecting another opening in Library only changes the preview.
 
-The private development build also includes **[Play](docs/practice.md#play-against-the-ai)**. Close SC2, choose a cached map, AI race and difficulty, then click **Start match** to practice ByuN’s 2-1-1 offline. With the optional [QueenBot pilot](docs/queenbot.md) installed, choose **QueenBot → Play QueenBot** for a real-time game on King Sejong Station LE. Both modes use the installed Windows client (build 98745).
+The private development build also includes **[Play](docs/practice.md#play-against-the-ai)**. Close SC2 and choose an opening from any race. **Custom Match** pairs independent openings or lets you practice against the built-in AI. **From Replay** lets you play either side on the original map. The optional [Companion Bot runtime](docs/replay-opponents.md) supports all three races and Dark’s [original QueenBot preset](docs/queenbot.md). Play uses the installed Windows client (build 98745).
+
+Replay tickets remain playable as **Experimental** after a controller update. **Verified** requires a matching local match. You can [recheck saved games offline](docs/replay-opponents.md#review-saved-matches-offline) without launching SC2.
 
 ![Practice overlay with the Barracks icon reaching the white playhead at 1:50](docs/images/overlay.png)
 
@@ -33,7 +35,7 @@ The private development build also includes **[Play](docs/practice.md#play-again
 
 If the strip disappears over SC2, try **Options → Graphics → Windowed (Fullscreen)**. Adjust position, scale and shortcuts in **Settings**. [Practice controls and custom icons](docs/practice.md)
 
-Want your in-game icons? In SC2, open **Hotkeys → Terran**, select **Engineering Bay** to include its upgrades and capture the full game window. In Companion, paste it into [**Settings → Icons**](docs/practice.md#offline-icons-and-personal-pngs), check the preview and click **Apply**.
+When no icon pack is loaded, Companion downloads 35 Terran icons from Blizzard and caches them on this PC. In [**Settings → Icons**](docs/practice.md#offline-icons-and-personal-pngs), you can repair the cache, turn off automatic downloads, preview local 4× upscaling or use your own artwork.
 
 ## Getting Started
 
@@ -50,7 +52,7 @@ Open **Getting Started** beside **Settings**, or choose **Settings → Getting S
 
 ![ByuN vs Dark in Library with surviving units and production history at the drop benchmark](docs/images/visualizer.png)
 
-Designed for **Windows x64** and **Legacy of the Void on Faster**. The overlay displays scheduled construction and research starts. Only **Play** tracks the first Depot, Barracks and Refinery starts in its own local match. Companion never controls your units or reads game memory. The optional bot controls only its own Zerg participant. The [patch filter](docs/replays.md#discover) compares selected opening costs and starting conditions against [5.0.17](https://news.blizzard.com/en-us/article/24309308/starcraft-ii-5-0-17-patch-notes). Maps and balance changes can still affect timings.
+Designed for **Windows x64** and **Legacy of the Void on Faster**. The overlay displays scheduled construction and research starts. **Play** compares observed starts with your selected opening in its own local match. Companion never controls your units or reads game memory. The optional bot controls only its own participant. The [patch filter](docs/replays.md#discover) compares selected opening costs and starting conditions against [5.0.17](https://news.blizzard.com/en-us/article/24309308/starcraft-ii-5-0-17-patch-notes). Maps and balance changes can still affect timings.
 
 ## Updates and privacy
 

@@ -12,9 +12,12 @@ import pytest
 from PySide6.QtCore import QRect, Qt
 from s2clientprotocol import raw_pb2 as raw
 
+from companion.cue_highlights import cue_badges
+from companion.planning.spec import LOOPS
 from companion.play import client, hud, ownership, profiles, runner, screen
 from companion.play.client import COMMANDS, LocalGame, MatchSpec, common, sc
 from companion.play.telemetry import Event, Sample, Tracker
+from companion.play.timing import clock_text, difference, practice_targets
 from companion.session import Poller
 from companion.window import Window
 
@@ -384,6 +387,7 @@ def page(app, service, tmp_path, monkeypatch):
     monkeypatch.setattr(screen, "ensure_idle", lambda: None)
     monkeypatch.setattr(screen, "map_bytes", lambda name: b"test")
     monkeypatch.setattr(screen, "cache_file", lambda name: tmp_path / "mock")
+    monkeypatch.setattr(screen.Catalog, "list", lambda _: ([], []))
     window = Window(service, False)
     window.show_play()
     window.resize(900, 680)
@@ -549,9 +553,12 @@ def test_restart_rejects_old_frames_and_resets_measurements(page, app, tracker, 
     monkeypatch.setattr(screen.Worker, "start", lambda self: None)
     page.launch()
     page.accept(1, 987, now(), tracker.read(frame(400, building(1))))
-    assert page.recorded["Supply Depot"].text() == "0:17"
+    assert page.recorded["Supply Depot"].text() == "0:17.9"
+    assert page.differences["Supply Depot"].text() == "+0.8s"
     assert not page.race.isEnabled()
     page.retry()
+    assert not page.host.overlay.highlights.observed
+    assert all(value.text() == "—" for value in page.differences.values())
     page.accept(1, 987, now(), tracker.read(frame(420, building(2, 21))))
     assert not page.starts and not page.hud.sample
     page.accept(2, 987, now(), Sample(0, 50, 0, 12, 15, 12, ()))
@@ -569,26 +576,282 @@ def test_foreground_cutoff_and_stale_clock(page, app, tracker, monkeypatch):
     area = QRect(0, 0, 1920, 1080)
     monkeypatch.setattr(hud, "game_area", lambda pid: area if pid == 300 else None)
     display.begin(300)
-    display.update(tracker.read(frame(0)), 1, None)
+    display.update(tracker.read(frame(0)), 1)
     assert display.paint(1.7)
     assert page.host.overlay.t == 0
     assert page.host.overlay.windowFlags() & Qt.WindowTransparentForInput
     assert display.readout.windowFlags() & Qt.WindowDoesNotAcceptFocus
-    display.update(tracker.read(frame(224)), 2, None)
+    display.update(tracker.read(frame(224)), 2)
     display.paint(2.6)
     assert page.host.overlay.t == pytest.approx(10.1)
     assert not display.paint(3.1)
     assert not page.host.overlay.isVisible() and not display.readout.isVisible()
-    display.update(tracker.read(frame(225)), 3.2, None)
+    display.update(tracker.read(frame(225)), 3.2)
     display.pid = 301
     assert not display.paint(3.2)
     display.pid = 300
-    display.update(tracker.read(frame(6160)), 3.3, None)
+    display.update(tracker.read(frame(6160)), 3.3)
     assert not display.paint(3.3)
     page.host.service.settings.macro_enabled = True
     assert display.paint(3.3) and page.host.macro.isVisible()
     display.reset()
     assert not page.host.macro.isVisible()
+
+
+@pytest.mark.parametrize(
+    "actual,expected",
+    [(1006, "+0.8s"), (977, "−0.5s"), (988, "0.0s"), (987, "0.0s"), (989, "0.0s")],
+)
+def test_difference_uses_unrounded_loops_and_never_displays_negative_zero(actual, expected):
+    assert clock_text(988) == "0:44.1"
+    assert clock_text(1006) == "0:44.9"
+    assert clock_text(1343) == "1:00.0"
+    assert difference(actual, 988)[0] == expected
+
+
+def test_running_and_recorded_delay_use_the_same_rounding_as_play(page):
+    display = page.hud
+    display.begin(555)
+    depot, target = display.targets["Supply Depot", 1]
+    states = page.host.overlay.highlights
+    for late, text in [(28, "+1.2s"), (84, "+3.8s"), (140, "+6.2s"), (588, "+26.2s")]:
+        sample = Sample(target + late, 110, 0, 14, 15, 14, ())
+        display.update(sample, sample.seconds)
+        assert states.delay(depot, depot) == difference(sample.loop, target)[0] == text
+    event = Event(sample.loop, "Supply Depot", 1, "started")
+    display.update(Sample(sample.loop, 10, 0, 14, 15, 14, (event,)), sample.seconds)
+    assert states.delay(depot, None) == "+26.2s"
+    display.reset()
+
+
+def test_practice_only_uses_game_five_targets_within_the_opening(page):
+    timed, targets = practice_targets(page.build)
+    assert [c.at for c in page.build.visible[:3]] == [17, 39, 44]
+    assert [round(c.at * 22.4) for c in timed.visible[:3]] == [382, 895, 988]
+    assert [loop for _, loop in targets.values()] == [
+        382,
+        895,
+        988,
+        1949,
+        2232,
+        2466,
+        2667,
+        2766,
+        2970,
+        3233,
+        3529,
+        3843,
+        3984,
+        4383,
+        4478,
+        4974,
+        5115,
+        5640,
+        5822,
+        5899,
+        5956,
+    ]
+    assert targets["Command Center", 2][1] == 2232
+    assert targets["Factory Reactor", 1][1] == 4478
+    assert targets["Stimpack", 1][1] == 3984
+    assert page.timeline.goals and page.timeline.build is page.build
+    assert ("Supply Depot", 6) not in targets
+    assert ("Barracks", 3) not in targets
+    other = page.build.model_copy(update={"origin": "different-game"})
+    assert practice_targets(other) == (other, {})
+
+
+def test_gas_delay_stays_with_its_own_cue_and_first_start(page, tracker, monkeypatch):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    page.launch()
+    page.accept(1, 111, now(), tracker.read(frame(1006, building(1, 20))))
+    cue, _ = page.hud.targets["Refinery", 1]
+    assert page.recorded["Refinery"].text() == "0:44.9"
+    assert page.differences["Refinery"].text() == "+0.8s"
+    states = page.host.overlay.highlights
+    assert states.delay(cue, None) == "+0.8s"
+    assert any(sprite is cue for *_, sprite in page.host.overlay.plan)
+    page.accept(1, 111, now(), tracker.read(frame(1050, dead=(1,))))
+    page.accept(1, 111, now(), tracker.read(frame(2959, building(2, 20))))
+    assert page.differences["Refinery"].text() == "+0.8s"
+    assert states.delay(cue, None) == "+0.8s"
+    assert states.delay(page.hud.targets["Refinery", 2][0], None) is None
+    assert len(states.observed) == 2
+    page.stop()
+    page.finished()
+    assert not page.host.overlay.highlights.observed
+    assert page.differences["Refinery"].text() == "+0.8s"
+
+
+def test_completed_first_sighting_and_extra_structures_never_borrow_a_target(
+    page, tracker, monkeypatch
+):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    page.launch()
+    page.accept(1, 111, now(), tracker.read(frame(2100, building(1, 21, 1))))
+    states = page.host.overlay.highlights
+    first, _ = page.hud.targets["Barracks", 1]
+    assert states.done(first, 94) and states.delay(first, None) is None
+    page.accept(1, 111, now(), tracker.read(frame(2466, building(2, 21))))
+    assert page.recorded["Barracks"].text() == "—"
+    assert page.differences["Barracks"].text() == "—"
+    assert states.delay(page.hud.targets["Barracks", 2][0], None) is None
+    page.accept(1, 111, now(), tracker.read(frame(3000, building(3, 21))))
+    assert len(states.observed) == 2
+    page.stop()
+    page.finished()
+
+
+def test_multiplayer_schedule_has_one_next_cue_and_never_claims_a_delay(page):
+    overlay = page.host.overlay
+    overlay.load(page.build, page.host.pack, page.host.service.settings)
+    depot, barracks = page.build.visible[:2]
+    states = overlay.highlights
+    for t, expected in (
+        (11.99, "later"),
+        (12.0, "ready"),
+        (16.99, "ready"),
+        (17, "now"),
+        (17.99, "now"),
+        (18, "done"),
+    ):
+        overlay.seek(t)
+        focus = overlay.next_cue()
+        assert focus is (barracks if t >= 17 else depot)
+        assert states.state(depot, t, focus) == expected
+        assert states.delay(depot, focus) is None
+    overlay.seek(44.6)
+    assert overlay.next_cue().label == "Orbital Command"
+    assert not states.tracked and not states.observed
+    assert all(states.delay(cue, cue) is None for cue in page.build.visible)
+    states.observed[id(depot)] = None
+    assert states.state(depot, 17.1, barracks) == "done"
+
+
+@pytest.mark.parametrize("speed", [3, 6, 16])
+def test_far_next_cue_is_still_visible_during_a_long_gap(page, speed):
+    overlay = page.host.overlay
+    settings = page.host.service.settings.model_copy(update={"speed": speed})
+    overlay.load(page.build, page.host.pack, settings)
+    overlay.seek(46)
+    focus = overlay.next_cue()
+    assert focus.label == "Orbital Command"
+    assert overlay.highlights.state(focus, 46, focus) == "later"
+    visible = [rect for cue, rect, _ in overlay.sprites(focus) if cue is focus]
+    assert len(visible) == 1 and visible[0].right() <= overlay.track_width
+
+
+def test_practice_only_times_a_confirmed_delay_and_resets_to_schedule(page, monkeypatch):
+    monkeypatch.setattr(hud, "game_area", lambda pid: QRect(0, 0, 1920, 1080))
+    display = page.hud
+    overlay = page.host.overlay
+    display.begin(555)
+    depot, barracks, gas = display.build.visible[:3]
+    first = (Event(382, depot.label, 1, "started"), Event(884, barracks.label, 1, "started"))
+    display.update(Sample(988, 80, 0, 17, 23, 16, first), 1)
+    assert display.paint(1.09)
+    states = overlay.highlights
+    assert overlay.next_cue() is gas and states.state(gas, overlay.t, gas) == "now"
+    assert states.delay(depot, gas) is states.delay(barracks, gas) is None
+    assert states.delay(gas, gas) is None  # interpolation does not create a false warning
+    display.update(Sample(999, 80, 0, 17, 23, 16, ()), 2)
+    assert display.paint(2) and states.delay(gas, gas) == "+0.5s"
+    assert display.readout.parts[-1] == "Next   Refinery"
+    display.update(Sample(1006, 80, 0, 17, 23, 16, (Event(1006, "Refinery", 1, "started"),)), 3)
+    assert display.paint(3)
+    assert states.state(gas, overlay.t, overlay.next_cue()) == "done"
+    assert states.delay(gas, None) == "+0.8s"
+    assert display.readout.parts[-1] == "Next   Orbital Command"
+    display.update(Sample(1300, 80, 0, 17, 23, 16, ()), 4)
+    assert display.paint(4) and states.delay(gas, None) == "+0.8s"
+    assert any(cue is gas for cue, _, _ in overlay.sprites())
+    display.update(Sample(1950, 80, 0, 17, 23, 16, ()), 4.5)
+    assert display.paint(4.5) and states.delay(gas, None) == "+0.8s"
+    assert any(cue is gas and rect.left() < 0 < rect.right() for cue, rect, _ in overlay.sprites())
+    display.update(Sample(2020, 80, 0, 17, 23, 16, ()), 5)
+    assert display.paint(5)
+    assert all(cue is not gas for cue, _, _ in overlay.sprites())
+    assert overlay.next_cue().label == "Command Center"  # optional signal unavailable
+    display.reset()
+    assert not overlay.highlights.observed and not overlay.highlights.tracked
+
+
+def test_out_of_order_completion_and_unmatched_base_cannot_hide_a_late_depot(page):
+    display = page.hud
+    overlay = page.host.overlay
+    display.begin(555)
+    depot, barracks = display.build.visible[:2]
+    events = (Event(0, "Command Center", 1, "present"), Event(522, "Barracks", 1, "started"))
+    display.update(Sample(525, 80, 0, 17, 23, 16, events), 1)
+    overlay.seek(525 / 22.4)
+    assert overlay.next_cue() is depot
+    assert overlay.highlights.delay(depot, depot) == "+6.4s"
+    assert overlay.highlights.done(barracks, overlay.t)
+    overlay.seek(58)
+    assert overlay.next_cue() is depot  # the icon is still partly visible
+    overlay.seek(84)
+    assert overlay.next_cue() is not depot  # skipping a cue cannot lock the strip
+    display.reset()
+
+
+@pytest.mark.parametrize("speed", [3, 6, 16])
+def test_late_numbers_remain_attached_in_crowded_lanes_and_at_the_left_edge(page, speed):
+    overlay = page.host.overlay
+    settings = page.host.service.settings.model_copy(update={"speed": speed})
+    overlay.load(page.hud.build, page.host.pack, settings)
+    states = overlay.highlights
+    states.tracked = {id(cue): loop for cue, loop in page.hud.targets.values()}
+    for t in (54.1, 107, 126.2, 127.8, 201.4, 238.4, 274.8):
+        states.observed = {
+            key: loop + 18 for key, loop in states.tracked.items() if loop + 18 <= t * LOOPS
+        }
+        overlay.seek(t)
+        focus = overlay.next_cue()
+        sprites = list(overlay.sprites(focus))
+        width = overlay.track_width
+        height = overlay.track_height
+        badges = list(
+            cue_badges(sprites, states, focus, t, width, height / overlay.rows, lambda text: 33)
+        )
+        assert sum(label == "+0.8s" for _, label, _ in badges) == sum(
+            id(cue) in states.observed for cue, _, _ in sprites
+        )
+        for i, (badge, text, state) in enumerate(badges):
+            assert text == {"done": "+0.8s", "ready": "READY", "now": "NOW"}[state]
+            assert 0 <= badge.left() < badge.right() <= width
+            assert 0 <= badge.top() < badge.bottom() <= height
+            assert not any(badge.intersects(other) for other, _, _ in badges[:i])
+
+
+def test_ready_now_and_running_late_above_the_same_building(page):
+    overlay = page.host.overlay
+    page.hud.begin(555)
+    depot, target = page.hud.targets["Supply Depot", 1]
+    states = overlay.highlights
+    states.tracked = {id(depot): target}
+    for delta, expected in [
+        (-5.01, ""),
+        (-5, "READY"),
+        (0, "NOW"),
+        (0.5, "NOW  +0.5s"),
+        (4, "+0.8s"),
+    ]:
+        states.sample_loop = target + round(delta * LOOPS)
+        if delta == 4:
+            states.observed[id(depot)] = target + 18
+        overlay.seek(depot.at + delta)
+        focus = overlay.next_cue()
+        sprites = list(overlay.sprites(focus))
+        icon = next(rect for cue, rect, _ in sprites if cue is depot)
+        badges = list(cue_badges(sprites, states, focus, overlay.t, 408, 75, lambda s: len(s) * 7))
+        if expected:
+            ((badge, text, _),) = badges
+            assert text == expected
+            assert badge.center().x() == pytest.approx(icon.center().x())
+            assert badge.center().y() < icon.center().y()
+        else:
+            assert not badges
+    page.hud.reset()
 
 
 def test_failed_launch_leaves_screen_usable(page, monkeypatch):
@@ -788,12 +1051,14 @@ def test_no_stale_results_on_opponent_change(page, tracker, monkeypatch):
     page.accept(1, 111, now(), tracker.read(frame(396, building(1))))
     page.stop()
     page.finished()
-    assert page.recorded["Supply Depot"].text() == "0:17"
+    assert page.recorded["Supply Depot"].text() == "0:17.7"
+    assert page.differences["Supply Depot"].text() == "+0.6s"
     page.race.setCurrentText("Protoss")
     assert page.recorded["Supply Depot"].text() == "—"
-    assert not page.attempt and page.start_button.text() == "Start match"
+    assert page.differences["Supply Depot"].text() == "—"
+    assert not page.attempt and page.start_button.text() == "Start practice"
     assert page.status.text().startswith("Ready")
-    assert "Protoss" in page.subtitle.text()
+    assert "Protoss" in page.you.summary.text()
 
 
 @pytest.mark.parametrize("frozen", [False, True], ids=["reloaded-pythonw", "packaged"])

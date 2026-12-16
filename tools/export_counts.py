@@ -13,6 +13,9 @@ from companion.planning.profiles import PROFILES
 from companion.planning.reference import BIRTHS, GAME5_HASH
 from companion.planning.spec import HORIZON, LOOPS, MAIN
 
+# Multiple cue sheets can refer to the same player in the same game.
+RECORDINGS = {(sha, pid): marks for sha, pid, marks in PROFILES.values() if sha}
+
 
 def export_production(files):
     """Keep per-facility events separate from checked aggregate counts."""
@@ -22,8 +25,7 @@ def export_production(files):
         "# fmt: off",
         "PRODUCTION = {",
     ]
-    sources = [(GAME5_HASH, 1)] + [(h, pid) for h, pid, _ in PROFILES.values() if h]
-    for digest, pid in sources:
+    for digest, pid in [(GAME5_HASH, 1), *RECORDINGS]:
         game = decode_replay(files[digest].read_bytes())
         reviewed = None
         last = min(game.frames, round(480 * LOOPS))
@@ -67,9 +69,7 @@ def main():
         "# fmt: off",
         "RECORDINGS = {",
     ]
-    for digest, pid, marks in PROFILES.values():
-        if not digest:
-            continue
+    for (digest, pid), marks in RECORDINGS.items():
         game = sc2reader.load_replay(str(files[digest]), load_level=3, load_map=False)
         last = min(game.frames, round(480 * LOOPS))
         if not any(p.pid == pid and p.play_race == "Terran" for p in game.players):

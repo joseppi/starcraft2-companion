@@ -6,11 +6,12 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QPainter
 from PySide6.QtWidgets import QWidget
 
-from companion.model import stamp
-from companion.planning.spec import LOOPS
+from companion.cue_highlights import CueHighlights
 from companion.session import macro_window
 from companion.timeline import placement
 from companion.windows import bounds, find_game, owns, user
+
+from .timing import selected_targets
 
 
 def game_area(pid):
@@ -59,10 +60,8 @@ class Readout(QWidget):
         self.setFocusPolicy(Qt.NoFocus)
         self.parts = ()
 
-    def set_sample(self, sample, latest):
-        msg = "Watching starts"
-        if latest:
-            msg = f"{stamp(latest.loop / LOOPS)}  {latest.name} #{latest.number}"
+    def set_sample(self, sample, upcoming):
+        msg = f"Next   {upcoming.label}" if upcoming else "Opening complete"
         parts = (f"{sample.minerals} M", f"{sample.gas} G", f"{sample.used}/{sample.cap}", msg)
         if self.parts != parts:
             self.parts = parts
@@ -80,25 +79,36 @@ class Readout(QWidget):
             f.setWeight(QFont.DemiBold)
             p.setFont(f)
             for x, width, color, value in zip(
-                (6, 78, 149, 220),
-                (69, 68, 67, 182),
-                ("#78caff", "#8be596", "#e4effc", "#78e5cc"),
-                self.parts,
+                (0, 68, 133),
+                (68, 65, 65),
+                ("#78caff", "#8be596", "#e4effc"),
+                self.parts[:3],
+                strict=True,
             ):
                 p.setPen(QColor(color))
                 p.drawText(QRect(x, 0, width, 32), Qt.AlignCenter, value)
+            p.fillRect(198, 7, 1, 18, QColor("#344658"))
+            area = QRect(205, 0, 198, 32)
+            p.setPen(QColor("#c6d9e7"))
+            text = p.fontMetrics().elidedText(self.parts[3], Qt.ElideRight, area.width())
+            p.drawText(area, Qt.AlignCenter, text)
 
 
 class PracticeHud:
     def __init__(self, host, build):
         self.host = host
-        self.build = build
+        self.select(build)
         self.readout = Readout()
         self.pid = None
         self.sample = None
 
+    def select(self, build, pack=None):
+        self.pack = pack
+        self.build, self.targets = selected_targets(build)
+
     def reset(self):
         self.hide()
+        self.host.overlay.highlights = CueHighlights()
         self.pid = None
         self.sample = None
         self.anchor = 0
@@ -109,16 +119,27 @@ class PracticeHud:
     def begin(self, pid):
         self.reset()
         self.pid = pid
-        self.host.overlay.load(self.build, self.host.pack, self.host.service.settings)
+        self.host.overlay.load(self.build, self.pack or self.host.pack, self.host.service.settings)
         self.host.overlay.setWindowOpacity(self.host.service.settings.opacity)
         self.readout.setWindowOpacity(self.host.service.settings.opacity)
 
-    def update(self, sample, received, latest):
+    def update(self, sample, received):
         if not self.sample or self.sample.loop != sample.loop:
             self.anchor = received
         self.sample = sample
         self.received = received
-        self.readout.set_sample(sample, latest)
+        states = self.host.overlay.highlights
+        states.sample_loop = sample.loop
+        states.tracked = {
+            id(cue): loop
+            for (name, _), (cue, loop) in self.targets.items()
+            if name in sample.tracked
+        }
+        for event in sample.events:
+            target = self.targets.get((event.name, event.number))
+            if target and event.state in ("started", "present", "complete"):
+                observed = event.loop if event.state == "started" else None
+                states.observed.setdefault(id(target[0]), observed)
 
     def hide(self):
         self.host.overlay.hide()
@@ -138,7 +159,12 @@ class PracticeHud:
             self.readout.hide()
             self.host.overlay.hide()
             cycle = macro_window(t, self.build.cutoff, s.macro_interval, s.macro_duration)
-            if s.macro_enabled and cycle is not None:
+            # The existing macro reminder is specific to SCVs and MULEs.
+            if (
+                s.macro_enabled
+                and getattr(self.build, "race", "Terran") == "Terran"
+                and cycle is not None
+            ):
                 age = elapsed - self.build.cutoff - cycle * s.macro_interval
                 self.host.macro.display(
                     area, s, self.host.pack, now, cycle != self.cycle and age < 1, age
@@ -152,6 +178,7 @@ class PracticeHud:
         overlay = self.host.overlay
         overlay.setGeometry(rect)
         overlay.seek(min(elapsed, self.build.cutoff - 0.001))
+        self.readout.set_sample(self.sample, overlay.next_cue())
         self.readout.setGeometry(readout)
         if not overlay.isVisible():
             overlay.show()

@@ -5,6 +5,9 @@ from replay file order. Do not assign a series link to all games in a match.
 """
 
 YOUTUBE = {
+    # WCS Global Finals 2016 · ByuN vs Dark · King Sejong Station (game 5).
+    # The broadcast stays on the stage for the first seconds of this map.
+    "ae7e4d9b863e2e379b2777f6e804381c9d2114248c09dc2d993ed1671e3f3076": ("c2IlcS7AHxM", 3640),
     # dallas25 · Maru vs herO
     "b6b18c77cc6a9d36e442da202a78c02d4f0cea055a23fff6ec542fc77f493670": ("DnxvB6kr5eQ", 2140),
     "2118710eb4a970d745f22acdfe87f912526efbcaa7f21247d696f1359986560c": ("DnxvB6kr5eQ", 3110),
@@ -215,7 +218,7 @@ YOUTUBE = {
     # ewc25 · Cure vs Maru
     "7229037acd3afb167d3da9aa820ecb3860ac22c60e76f9ad252f0653fca5d38a": ("U7nOTpKQbrs", 40),
     "a296d97a7b4b4fc246784c94ff276339147c995e00d238aeae308156af1ce9b0": ("U7nOTpKQbrs", 1430),
-    "84ebb4a529cad8cddfe01375e624af0d35575ffecf4d47a08ad2290913e66fae": ("U7nOTpKQbrs", 2320),
+    "84ebb4a529cad8cddfe01375e624af0d35575ffecf4d47a08ad2290913e66fae": ("U7nOTpKQbrs", 2180),
     "8ebdba097b6e1da0226bd4e4617c8def4c76c9e45cb12fd1795f8d9743d8cfa4": ("U7nOTpKQbrs", 3440),
     # ewc25 · Astrea vs ByuN
     "3dc74354a5a3878e36ddca58f5c310982467afdd5d370b8b64f2ca272cecb0c1": ("cboc-092BKc", 30),
@@ -281,6 +284,10 @@ YOUTUBE = {
     "6a991c84ce5f7454bd2871508b16106327c7685da4fd900c7057ed4cfdde1bc9": ("kj4Du-YKJIM", 1150),
     "994d07426d26f60cdfdb940885ab4d626dfe7c26ae917f2b7d2f0c61fa85042d": ("kj4Du-YKJIM", 1790),
     "f3cb3015532d614648168b5053b23d96768abf50abc77f45c3a3bbf22e79c1b7": ("kj4Du-YKJIM", 2480),
+    # hsc28 · Clem vs Lambo · Ruby Rock, Tourmaline, 10000 Feet (CranKy Ducklings)
+    "e66a036fe7b14f108405a810525ce400a64f8f974d45d7b5e5bffab62fb71359": ("57PogIt1GMQ", 36),
+    "d7fe439046273d411b52caf115843340e42ee1e8a5d63e9ffa896c749786b258": ("57PogIt1GMQ", 1210),
+    "c5795485fe456a4fae0ca4acf3d3597b26d58d91ab5e41e0339f4d6af2c05546": ("57PogIt1GMQ", 1696),
     # hsc28 · HeroMarine vs Zoun
     "e62bc836c2ffbc3f8210180e873420edc9efbe0aa64fb4d636998ad10c8a5d6f": ("zKCom6YPouA", 7090),
     "47210c03cf0b30f4fd2fefd421e6235c0488812b8ec3de0e4560c4e3c0f2bdd1": ("zKCom6YPouA", 8360),
@@ -415,3 +422,153 @@ YOUTUBE = {
     "da7d696fd61472f52b584b32a067ce586103679297b6dfa2e82b75d6bbe97423": ("wcTjIuobZVk", 3910),
     "4396ce72cf54e0dd15fbb2a850475599496acb50883f0887e4b6c4a43e39b233": ("wcTjIuobZVk", 4560),
 }
+
+
+# Additional casts of the same map. EWC Extra edits out breaks, so the two
+# uploads need independently checked offsets even when the camera feed matches.
+ALTERNATE_VIDEOS = {
+    # The second official-feed segment starts with King Sejong Station (games 5–6).
+    # Its 55:11 duration matches the remainder of the 1:55:52 broadcast from 1:00:41.
+    "ae7e4d9b863e2e379b2777f6e804381c9d2114248c09dc2d993ed1671e3f3076": (
+        ("Bilibili", "BV1ps411x7h7", 0, 2),
+    ),
+    # Maru vs Cure · Playoffs
+    "7229037acd3afb167d3da9aa820ecb3860ac22c60e76f9ad252f0653fca5d38a": (
+        ("YouTube", "8VfAcNgAXY4", 18915),
+    ),
+    "a296d97a7b4b4fc246784c94ff276339147c995e00d238aeae308156af1ce9b0": (
+        ("YouTube", "8VfAcNgAXY4", 20295),
+    ),
+    "84ebb4a529cad8cddfe01375e624af0d35575ffecf4d47a08ad2290913e66fae": (
+        ("YouTube", "8VfAcNgAXY4", 21065),
+    ),
+    "8ebdba097b6e1da0226bd4e4617c8def4c76c9e45cb12fd1795f8d9743d8cfa4": (
+        ("YouTube", "8VfAcNgAXY4", 22285),
+    ),
+    # HeroMarine vs Lambo · Play-in
+    "e644ba47cad7a802d63652308b8e156603951368f46544c370d9da86e2207ffc": (
+        ("YouTube", "NX7vQimGvCU", 7535),
+    ),
+    "475dd6bbb105c7ecd6bf4d3f80ca2ef74504ab8851d5b87966cdb87adfb0b736": (
+        ("YouTube", "NX7vQimGvCU", 8305),
+    ),
+    # HeroMarine vs Lambo · Decider
+    "6e8a77dc4f368d30b8d8307c0ac8cb245797eb8ef759df137811894b9d568641": (
+        ("YouTube", "NX7vQimGvCU", 16605),
+    ),
+    "a421c978cbc4c8f7c5e80b92413518fdeb4e989270b7b1fbe87b6f07e1950328": (
+        ("YouTube", "NX7vQimGvCU", 17105),
+    ),
+    "7c6c7d4eb490a53738ccae22fd941d04fe029f546c0cbaf77873756566b3dea1": (
+        ("YouTube", "NX7vQimGvCU", 17980),
+    ),
+}
+
+
+# SC2Links match IDs, cross-checked against the tournament bracket, round and broadcast.
+# Map offsets disambiguate rematches on a shared stream. No player-name matching at runtime.
+_SERIES = (
+    (39250, "c2IlcS7AHxM", (3640,)),  # WCS 2016 final
+    # dallas25
+    (63572, "DnxvB6kr5eQ", (2140, 3110, 3660, 4370, 4970)),
+    (63575, "DnxvB6kr5eQ", (20290, 20890, 21990, 22990)),
+    (63576, "DnxvB6kr5eQ", (25720, 26820, 28230, 28990, 29760)),
+    (63570, "n56Len3aqWk", (27290, 28150, 28770, 31040)),
+    # ewc24
+    (62698, "-26SrDdYS9E", (2800, 4090, 4790)),
+    (62700, "-26SrDdYS9E", (12330, 13820, 14360, 15800, 16290)),
+    (62701, "-26SrDdYS9E", (18290, 19180, 19940)),
+    (62702, "-26SrDdYS9E", (21320, 22000, 22850)),
+    (62704, "-26SrDdYS9E", (29180, 30120, 30910, 31650, 32430)),
+    (62706, "-26SrDdYS9E", (34540, 35740, 36390)),
+    (62729, "0ADl8RYC7p4", (10, 450, 1620, 4080)),
+    (62742, "3BHqO42GOd4", (0, 710)),
+    (62711, "7bqf6MPeEF4", (0, 1420, 2060, 3150, 4420)),
+    (62735, "84Wdu5Rk6fM", (30, 990, 1490)),
+    (62716, "9UFAEfrmFP0", (0, 2060, 2930, 4380, 5220)),
+    (62749, "CFtpc_y9hds", (0, 690, 1970, 2900, 4550)),
+    (62748, "EyTC2VHneIA", (0, 950, 2470, 3880)),
+    (62714, "JXTiBMYDzjY", (30, 470, 1020)),
+    (62724, "OpRnZLgUPbk", (410, 1430, 2000, 3120)),
+    (62721, "Q-Gqp1_PbIY", (30, 780, 1650)),
+    (62737, "SSRWu_H7tCg", (10, 450, 980)),
+    (62744, "VePTI8oz7_U", (10, 660, 1380)),
+    (62740, "XRORVs1UZYw", (0, 930)),
+    (62739, "a_CUYglDSTw", (10, 1970)),
+    (62746, "bAkifkwXHp0", (10, 730, 1710, 2840)),
+    (62699, "ho0jnaniSTc", (10, 1700, 2780, 3780, 4540)),
+    (62725, "iiCQkborPQ4", (12660, 13960, 14920, 17370, 18270)),
+    (62727, "iiCQkborPQ4", (24100, 25160, 26180, 27540, 28170)),
+    (62708, "j8TVo2cwcKc", (3710, 5050, 5930)),
+    (62720, "j8TVo2cwcKc", (29300, 29930, 30970, 31800, 32340)),
+    (62712, "thtDj2x2igc", (2970, 3350, 3950, 4570)),
+    (62713, "thtDj2x2igc", (6340, 8100, 8950, 9950, 11050)),
+    (62715, "thtDj2x2igc", (15710, 16720, 17670, 18590, 20060)),
+    (62717, "thtDj2x2igc", (21620, 22180, 22710, 23790)),
+    (62736, "tk7AzKnTE98", (10, 660)),
+    (62734, "v-hXQEcWVgc", (30, 570)),
+    (62738, "xyqPMAL2o_E", (30, 890)),
+    (62741, "y9pqL_TTCtc", (10, 1760)),
+    # ewc25
+    (63718, "HxKFRKELS00", (0, 460)),
+    (63725, "IhZq9quQ0Lg", (3470, 4090, 5340, 6560)),
+    (63727, "IyPcv7ELzxc", (30, 830, 1340)),
+    (63712, "NX7vQimGvCU", (10010, 11110, 11410)),
+    (63721, "NX7vQimGvCU", (31480, 32230)),
+    (63740, "QYVLDo8Hva4", (50, 800, 2030)),
+    (63731, "RSOY_xGWaHE", (10, 790, 1810, 3350)),
+    (63738, "U7nOTpKQbrs", (40, 1430, 2180, 3440)),
+    (63710, "cboc-092BKc", (30, 1230, 1720)),
+    (63715, "g4WFDV6s8D8", (40, 620)),
+    (63729, "k9tUYA6ekNY", (20, 990, 1590, 2320, 3280)),
+    (63714, "oKd0cMAwYxg", (30, 490, 1400)),
+    (63720, "oWilrBJNX3Y", (40, 740)),
+    (63713, "u_d6K4LKw1Q", (60, 680, 1440)),
+    (63743, "ui4To3hMV-U", (16790, 17560, 18450, 19200)),
+    (63735, "vUhe3P6Y-XY", (40, 830, 1520)),
+    (63730, "v_T4clveMX8", (40, 820, 2700, 3580, 5140)),
+    (63741, "wRZ2Yz2zQhc", (30, 1070, 2500, 4290)),
+    (63711, "wr2Eg4Srcoc", (30, 790)),
+    # hangzhou26
+    (63954, "SqQnk4vSzSo", (50, 810, 1520, 2460, 3340)),
+    # hsc28
+    (63933, "zKCom6YPouA", (7090, 8360, 8910, 10560, 11580)),
+    (63934, "zKCom6YPouA", (13180, 13920, 14650)),
+    (63935, "zKCom6YPouA", (16800, 17670, 18670)),
+    (63936, "zKCom6YPouA", (20900, 21700, 22250, 23720, 25550)),
+    (63937, "zKCom6YPouA", (27340, 27820, 28410, 28870)),
+    (63938, "zKCom6YPouA", (30650, 31500, 32330, 32800)),
+    (63939, "zKCom6YPouA", (39360, 40160, 41620, 42070)),
+    # hsc29
+    (64225, "694mhxfUR8Q", (6940, 7830)),
+    (64228, "694mhxfUR8Q", (12930, 13880, 15070)),
+    (64230, "694mhxfUR8Q", (21650, 22640, 23820, 25190, 26590)),
+    (64232, "694mhxfUR8Q", (37340, 37890, 39770, 41140)),
+    (64232, "Lo48yEbRcmk", (5920, 6330)),
+    # kat24
+    (62059, "1OwtRmfWEIE", (20, 1320, 2110)),
+    (62060, "C0O7HJu8Yzc", (10, 1190, 3700, 4200)),
+    (62052, "FW0yIIrw14A", (0, 980, 1730, 2690, 3140)),
+    (62051, "I0GMN80JT5M", (10, 1160, 2590, 3460, 4060)),
+    (62057, "fvf0Oz2wAeA", (0, 690, 1370)),
+    (62056, "lMGgrXnTazU", (0, 1400, 2130, 2750, 3680)),
+    (62053, "oCUjoJ-h5cc", (10, 1010, 1960)),
+    (62049, "uy_Me3Y_Rl0", (0, 1670, 3020, 5200, 6570)),
+    # spring24
+    (62568, "1SXthxDUODM", (10, 780, 1530, 2180)),
+    (62566, "5U0KUNR6XLI", (0, 1100, 1790, 3240)),
+    (62557, "KR651Hb5J-M", (10, 1090, 1440)),
+    (62561, "RS80Y-kGQDg", (0, 870, 1420, 2340, 3040)),
+    (62562, "_x1t2F0fy_U", (0, 1110, 1510, 3080)),
+    (62563, "rrypIVk4MzA", (10, 1660, 2930, 3660)),
+    (62567, "wcTjIuobZVk", (10, 1270, 2020, 3910, 4560)),
+)
+_MATCH_BY_START = {(video, t): match for match, video, times in _SERIES for t in times}
+SC2LINKS = {key: _MATCH_BY_START[pair] for key, pair in YOUTUBE.items() if pair in _MATCH_BY_START}
+# These maps belong to verified series but have no verified start in the available broadcast.
+SC2LINKS.update(
+    {
+        "f7da15c55f787a1ad66c487ee2921e389fc25e65387ebbc307dc2b6ca564d115": 63935,
+        "469862db29a729eea86edc064bab929be92668ede8f0b52863da4cd7985f313e": 64225,
+    }
+)

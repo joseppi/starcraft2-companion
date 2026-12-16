@@ -7,6 +7,7 @@ from companion.dialogs import Review
 from companion.imports import paste
 from companion.model import seed
 from companion.planning.review import reorder
+from companion.service import Service
 from companion.window import Window
 
 
@@ -101,6 +102,87 @@ def test_duplicates(app, service):
     duplicate(QMessageBox.DestructiveRole)
     assert service.get(1).cutoff == 150 and len(service.builds) == 3
     window.shutdown()
+
+
+def test_same_title_edit_stays_on_its_saved_id(app, service, monkeypatch):
+    a = service.save(paste("0:40 Barracks\n1:40 Barracks Reactor")[0], activate=True)
+    b = service.save(paste("0:17 Supply Depot\n0:44 Refinery")[0])
+    assert (a, b) == (2, 3)
+    active = service.get(a).model_dump()
+    edited = service.get(b).model_dump()
+    w = Window(service, False)
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: pytest.fail("Unexpected replacement"))
+    dlg = Review(w, [service.get(b)], b)
+    dlg.cut.setText("2:01")
+    assert "only this opening" in dlg.alert.text()
+    dlg.persist()
+    assert dlg.result() == dlg.DialogCode.Accepted
+    w.shutdown()
+
+    reopened = Service(service.folder / "library.sqlite")
+    try:
+        assert (reopened.active, reopened.selected) == (a, b)
+        assert reopened.get(a).model_dump() == active
+        assert reopened.get(b).model_dump() == edited | {"cutoff": 121}
+    finally:
+        reopened.engine.dispose()
+
+
+def test_conflicting_rename_offers_copy_and_protects_saved_records(app, service):
+    w = Window(service, False)
+    key = service.save(paste("0:17 Supply Depot")[0])
+    prev = service.get(key)
+    name = service.get(1).name
+    dlg = Review(w, [prev], key)
+    dlg.name.setText(f"  {name.upper()}  ")
+    assert not dlg.save.isEnabled() and not dlg.activate.isEnabled()
+    assert dlg.copy.isEnabled() and "save a copy" in dlg.alert.text()
+    with pytest.raises(ValueError, match="different name"):
+        service.patch(key, {"name": name})
+    dlg.persist(as_copy=True)
+    assert service.get(key) is prev and service.active == 1
+    assert service.selected not in (1, key)
+    assert service.get(service.selected).name == name.upper() + " (copy)"
+    w.shutdown()
+
+
+def test_ambiguous_import_never_offers_arbitrary_replacement(app, service, monkeypatch):
+    w = Window(service, False)
+    service.save(seed())
+    before = dict(service.builds)
+    dlg = Review(w, [seed()])
+    dlg.cut.setText("2:00")
+
+    def copy_only(box):
+        assert box.text().startswith("2 saved openings")
+        assert all(box.buttonRole(btn) != QMessageBox.DestructiveRole for btn in box.buttons())
+        assert box.defaultButton().text() == "Save copy"
+        box.defaultButton().click()
+
+    monkeypatch.setattr(QMessageBox, "exec", copy_only)
+    dlg.persist()
+    assert len(service.builds) == 3 and service.get(3).cutoff == 120
+    assert all(service.get(i) is old for i, old in before.items())
+    w.shutdown()
+
+
+def test_changed_target_during_import_prompt_cannot_be_replaced(app, service, monkeypatch):
+    w = Window(service, False)
+    dlg = Review(w, [seed()])
+    dlg.cut.setText("2:01")
+
+    def replace_stale(box):
+        assert "Active opening" in box.informativeText()
+        service.patch(1, {"favorite": True})
+        next(
+            btn for btn in box.buttons() if box.buttonRole(btn) == QMessageBox.DestructiveRole
+        ).click()
+
+    monkeypatch.setattr(QMessageBox, "exec", replace_stale)
+    dlg.persist()
+    assert "changed" in dlg.alert.text()
+    assert service.get(1).favorite and service.get(1).cutoff == 275
+    w.shutdown()
 
 
 def test_bad_manual_id_does_not_break_practice(service):

@@ -1,0 +1,578 @@
+"""Copy-only opening cards and role-specific Play slots."""
+
+from dataclasses import replace
+
+from PySide6.QtCore import QAbstractListModel, QMimeData, QSize, Qt, Signal
+from PySide6.QtGui import QDrag, QPainter
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFrame,
+    QLineEdit,
+    QListView,
+    QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
+    QWidget,
+)
+
+from companion.browsing.library import summary as card_summary
+from companion.browsing.openings import search_terms
+from companion.maps_ui import MIME
+from companion.model import stamp
+from companion.planning.catalog import TAGS
+from companion.sidebar import OpeningTitle
+from companion.widgets import box, button, combo, label, row, set_badge
+
+from .session import Replay
+from .ticket_art import COLORS, ArmyStrip, compact, panel, replay_ticket, symbol
+
+OPPONENT_MIME = "application/x-sc2companion-opponent-id"
+CYCLONE_NOTE = "Cyclones now need a Tech Lab. The bot may add a Factory and run late."
+
+
+def trial_marker(trial):
+    label = "Move" if trial.move else (trial.milestone or "Milestone")
+    when = f"{trial.delta:+.1f}s" if round(trial.delta, 1) else "on time"
+    return f"{label} {when}"
+
+
+def trial_summary(trial):
+    if not trial:
+        return ""
+    extra = f"{trial.steps} {'step' if trial.steps == 1 else 'steps'} confirmed"
+    if trial.sites:
+        noun = "site" if trial.sites == 1 else "sites"
+        unit = "tile" if trial.furthest == 1 else "tiles"
+        amount = f"{trial.furthest:.2f}".rstrip("0").rstrip(".")
+        placement = f"max {amount} {unit} off" if trial.furthest else "all exact"
+        extra += f"  ·  {trial.sites} {noun}, {placement}"
+    result = f"{extra}  ·  {trial_marker(trial)}"
+    if trial.within_30s is not None and trial.largest_delta is not None:
+        worst = trial.largest_delta
+        result += f"\n{trial.within_30s}/{trial.steps} finished within 30s of the replay"
+        if trial.outliers:
+            for step, name, delta in trial.outliers[:5]:
+                direction = "late" if delta > 0 else "early"
+                result += f"\n#{step}  ·  {name}  ·  {abs(delta):.1f}s {direction}"
+            if len(trial.outliers) > 5:
+                result += f"\n{len(trial.outliers) - 5} more outside 30s"
+        elif round(worst, 1):
+            direction = "late" if worst > 0 else "early"
+            result += f"  ·  Largest difference {abs(worst):.1f}s {direction}"
+    return result
+
+
+def step_warning(trial):
+    """Report outliers on individual completions separately from departure timing."""
+    if not trial or trial.largest_delta is None or abs(trial.largest_delta) <= 30:
+        return ""
+    direction = "late" if trial.largest_delta > 0 else "early"
+    name = trial.outliers[0][1] if trial.outliers else "Step"
+    return f"{name} {abs(trial.largest_delta):.1f}s {direction}"
+
+
+def timing_warning(ticket):
+    trial = ticket.trial
+    if not (warning := step_warning(trial)):
+        return ""
+    previous = "Earlier test" if ticket.needs_retest else "SC2 test"
+    return f"{previous}  ·  {warning}  ·  {trial_marker(trial)}"
+
+
+def describe(ticket):
+    army = ", ".join(f"{n} × {name}" for name, n in ticket.army) or "No army units yet"
+    details = f"{ticket.player} vs {ticket.opponent}  ·  {ticket.matchup}  ·  {ticket.arena}"
+    status = ticket.status
+    if ticket.needs_retest:
+        status += " · Needs retest\nEarlier controller"
+    if ticket.proof:
+        status += f" · {ticket.proof} against {ticket.against}"
+    timing = f"Production through {stamp(ticket.duration)}"
+    if ticket.checkpoint:
+        title, at = ticket.checkpoint
+        timing += f"  ·  {title} at {stamp(at)} in the replay"
+    note = CYCLONE_NOTE if ticket.legacy_cyclones else ""
+    return "\n".join(
+        filter(
+            None,
+            [
+                details,
+                army,
+                timing,
+                "Counts include later losses and morphs. The first attack may use fewer units.",
+                status,
+                trial_summary(ticket.trial),
+                note,
+            ],
+        )
+    )
+
+
+def adaptive_card(ticket):
+    """Source-map test results must not follow a ticket onto another map."""
+    return replace(
+        ticket,
+        status="Custom" if ticket.status == "Custom" else "Experimental",
+        proof="",
+        trial=None,
+        needs_retest=False,
+    )
+
+
+def summary(ticket):
+    """Keep the rehearsal cue and the kind of test readable in compact windows."""
+    at = f"Through {stamp(ticket.duration)}"
+    style = ticket.style
+    if ticket.checkpoint:
+        action, seconds = ticket.checkpoint
+        at = f"{action} {stamp(seconds)}"
+        if action == style:
+            style = ""
+    proof = "Needs retest" if ticket.needs_retest else ticket.proof
+    return "  ·  ".join(filter(None, (at, proof, style)))
+
+
+def tooltip(side, adaptive=False):
+    if side.ticket:
+        return describe(adaptive_card(side.ticket) if adaptive else side.ticket)
+    if side.card:
+        return card_summary(side.card)
+    if side.preset:
+        return "Dark’s original QueenBot preset requires King Sejong Station LE."
+    return "\n".join(filter(None, [side.build.name, side.arena, side.tag]))
+
+
+class TicketRows(QAbstractListModel):
+    """Provide only the visible rows' metadata, even in a large opening collection."""
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+        self.keys = []
+
+    def replace(self, keys):
+        self.beginResetModel()
+        self.keys = keys
+        self.endResetModel()
+
+    def rowCount(self, parent=None):
+        return 0 if parent is not None and parent.isValid() else len(self.keys)
+
+    def flags(self, index):
+        flags = super().flags(index)
+        return flags | Qt.ItemIsDragEnabled if self.view.dragEnabled() else flags
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid() or not 0 <= index.row() < len(self.keys):
+            return None
+        key = self.keys[index.row()]
+        if role == Qt.UserRole:
+            return key
+        entry = self.view.entries.get(key)
+        if not entry:
+            return None
+        if role in (Qt.DisplayRole, Qt.AccessibleTextRole):
+            return entry.title if isinstance(entry, Replay) else f"{entry.player} · {entry.title}"
+        if role in (Qt.ToolTipRole, Qt.AccessibleDescriptionRole):
+            if isinstance(entry, Replay):
+                return "\n\n".join(tooltip(side) for side in entry.sides)
+            return tooltip(entry, self.view.adapted(entry))
+        return None
+
+
+class TicketCard(QStyledItemDelegate):
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+
+    def sizeHint(self, option, index):
+        return QSize(1, self.view.item_height)
+
+    def paint(self, painter, option, index):
+        item = self.view.entries[index.data(Qt.UserRole)]
+        rect = option.rect.adjusted(0, 0, 0, -6)
+        selected = self.view.selected == index.data(Qt.UserRole) or (
+            self.view.hasFocus() and option.state & QStyle.State_Selected
+        )
+        hover = bool(option.state & QStyle.State_MouseOver)
+        painter.save()
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        if isinstance(item, Replay):
+            replay_ticket(painter, rect, item, self.view.art, self.view.scale, selected, hover)
+        else:
+            panel(painter, rect, item.race, selected, hover)
+            compact(painter, rect.adjusted(12, 9, -12, -7), item, self.view.art, self.view.scale)
+        painter.restore()
+
+
+class Choices(QListView):
+    """Like Game Plan, use copied IDs, never the default list move operation."""
+
+    picked = Signal(object)
+    resized = Signal()
+
+    def __init__(self, mime, name, *, games=False):
+        super().__init__()
+        self.mime = mime
+        self.setAccessibleName(name)
+        self.art = None
+        self.selected = None
+        self.entries = {}
+        self.item_height = 100
+        self.scale = 1
+        self.map_id = ""
+        self.rows = TicketRows(self)
+        self.setModel(self.rows)
+        self.setItemDelegate(TicketCard(self))
+        self.setUniformItemSizes(True)
+        self.setMouseTracking(True)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setMinimumSize(125, 75)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.setStyleSheet("QListView {background:transparent; border:0; padding:0;}")
+        self.setDragEnabled(not games)
+        self.setDefaultDropAction(Qt.CopyAction)
+        if not games:
+            self.setDragDropMode(QAbstractItemView.DragOnly)
+        self.setCursor(Qt.PointingHandCursor)
+        self.clicked.connect(self.pick)
+        self.empty = label("", "hint", True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setParent(self.viewport())
+        self.empty.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.empty.hide()
+
+    def adapted(self, side):
+        return bool(self.map_id and side.ticket and self.map_id != side.ticket.map_id)
+
+    def pick(self, index):
+        if index.isValid():
+            self.picked.emit(index.data(Qt.UserRole))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.empty.setGeometry(self.viewport().rect().adjusted(8, 3, -8, -3))
+        self.resized.emit()
+
+    def keyPressEvent(self, event):
+        if (
+            event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space)
+            and self.currentIndex().isValid()
+        ):
+            self.pick(self.currentIndex())
+            event.accept()
+        else:
+            super().keyPressEvent(event)
+
+    def startDrag(self, supported):
+        item = self.currentIndex()
+        if not item.isValid() or not self.dragEnabled():
+            return
+        mime = QMimeData()
+        mime.setData(self.mime, str(item.data(Qt.UserRole)).encode("ascii"))
+        drag = QDrag(self)
+        drag.setMimeData(mime)
+        rect = self.visualRect(item).intersected(self.viewport().rect())
+        drag.setPixmap(
+            self.viewport()
+            .grab(rect)
+            .scaled(QSize(330, 100), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        )
+        drag.exec(Qt.CopyAction)
+        drag.deleteLater()
+
+
+class Slot(QFrame):
+    """Only copy a known opening from this side's list."""
+
+    cleared = Signal()
+
+    def __init__(self, choices, heading):
+        super().__init__()
+        self.choices = choices
+        self.heading = heading
+        self.setAcceptDrops(True)
+        self.setObjectName("practiceSlot")
+        self.setMinimumWidth(140)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        content = box(self, 12, 3)
+        self.player = label("", "head")
+        self.player.setStyleSheet("font:600 21px 'Segoe UI';")
+        self.player.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.badge = label()
+        self.tag = label()
+        self.clear_button = button("×", self.cleared.emit, "flat", f"Clear {heading.lower()}")
+        self.clear_button.setFixedSize(24, 24)
+        self.clear_button.setStyleSheet("padding:0; font-size:19px; min-height:0;")
+        content.addLayout(row(self.player, self.badge, self.tag, None, self.clear_button, gap=7))
+        self.title = OpeningTitle("")
+        self.title.setStyleSheet("font-weight:600;")
+        self.summary = OpeningTitle("hint")
+        self.army = ArmyStrip()
+        content.addWidget(self.title)
+        content.addWidget(self.summary)
+        content.addWidget(self.army, 1)
+        self.placeholder = label("", "hint", True)
+        self.placeholder.setAlignment(Qt.AlignCenter)
+        self.placeholder.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.placeholder.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        content.addWidget(self.placeholder, 1)
+        self.empty = True
+        self.race = ""
+        self.border()
+
+    def bind(self, side, art, text="", note=""):
+        self.empty = side is None
+        for widget in (
+            self.player,
+            self.badge,
+            self.title,
+            self.summary,
+            self.army,
+            self.clear_button,
+        ):
+            widget.setVisible(not self.empty)
+        self.placeholder.setVisible(self.empty)
+        self.race = side.race if side else ""
+        if not side:
+            self.tag.hide()
+            self.placeholder.setText(
+                f"Choose {self.heading.lower()}\nSelect or drag an opening here."
+            )
+            self.setToolTip("")
+        else:
+            self.player.setText(side.player)
+            self.badge.setText(side.race)
+            self.badge.setStyleSheet(f"color:{COLORS[side.race][2]};font:600 12px 'Segoe UI';")
+            set_badge(self.tag, side.tag)
+            self.title.setText(side.title)
+            if side.card:
+                text = ""
+            self.summary.setText(text)
+            self.summary.setVisible(bool(text))
+            self.summary.setStyleSheet("font-size:12px;color:#e6edf7;")
+            self.army.bind(side, art)
+            self.setToolTip(note or tooltip(side))
+        self.setAccessibleName(self.heading + (" · " + side.player if side else ""))
+        self.setAccessibleDescription(self.toolTip())
+        self.border()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.player.setMaximumWidth(max(50, self.width() - 187))
+
+    def border(self, hover=False):
+        line = "dashed" if self.empty or hover else "solid"
+        bg, edge, _ = COLORS.get(self.race, ("#141f2e", "#405a76", ""))
+        if hover:
+            bg, edge = "#173637", "#69e3cb"
+        self.setStyleSheet(
+            f"QFrame#practiceSlot {{background:{bg};border:1px {line} {edge};border-radius:10px;}}"
+        )
+
+    def selection(self, event):
+        if not self.isEnabled() or event.source() is not self.choices:
+            return None
+        payload = bytes(event.mimeData().data(self.choices.mime))
+        if not payload or len(payload) > 80:
+            return None
+        for key in self.choices.rows.keys:
+            if str(key).encode("ascii") == payload:
+                return key
+        return None
+
+    def dragEnterEvent(self, event):
+        if self.selection(event) is not None:
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+            self.border(True)
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, event):
+        self.border()
+        event.accept()
+
+    def dropEvent(self, event):
+        self.border()
+        key = self.selection(event)
+        if key is not None:
+            self.choices.picked.emit(key)
+            event.setDropAction(Qt.CopyAction)
+            event.accept()
+        else:
+            event.ignore()
+
+
+class Tray(QWidget):
+    """Each opening list scrolls under its fixed selection and filters."""
+
+    def __init__(self, opponent=False, *, games=False):
+        super().__init__()
+        self.games = games
+        self.opponent = opponent
+        self.options = {}
+        self.saved = {}
+        self.filtered = []
+        self.page = 0
+        self.per_page = 1
+        self.setMinimumWidth(177)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        layout = box(self, gap=8)
+        title = "Replays" if games else "Opponent openings" if opponent else "Your openings"
+        self.source = combo(["Library", "All replays" if games else "All openings"])
+        self.source.setAccessibleName(title + " source")
+        self.source.setCurrentIndex(int(opponent or games))
+        self.search = QLineEdit()
+        self.search.addAction(symbol("search"), QLineEdit.LeadingPosition)
+        self.search.setClearButtonEnabled(True)
+        self.search.setAccessibleName("Search " + title.lower())
+        self.search.setPlaceholderText("Search replays" if games else "Search")
+        self.search.setMinimumWidth(50)
+        self.search.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.source.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        if games:
+            layout.addWidget(self.source)
+            layout.addWidget(self.search)
+        else:
+            top = row(self.source, self.search, gap=7)
+            top.setStretch(0, 43)
+            top.setStretch(1, 57)
+            layout.addLayout(top)
+            self.race = combo(["All races", *COLORS])
+            self.style_filter = combo(["All strategies", *TAGS])
+            for box_, name in ((self.race, "race"), (self.style_filter, "strategy")):
+                box_.setAccessibleName(title + " " + name)
+                box_.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                box_.setMinimumWidth(75)
+                box_.currentIndexChanged.connect(self.filter)
+            layout.addLayout(row(self.race, self.style_filter, gap=7))
+        self.source.currentIndexChanged.connect(self.filter)
+        self.search.textChanged.connect(self.filter)
+        self.list = Choices(OPPONENT_MIME if opponent else MIME, title, games=games)
+        self.list.resized.connect(self.resize_list)
+        layout.addWidget(self.list, 1)
+        if not games:
+            return
+        self.count = OpeningTitle("hint")
+        self.prev = button("‹", lambda: self.turn(-1), tip="Previous page")
+        self.next = button("›", lambda: self.turn(1), tip="Next page")
+        for arrow in (self.prev, self.next):
+            arrow.setFixedSize(28, 27)
+            arrow.setStyleSheet("padding:0;min-height:0;font:17px 'Segoe UI';")
+        layout.addLayout(row(self.count, self.prev, self.next, gap=5))
+
+    def bind(self, saved, options, art):
+        self.list.art = art
+        self.saved = saved
+        self.options = options
+        self.filter(reset=False)
+
+    def select(self, key):
+        if self.list.selected != key:
+            self.list.selected = key
+            self.filter(reset=False)
+
+    def turn(self, amount):
+        self.page += amount
+        self.fill()
+
+    def resize_list(self):
+        scale = min(1.35, max(1, self.font().pixelSize() / 14))
+        height = max(1, self.list.viewport().height())
+        minimum = round((159 if self.games else 90) * scale)
+        per = max(1, height // minimum)
+        if self.games and per > 2:
+            per = max(2, height // round(198 * scale))
+        item = max(minimum, min(round((255 if self.games else 112) * scale), height // per))
+        if not self.games:
+            if (item, scale) != (self.list.item_height, self.list.scale):
+                self.list.item_height, self.list.scale = item, scale
+                self.list.doItemsLayout()
+            return
+        if (per, item, scale) != (self.per_page, self.list.item_height, self.list.scale):
+            self.page = self.page * self.per_page // per
+            self.per_page = per
+            self.list.item_height = item
+            self.list.scale = scale
+            self.fill()
+
+    def map_changed(self, digest):
+        self.list.map_id = digest
+
+    def filter(self, *_, reset=True):
+        if reset:
+            self.page = 0
+        self.list.entries = self.options if self.source.currentIndex() else self.saved
+        self.filtered = []
+        words = search_terms(self.search.text())
+        for key, entry in self.list.entries.items():
+            if not self.games:
+                if key == self.list.selected:
+                    continue
+                if self.race.currentIndex() and self.race.currentText() != entry.race:
+                    continue
+                if (
+                    self.style_filter.currentIndex()
+                    and self.style_filter.currentText() != entry.tag
+                ):
+                    continue
+            if words:
+                sides = entry.sides if self.games else (entry,)
+                haystack = " ".join(
+                    " ".join(
+                        (
+                            s.title,
+                            s.player,
+                            s.race,
+                            s.arena,
+                            s.tag,
+                            s.card.search if s.card else tooltip(s, self.list.adapted(s)),
+                        )
+                    )
+                    for s in sides
+                ).casefold()
+                if not all(word in haystack for word in words):
+                    continue
+            self.filtered.append(key)
+        if words and not self.games:
+            self.filtered.sort(
+                key=lambda key: (
+                    -sum(word in self.list.entries[key].player.casefold() for word in words)
+                )
+            )
+        self.fill(reset=reset)
+
+    def fill(self, *, reset=False):
+        total = len(self.filtered)
+        noun = "replay" if self.games else "opening"
+        if self.games:
+            self.page = min(max(0, self.page), max(0, (total - 1) // self.per_page))
+            start = self.page * self.per_page
+            stop = min(total, start + self.per_page)
+            keys = self.filtered[start:stop]
+            self.list.rows.replace(keys)
+            if self.list.selected in keys:
+                self.list.setCurrentIndex(self.list.rows.index(keys.index(self.list.selected)))
+            self.prev.setEnabled(start > 0)
+            self.next.setEnabled(stop < total)
+            self.count.setText(
+                f"{start + 1 if total else 0}–{stop} of {total} replay{'s' if total != 1 else ''}"
+            )
+        else:
+            scroll = self.list.verticalScrollBar()
+            position = 0 if reset else scroll.value()
+            self.list.rows.replace(self.filtered)
+            self.list.doItemsLayout()
+            scroll.setValue(position)
+            self.list.setAccessibleDescription(f"{total} matching openings")
+        if not total:
+            if self.search.text() or self.list.entries:
+                blank = f"No other matching {noun}s"
+            elif not self.source.currentIndex():
+                blank = f"No saved {noun}s. Choose All {noun}s."
+            else:
+                blank = "Open a replay file or browse Discover first."
+            self.list.empty.setText(blank)
+        self.list.empty.setVisible(not total)

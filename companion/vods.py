@@ -1,40 +1,27 @@
-"""Replay-specific video links. Only canonical video URLs reach the desktop opener."""
+"""Exact replay destinations. No network access or player-name matching while browsing."""
 
 import re
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from .tournament_vods import YOUTUBE
-
-# Direct links for manual research. No requests are issued while browsing the catalog.
-TOURNAMENTS = {
-    "hsc29": ("HomeStory_Cup/29", 879),
-    "hsc28": ("HomeStory_Cup/28", 866),
-    "hangzhou26": ("Thunderfire_SC2_Allstar/2025", 867),
-    "fel25": ("FEL_Cracov_2025", None),
-    "ewc25": ("Esports_World_Cup/2025", 852),
-    "hsc27": ("HomeStory_Cup/27", 853),
-    "dallas25": ("2025_DreamHack/Dallas", 848),
-    "hsc26": ("HomeStory_Cup/26", 820),
-    "ewc24": ("Esports_World_Cup/2024", 803),
-    "hsc25": ("HomeStory_Cup/25", 802),
-    "spring24": ("ESL_Pro_Tour/2023/24/Masters/Spring", 795),
-    "kat24": ("IEM_Katowice/2024", 784),
-    "hsc24": ("HomeStory_Cup/24", 783),
-}
+from .planning.benchmarks import fingerprint
+from .planning.profiles import PROFILES
+from .planning.reference import GAME5_HASH, is_game5
+from .tournament_vods import ALTERNATE_VIDEOS, SC2LINKS, YOUTUBE
 
 
-def sources(event, build):
-    if event in TOURNAMENTS:
-        page, listing = TOURNAMENTS[event]
-        yield "Liquipedia", f"https://liquipedia.net/starcraft2/{page}#VODs"
-        if listing:
-            yield "SC2Links", f"https://www.sc2links.com/tournament/?t_id={listing}"
-    tournament = build.creator.replace(" · ", " ")
-    if event == "hangzhou26":
-        tournament = "Thunderfire All-Star 2025"
-    query = f"SC2 {tournament} {build.player} vs {build.track.opponent}"
-    yield "Search YouTube", "https://www.youtube.com/results?" + urlencode({"search_query": query})
+def recording_key(build):
+    """Resolve reviewed sheets to their replay. Never treat a pasted URL as a link."""
+    if build.plan:
+        return ""
+    if build.source == "Replay" and re.fullmatch("[0-9a-f]{64}", build.origin):
+        if build.track and build.track.signature != fingerprint(build):
+            return ""
+        return build.origin
+    if is_game5(build):
+        return GAME5_HASH
+    profile = PROFILES.get(fingerprint(build))
+    return profile[0] if profile else ""
 
 
 def seconds(value):
@@ -58,6 +45,7 @@ class Video:
     platform: str
     video_id: str
     start: int
+    part: int = 1
 
     @property
     def clock(self):
@@ -69,14 +57,17 @@ class Video:
     def url(self):
         if self.platform == "YouTube":
             return f"https://www.youtube.com/watch?v={self.video_id}&t={self.start}s"
+        if self.platform == "Bilibili":
+            query = urlencode({"p": self.part, "t": self.start})
+            return f"https://www.bilibili.com/video/{self.video_id}/?{query}"
         minutes, s = divmod(self.start, 60)
         h, m = divmod(minutes, 60)
         return f"https://www.twitch.tv/videos/{self.video_id}?t={h}h{m}m{s}s"
 
 
-def parse_video(link, start=""):
+def parse_video(link, start="", *, require_time=False):
     """Drop tracking, playlist and redirect parameters. Never open the original string."""
-    invalid = "Paste an HTTPS YouTube video or Twitch /videos/ link."
+    invalid = "Paste a YouTube video, Twitch recording or Bilibili BV link using HTTPS."
     link = link.strip()
     if len(link) > 4096 or not link.isascii() or any(c.isspace() for c in link):
         raise ValueError(invalid)
@@ -90,8 +81,17 @@ def parse_video(link, start=""):
     times.extend(fragment.get("t", []))
     if len(times) > 1:
         raise ValueError("Use a link with a single start time.")
+    if require_time and not start.strip() and not times:
+        raise ValueError("Enter this map’s start time. Use 0:00 if it starts at the beginning.")
     offset = seconds(start.strip() or (times[0] if times else "0"))
     path = url.path.rstrip("/")
+    if host in ("bilibili.com", "www.bilibili.com", "m.bilibili.com") and (
+        match := re.fullmatch(r"/video/(BV[A-Za-z0-9]{10})", path)
+    ):
+        parts = params.get("p", ["1"])
+        if len(parts) != 1 or not re.fullmatch(r"[1-9][0-9]{0,4}", parts[0]):
+            raise ValueError("Use a single Bilibili part number.")
+        return Video("Bilibili", match[1], offset, int(parts[0]))
     if host in ("twitch.tv", "www.twitch.tv", "m.twitch.tv") and (
         match := re.fullmatch(r"/videos/([0-9]{1,20})", path)
     ):
@@ -113,3 +113,66 @@ def parse_video(link, start=""):
 
 
 DEFAULTS = {digest: Video("YouTube", vid, start) for digest, (vid, start) in YOUTUBE.items()}
+CHANNELS = {
+    "c2IlcS7AHxM": "StarCraft Esports",
+    "57PogIt1GMQ": "CranKy Ducklings",
+    "BV1ps411x7h7": "WCS 2016 · Games 5–6",
+    "U7nOTpKQbrs": "EWC Extra",
+    "oKd0cMAwYxg": "EWC Extra",
+    "wr2Eg4Srcoc": "EWC Extra",
+    "8VfAcNgAXY4": "Esports World Cup · Stream A",
+    "NX7vQimGvCU": "Esports World Cup · Stream A",
+    "zKCom6YPouA": "ComeBackTV Lives",
+    "694mhxfUR8Q": "ComeBackTV Lives",
+}
+
+
+@dataclass(frozen=True)
+class Destination:
+    title: str
+    url: str
+    clock: str = ""
+
+
+@dataclass(frozen=True)
+class CardLink:
+    platform: str
+    choices: tuple[Destination, ...]
+
+    @property
+    def label(self):
+        if len(self.choices) == 1:
+            choice = self.choices[0]
+            if choice.clock:
+                return f"{self.platform} · {choice.title} · {choice.clock}"
+            return choice.title
+        return f"{self.platform} · Choose from {len(self.choices)} recordings"
+
+
+def card_links(origin, custom=None):
+    """One icon per platform. An edited time takes priority on the same recording."""
+    groups = {}
+    if match := SC2LINKS.get(origin):
+        groups["SC2Links"] = [
+            Destination(
+                "Open this series on SC2Links", f"https://www.sc2links.com/match/?match={match}"
+            )
+        ]
+    recordings = [custom] if custom else []
+    if video := DEFAULTS.get(origin):
+        recordings.append(video)
+    recordings.extend(Video(*args) for args in ALTERNATE_VIDEOS.get(origin, ()))
+    seen = set()
+    for video in recordings:
+        key = video.platform, video.video_id, video.part
+        if key in seen:
+            continue
+        seen.add(key)
+        source = (
+            "My video" if video is custom else CHANNELS.get(video.video_id, "Tournament broadcast")
+        )
+        part = f" · Part {video.part}" if video.platform == "Bilibili" else ""
+        groups.setdefault(video.platform, []).append(
+            Destination(source + part, video.url, video.clock)
+        )
+    return tuple(CardLink(platform, tuple(choices)) for platform, choices in groups.items())

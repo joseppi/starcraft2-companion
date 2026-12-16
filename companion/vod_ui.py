@@ -1,13 +1,12 @@
-"""Discover's one-click player and per-game video editor."""
+"""Shared card artwork, browser action and optional per-game video editing."""
 
 import sqlite3
 
-from PySide6.QtCore import QPointF, QSize, Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPixmap, QPolygonF
-from PySide6.QtWidgets import QDialog, QLineEdit, QMessageBox
+from PySide6.QtCore import QPointF, QRectF, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtWidgets import QDialog, QLineEdit, QMenu, QMessageBox
 
-from .vods import DEFAULTS, parse_video, sources
-from .widgets import box, button, label, row
+from .vods import DEFAULTS, parse_video
 
 
 def video_icon(platform):
@@ -21,7 +20,26 @@ def video_icon(platform):
             painter.drawRoundedRect(1, 8, 46, 32, 8, 8)
             painter.setBrush(Qt.white)
             painter.drawPolygon(QPolygonF([QPointF(19, 16), QPointF(33, 24), QPointF(19, 32)]))
-        else:
+        elif platform == "SC2Links":
+            # Two interlocking links remain legible on dark cards at 16 logical pixels.
+            painter.translate(24, 24)
+            painter.rotate(-45)
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor("#63c8ff"), 5, Qt.SolidLine, Qt.RoundCap))
+            for x in (-22, 3):
+                painter.drawRoundedRect(QRectF(x, -10, 19, 20), 8, 8)
+            painter.setPen(QPen(QColor("#eaf6ff"), 4, Qt.SolidLine, Qt.RoundCap))
+            painter.drawLine(-10, 0, 10, 0)
+        elif platform == "Bilibili":
+            pink = QColor("#ff89b4")
+            painter.setPen(QPen(pink, 4, Qt.SolidLine, Qt.RoundCap))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(QRectF(4, 12, 40, 30), 7, 7)
+            painter.drawLine(13, 4, 21, 12)
+            painter.drawLine(35, 4, 27, 12)
+            painter.drawLine(16, 23, 16, 30)
+            painter.drawLine(32, 23, 32, 30)
+        elif platform == "Twitch":
             painter.setBrush(QColor("#a970ff"))
             painter.drawPolygon(
                 QPolygonF(
@@ -52,33 +70,67 @@ def video_icon(platform):
 
 def open_url(parent, url):
     if not QDesktopServices.openUrl(QUrl(url)):
-        QMessageBox.warning(parent, "Could not open browser", f"Open this link manually:\n{url}")
+        warning = QMessageBox(
+            QMessageBox.Warning,
+            "Could not open browser",
+            f"Open this link manually:\n{url}",
+            parent=parent,
+        )
+        warning.setAttribute(Qt.WA_DeleteOnClose)
+        warning.open()
+
+
+def show_choices(parent, links, pos):
+    """Keep the chooser beside the card. Opening it does not select the card."""
+    menu = QMenu(parent)
+    menu.setAccessibleName("Watch recording")
+    for link in links:
+        icon = video_icon(link.platform)
+        for choice in link.choices:
+            title = choice.title.replace("&", "&&")
+            if choice.clock:
+                title += "\t" + choice.clock
+            action = menu.addAction(icon, title)
+            action.triggered.connect(lambda checked=False, url=choice.url: open_url(parent, url))
+    menu.aboutToHide.connect(menu.deleteLater)
+    menu.popup(pos)
+
+
+def activate_link(parent, link, pos):
+    if len(link.choices) == 1:
+        open_url(parent, link.choices[0].url)
+    else:
+        show_choices(parent, (link,), pos)
 
 
 class VideoEditor(QDialog):
-    def __init__(self, parent, event, build, custom):
+    def __init__(self, parent, store, build, origin, custom):
+        from .widgets import box, button, label, row
+
         super().__init__(parent)
-        self.store = parent.store
-        self.origin = build.origin
+        self.store = store
+        self.origin = origin
         default = DEFAULTS.get(self.origin)
         video = custom or default
-        self.setWindowTitle("Game VOD")
+        self.setWindowTitle("Edit video link" if video else "Add video link")
         self.setMinimumWidth(475)
         layout = box(self, 20, 12)
-        layout.addWidget(label(f"{build.player} vs {build.track.opponent}", "head", True))
-        layout.addWidget(
-            label(f"{build.creator} · {build.map_name} · {build.track.played}", "hint", True)
-        )
-        layout.addLayout(
-            row(
-                *(
-                    button(name, lambda u=url: open_url(self, u))
-                    for name, url in sources(event, build)
+        layout.addWidget(label(build.name, "head", True))
+        if build.track:
+            layout.addWidget(
+                label(
+                    f"{build.player} vs {build.track.opponent} · {build.map_name} · {build.track.played}",
+                    "hint",
+                    True,
                 )
             )
-        )
         layout.addWidget(
-            label("Paste a YouTube or Twitch link at the start of this map.", "", True)
+            label(
+                "Paste a YouTube, Twitch or Bilibili link. Include the map’s start time in the link "
+                "or enter it below.",
+                "",
+                True,
+            )
         )
         self.link = QLineEdit(video.url if video else "")
         self.link.setAccessibleName("Game VOD URL")
@@ -89,10 +141,10 @@ class VideoEditor(QDialog):
         self.start = QLineEdit()
         self.start.setAccessibleName("Override start time")
         self.start.setPlaceholderText(
-            "Use link time" + (f" · {video.clock}" if video else " or 0:00")
+            f"Use link time · {video.clock}" if video else "Start time · m:ss"
         )
         self.link.textChanged.connect(self.link_changed)
-        layout.addLayout(row(label("Start (optional)", "hint"), self.start))
+        layout.addLayout(row(label("Map starts at", "hint"), self.start))
         self.error = label("", "warn", True)
         self.error.hide()
         layout.addWidget(self.error)
@@ -108,56 +160,21 @@ class VideoEditor(QDialog):
     def link_changed(self):
         self.error.hide()
         try:
-            clock = parse_video(self.link.text()).clock
+            clock = parse_video(self.link.text(), require_time=True).clock
         except ValueError:
-            clock = "0:00"
-        self.start.setPlaceholderText(f"Use link time · {clock}")
+            clock = ""
+        self.start.setPlaceholderText(f"Use link time · {clock}" if clock else "Start time · m:ss")
 
     def save(self, remove=False):
         try:
-            url = None if remove else parse_video(self.link.text(), self.start.text()).url
+            url = (
+                None
+                if remove
+                else parse_video(self.link.text(), self.start.text(), require_time=True).url
+            )
             self.store.set_vod(self.origin, url)
         except (ValueError, sqlite3.Error) as exc:
             self.error.setText(str(exc))
             self.error.show()
             return
         self.accept()
-
-
-class VideoControls:
-    def __init__(self, page):
-        self.page = page
-        self.icons = {name: video_icon(name) for name in ("YouTube", "Twitch")}
-        self.watch = button("Watch", self.play)
-        self.watch.setIconSize(QSize(20, 20))
-        self.edit = button("Find VOD", self.manage, "flat")
-        for control in (self.watch, self.edit):
-            control.setStyleSheet("padding: 2px 6px; font-size: 13px;")
-        self.video = None
-
-    def select(self, event, build, custom):
-        self.event = event
-        self.custom = custom
-        self.video = video = custom or DEFAULTS.get(build.origin)
-        self.watch.setVisible(bool(video))
-        if video:
-            self.watch.setIcon(self.icons[video.platform])
-            tip = f"Watch this game on {video.platform} at {video.clock}"
-            self.watch.setToolTip(tip)
-            self.watch.setAccessibleName(tip)
-        self.edit.setText("…" if video else "Find VOD")
-        tip = "Edit game VOD" if video else "Find or add a video for this map"
-        self.edit.setAccessibleName(tip)
-        self.edit.setToolTip(tip)
-
-    def play(self):
-        if self.page.current and self.video:
-            open_url(self.page, self.video.url)
-
-    def manage(self):
-        if not self.page.current:
-            return
-        dialog = VideoEditor(self.page, self.event, self.page.current, self.custom)
-        if dialog.exec():
-            self.page.populate()
-        dialog.deleteLater()

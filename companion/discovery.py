@@ -10,6 +10,7 @@ from zipfile import ZipFile
 import httpx
 
 from .imports import MAX_REPLAY, decode_replay, replay_builds
+from .map_depot import remember_map
 from .planning.benchmarks import fingerprint, observed
 from .planning.catalog import opening
 from .planning.producers import extract_producers
@@ -229,27 +230,41 @@ def local_source(folder, build):
     return None
 
 
-@lru_cache(maxsize=32)
-def local_producers(path, archive, origin, pid, last):
-    """Restore a legacy timeline in memory from the exact game, off the UI thread."""
+# Catalogs created before map previews have no map index. Remember only the
+# digests seen while scanning each verified ZIP, never the decompressed games.
+_member_digests = {}
+
+
+def verified_replay(path, archive, origin):
+    """Look up one exact game in an already downloaded tournament pack."""
     if not cached(path, path.name, MAX_ARCHIVE if archive else MAX_REPLAY):
-        return []
+        return None
     if archive:
         with ZipFile(path) as games:
-            for entry in games.infolist():
+            for index, entry in enumerate(games.infolist()):
                 if entry.file_size > MAX_REPLAY or not entry.filename.lower().endswith(
                     ".sc2replay"
                 ):
                     continue
+                slot = (path.name, index)
+                if _member_digests.get(slot, origin) != origin:
+                    continue
                 data = games.read(entry)
-                if sha256(data).hexdigest() == origin:
-                    break
-            else:
-                return []
-    else:
-        data = path.read_bytes()
-        if sha256(data).hexdigest() != origin:
-            return []
+                digest = sha256(data).hexdigest()
+                _member_digests[slot] = digest
+                if digest == origin:
+                    return data
+        return None
+    data = path.read_bytes()
+    return data if sha256(data).hexdigest() == origin else None
+
+
+@lru_cache(maxsize=32)
+def local_producers(path, archive, origin, pid, last):
+    """Restore a legacy timeline in memory from the exact game, off the UI thread."""
+    data = verified_replay(path, archive, origin)
+    if not data:
+        return []
     game = decode_replay(data)
     if not any(p.pid == pid and p.play_race == "Terran" for p in game.players):
         return []
@@ -300,7 +315,7 @@ def source(client, key, check):
     return f"https://drive.usercontent.google.com/download?id={key}&export=download&confirm=t"
 
 
-def candidates(data, event):
+def candidates(data, event, profile=None):
     game = decode_replay(data)
     if (
         len(game.players) != 2
@@ -327,6 +342,8 @@ def candidates(data, event):
             b.cutoff = min(420, int(t.end / LOOPS))
             b.name = opening(b).tournament_name(b.player)
         if observed(b) and b.visible and t.ready < b.cutoff * LOOPS:
+            if profile:
+                remember_map(profile, b.origin, getattr(game, "map_hash", None))
             yield b
 
 
@@ -339,7 +356,7 @@ def sync(folder, key, progress, check, *, transport=None):
     def add(data):
         nonlocal skipped
         try:
-            yield from candidates(data, event)
+            yield from candidates(data, event, folder.parent)
         except ValueError:
             skipped += 1
 

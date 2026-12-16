@@ -1,51 +1,64 @@
-"""Play a private match without changing the saved Game Plan."""
+"""Play a private match without changing Library, Discover or Game Plan selections."""
 
+from dataclasses import replace
+from functools import partial
+from pathlib import Path
+from random import shuffle
 from time import perf_counter as now
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QPainter, QPixmap
-from PySide6.QtWidgets import QButtonGroup, QGridLayout, QMessageBox, QSizePolicy, QWidget
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QFileDialog,
+    QHeaderView,
+    QMessageBox,
+    QSizePolicy,
+    QTableWidget,
+    QWidget,
+)
 
 from companion.map_depot import LADDER, cache_file
 from companion.map_preview import render
 from companion.model import seed, stamp
-from companion.planning.spec import LOOPS
+from companion.opponents.tickets import ordered
+from companion.sidebar import OpeningTitle
 from companion.timeline import Timeline
-from companion.widgets import Toggle, box, button, card, combo, label, row
+from companion.widgets import Toggle, box, button, card, label, row
 
-from . import profiles, queenbot
-from .client import (
-    LEVELS,
-    RACES,
-    MatchSpec,
-    documents,
-    ensure_idle,
-    locate,
-    map_bytes,
-)
+from . import profiles, queenbot, replay_match
+from .choices import CYCLONE_NOTE, adaptive_card, describe, summary, timing_warning
+from .client import SUPPORTED_BUILD, MatchSpec, documents, ensure_idle, locate, map_bytes
 from .hud import PracticeHud, show_game
+from .importer import ImportOpponent
+from .jobs import Latest
+from .roster import Catalog, Originals, ReadOnlyTickets, Roster
 from .runner import Worker
+from .session import Opening, PlaySession, Replay
+from .setup import CustomPane, LibraryReplay, ReplayPane, Terrain, divider, participant, segmented
+from .ticket_art import PlayArt, symbol
+from .timing import clock_text, coaching_build, difference
 
-LOADING = ("Loading map", "Starting SC2", "Starting QueenBot", "Joined", "Restarting")
+LOADING = (
+    "Loading map",
+    "Starting SC2",
+    "Starting QueenBot",
+    "Starting opponent",
+    "Joined",
+    "Restarting",
+)
 
 
-class Terrain(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.image = None
-        self.setMinimumSize(125, 115)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setStyleSheet("background:transparent;")
-
-    def paintEvent(self, event):
-        if self.image:
-            with QPainter(self) as painter:
-                painter.setRenderHint(QPainter.SmoothPixmapTransform)
-                size = self.image.size().scaled(self.size(), Qt.KeepAspectRatio)
-                rect = self.rect()
-                rect.setSize(size)
-                rect.moveCenter(self.rect().center())
-                painter.drawImage(rect, self.image)
+def opening_summary(result):
+    """End-of-match production only. Move fidelity needs a private replay test."""
+    if not result:
+        return "Start a fresh match or change the opponent."
+    count = f"{result.completed}/{result.steps} steps"
+    if result.handoff is None:
+        return f"Opponent · {count} observed by {clock_text(result.loop)}"
+    if result.completed < result.steps:
+        return f"Opponent switched early at {clock_text(result.handoff)} · {count} complete"
+    return f"Opponent · {count} complete · Normal play from {clock_text(result.handoff)}"
 
 
 class Practice(QWidget):
@@ -67,127 +80,149 @@ class Practice(QWidget):
         self.ready = False
         self.setAccessibleName("Offline practice")
 
-        root = box(self, gap=0)
-        content = QWidget()
-        content.setMaximumSize(1300, 855)
-        content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        root.addWidget(content)
-        root.setAlignment(Qt.AlignCenter)
-        inside = box(content, gap=14)
+        self.state = PlaySession()
+        self.catalog = Catalog(
+            host.service.folder, queenbot.PROJECT / "local/replay-opponents", SUPPORTED_BUILD
+        )
+        self.originals = Originals(self.catalog)
+        self.provider = ReadOnlyTickets()
+        self.roster = Roster()
+        self.tickets = {}
+        self.direct = {}
+        self.builds = {}
+        self.ticket = None
+        self.revision = None
+        self.index_job = Latest(self)
+        self.prepare_job = Latest(self)
+        self.preview_job = Latest(self)
+        self.shorter = None
+        self.missing = None
+        self.art = None
+        self._selected = None
+        self.recorded = {}
+        self.differences = {}
+        self._first_read = True
+        self._initial_map = True
+        self._setup()
+        self._coaching()
+        self._connect()
+        self.refresh()
 
+    def _setup(self):
+        self.custom = CustomPane()
+        self.replay = ReplayPane()
+        self.custom_tab = button("Custom Match")
+        self.replay_tab = button("From Replay")
+        self.custom_tab.setIcon(symbol("custom"))
+        self.replay_tab.setIcon(symbol("replay"))
+        for control in (self.custom_tab, self.replay_tab):
+            control.setMinimumHeight(33)
+            control.setMinimumWidth(140)
+        self.tabs = segmented(self.custom_tab, self.replay_tab)
+        self.custom_tab.setChecked(True)
+        self.library, self.enemies = self.custom.library, self.custom.enemies
+        self.you, self.enemy = self.custom.you, self.custom.enemy
+        self.builtin, self.replays = self.custom.builtin, self.custom.bot
+        self.level, self.race = self.custom.level, self.custom.race
+        self.arena = self.custom.panel.arena
+        self.map_mode = self.custom.panel.mode
+        self.import_button = self.custom.import_button
         self.status = label("", "good")
         self.elapsed = label("", "clock")
-        self.builtin = button("Built-in AI")
-        self.queen = button("QueenBot")
-        self.queen.setToolTip(
-            "Face QueenBot’s Zerg on King Sejong Station LE. The second SC2 window stays minimized."
-        )
-        self.opponents = QButtonGroup(self)
-        available = queenbot.installed()
-        for choice in (self.builtin, self.queen):
-            choice.setCheckable(True)
-            choice.setVisible(available)
-            self.opponents.addButton(choice)
-        self.builtin.setChecked(True)
-        inside.addLayout(
-            row(
-                label("Practice against AI", "title"),
-                8,
-                self.builtin,
-                self.queen,
-                None,
-                self.status,
-                self.elapsed,
-            )
-        )
-        panels = row(gap=16)
-        inside.addLayout(panels, 1)
-        map_card, left = card(18, 10)
-        right_card, right = card(18, 10)
-        panels.addWidget(map_card, 9)
-        panels.addWidget(right_card, 11)
-        self.arena = combo(list(LADDER))
-        self.arena.setAccessibleName("Practice map")
-        self.arena.setCurrentText(MatchSpec.arena)
-        self.source = label("", "hint")
-        self.map_title = label("LADDER MAP", "small")
-        left.addLayout(row(self.map_title, None, self.source))
-        left.addWidget(self.arena)
-        self.queen_map = label(queenbot.ARENA, "head")
-        self.queen_map.hide()
-        left.addWidget(self.queen_map)
-        self.terrain = Terrain()
-        left.addWidget(self.terrain, 1)
-        empty = box(self.terrain, 12, 14)
-        empty.addStretch()
-        self.problem = label("", "hint", True)
-        self.problem.setAlignment(Qt.AlignCenter)
-        empty.addWidget(self.problem)
-        self.check_button = button("Check again", self.refresh)
-        empty.addLayout(row(None, self.check_button, None))
-        empty.addStretch()
-        self.map_info = label("", "hint", True)
-        self.map_info.setAlignment(Qt.AlignCenter)
-        left.addWidget(self.map_info)
+        self.results = button("Last match", self.toggle_results)
+        self.results.hide()
         self.keys = Toggle("Use my hotkeys")
         self.prefer_hotkeys = MatchSpec.use_hotkeys
         self.profile_name = ""
         self.keys.setToolTip(
-            "Temporarily copy the active SC2 hotkey profile to the offline user folder. "
-            "The original stays unchanged. Turn this off to use SC2's offline controls."
+            "Use the active SC2 hotkey profile for this offline game. The original stays unchanged."
         )
-        self.key_note = label("", "hint", True)
-        self.key_note.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.key_note.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.keys.toggled.connect(self.choose_hotkeys)
-        line = row(self.keys, self.key_note, gap=8)
-        line.setStretch(1, 1)
-        left.addLayout(line)
-
-        self.level = combo(list(LEVELS))
-        self.level.setAccessibleName("AI difficulty")
-        self.race = combo(list(RACES))
-        self.race.setAccessibleName("AI race")
-        opening = box(gap=2)
-        opening.addWidget(label("ByuN  ·  2-1-1", "title"))
-        self.subtitle = label("", "hint")
-        opening.addWidget(self.subtitle)
-        right.addLayout(row(self.icon("Medivac", 52), opening, None))
-        self.options = QWidget()
-        self.opening = QWidget()
-        for panel, fields in (
-            (self.options, (("AI RACE", self.race), ("DIFFICULTY", self.level))),
-            (
-                self.opening,
-                (
-                    ("OPPONENT", label("QueenBot  ·  Zerg", "head")),
-                    ("OPENING", label("Dark  ·  Game 5", "head")),
-                ),
-            ),
+        self.key_note = OpeningTitle("hint")
+        self.overlay = Toggle("Show build overlay")
+        self.overlay.setChecked(True)
+        self.message = OpeningTitle("hint")
+        self.problem = label("", "warn", True)
+        self.problem.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.check_button = button("Check again", self.refresh)
+        self.original_button = button("Use original map", self.use_original)
+        self.shorten_button = button("", self.accept_shorter)
+        self.find_replay = button("Locate replay…", self.locate_replay)
+        self.find_map = button("Locate map…", self.locate_map)
+        self.notice = QWidget()
+        actions = box(self.notice, gap=6, h=True)
+        actions.addWidget(self.problem, 1)
+        for control in (
+            self.shorten_button,
+            self.find_replay,
+            self.find_map,
+            self.check_button,
+            self.original_button,
         ):
-            panel.setObjectName("opponentOptions")
-            panel.setStyleSheet("QWidget#opponentOptions {background:transparent;}")
-            choices = box(panel, gap=14, h=True)
-            for title, control in fields:
-                field = box(gap=6)
-                field.addWidget(label(title, "small"))
-                field.addWidget(control)
-                choices.addLayout(field, 1)
-            right.addWidget(panel)
-        self.opening.hide()
-        self.race.currentTextChanged.connect(self.matchup)
-        self.matchup()
+            actions.addWidget(control)
+        self.notice.hide()
+        self.restart_button = button("Restart match", self.retry)
+        self.return_button = button("Return to game", self.focus_game, "primary")
+        self.end_button = button("End practice", self.stop)
+        self.return_button.hide()
+        self.end_button.hide()
+        self.restart_button.hide()
+        content = QWidget()
+        content.setMaximumSize(1460, 1010)
+        content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        root = box(self, gap=0)
+        root.addWidget(content)
+        root.setAlignment(Qt.AlignCenter)
+        inside = box(content, gap=10)
+        inside.addLayout(
+            row(
+                self.tabs,
+                self.results,
+                None,
+                self.status,
+                self.elapsed,
+                self.overlay,
+                self.keys,
+                gap=15,
+            )
+        )
+        inside.addWidget(divider())
+        self.coach = QWidget()
+        self.coach.hide()
+        for view in (self.custom, self.replay, self.coach):
+            inside.addWidget(view, 1)
+        self.replay.hide()
+        inside.addWidget(self.notice)
+        self._setup_views(False)
+
+    def _coaching(self):
+        host = self.host
+        inside = box(self.coach, gap=10)
+        self.coach_human = OpeningTitle("head")
+        self.coach_bot = OpeningTitle("head")
+        vs = row(self.coach_human, label("VS", "small"), self.coach_bot)
+        vs.setStretch(0, 1)
+        vs.setStretch(2, 1)
+        inside.addLayout(vs)
+        panels = row(gap=14)
+        inside.addLayout(panels, 1)
+        left, summary_box = card(12, 9)
+        self.coach_map = OpeningTitle("head")
+        self.coach_terrain = Terrain()
+        self.again = button("Start practice", self.launch, "primary")
+        summary_box.addWidget(self.coach_map)
+        summary_box.addWidget(self.coach_terrain, 1)
+        summary_box.addWidget(self.again)
+        panels.addWidget(left, 9)
+        self.live, results = card(14, 8)
+        panels.addWidget(self.live, 20)
         self.timeline = Timeline(fit=True)
         self.timeline.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.timeline.setAccessibleName("ByuN 2-1-1 timing overview")
         self.timeline.ruler = True
         self.timeline.setMaximumHeight(160)
         self.timeline.hide()
-        right.addWidget(self.timeline, 4)
-        right.addStretch(1)
-
-        self.values = []
+        results.addWidget(self.timeline, 1)
         stats = row(gap=4)
+        self.values = []
         for title, kind in [
             ("Minerals", "Minerals"),
             ("Gas", "Gas"),
@@ -201,71 +236,157 @@ class Practice(QWidget):
             self.values.append(value)
             item.addLayout(row(self.icon(kind, 21), value, None, gap=5))
             stats.addLayout(item, 1)
-        right.addLayout(stats)
-        right.addStretch(1)
-        line = label()
-        line.setObjectName("line")
-        line.setFixedHeight(1)
-        line.setStyleSheet("background:#293b51;")
-        right.addWidget(line)
-        grid = QGridLayout()
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(13)
-        grid.setVerticalSpacing(9)
-        grid.setColumnStretch(0, 1)
-        for col, text in enumerate(("STRUCTURE", "SUPPLY", "TARGET", "FIRST START")):
-            grid.addWidget(
-                label(text, "small"), 0, col, Qt.AlignLeft if not col else Qt.AlignCenter
-            )
-        self.recorded = {}
-        for i, cue in enumerate(self.build.visible[:3], 1):
-            grid.addLayout(row(self.icon(cue.label, 34), label(cue.label), None, gap=9), i, 0)
-            grid.addWidget(label(str(cue.supply), "hint"), i, 1, Qt.AlignCenter)
-            grid.addWidget(label(stamp(cue.at)), i, 2, Qt.AlignCenter)
-            value = label("—", "good")
-            value.setAccessibleName(f"First {cue.label} start")
-            self.recorded[cue.label] = value
-            grid.addWidget(value, i, 3, Qt.AlignCenter)
-        right.addLayout(grid)
-        self.recent = label("", "hint")
-        self.recent.setWordWrap(True)
-        right.addWidget(self.recent)
-        right.addStretch(1)
-        self.overlay = Toggle("Show build overlay")
-        self.overlay.setChecked(True)
-        self.overlay.toggled.connect(self.overlay_toggled)
-        self.message = label("", "hint", True)
-        self.message.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.start_button = button("Start match", self.launch, "primary")
-        self.start_button.setStyleSheet(
-            "QPushButton:disabled {background:#1b2532;color:#70839a;border-color:#263447;}"
-        )
-        self.start_button.setMinimumSize(158, 43)
-        self.restart_button = button("Restart match", self.retry)
-        self.return_button = button("Return to game", self.focus_game, "primary")
-        self.return_button.hide()
-        self.end_button = button("End practice", self.stop)
-        self.restart_button.setMinimumHeight(43)
+        results.addLayout(stats)
+        self.fixed_icons = list(self.icons)
+        self.table = QTableWidget(0, 5)
+        self.table.setObjectName("openingTimes")
+        self.table.setHorizontalHeaderLabels(["Action", "Supply", "Target", "Start", "Delta"])
+        self.table.setAccessibleName("Opening start times compared with your selected opening")
+        self.table.setShowGrid(False)
+        self.table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.table.verticalHeader().hide()
+        self.table.verticalHeader().setDefaultSectionSize(36)
+        self.table.setMinimumSize(120, 105)
+        header = self.table.horizontalHeader()
+        header.setSectionsClickable(False)
+        header.setSectionResizeMode(QHeaderView.Fixed)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        header.setDefaultAlignment(Qt.AlignCenter)
+        for column, width in enumerate((68, 93, 93, 85), 1):
+            self.table.setColumnWidth(column, round(width * host.text_percent / 100))
+        results.addWidget(self.table, 2)
+        self.recent = OpeningTitle("hint")
+        results.addWidget(self.recent)
+
         footer = row(
-            self.overlay,
-            6,
-            self.message,
-            self.end_button,
-            self.restart_button,
-            self.return_button,
-            self.start_button,
+            self.key_note, self.message, self.end_button, self.restart_button, self.return_button
         )
-        footer.setStretch(2, 1)
+        footer.setStretch(0, 2)
+        footer.setStretch(1, 5)
         inside.addLayout(footer)
-        self.end_button.hide()
-        self.restart_button.hide()
-        self.load_icons()
-        self.clear()
-        self.arena.currentTextChanged.connect(self.refresh_map)
-        self.level.currentTextChanged.connect(self.opponent_changed)
-        self.race.currentTextChanged.connect(self.opponent_changed)
-        self.queen.toggled.connect(self.choose_opponent)
-        self.refresh()
+
+    def _connect(self):
+        self.you.cleared.connect(lambda: self.pick_build(None))
+        self.enemy.cleared.connect(lambda: self.pick_ticket(None))
+        self.library.list.picked.connect(self.pick_build)
+        self.enemies.list.picked.connect(self.pick_ticket)
+        self.custom.swap.clicked.connect(self.swap)
+        self.replay.list.list.picked.connect(self.pick_game)
+        self.replay.players.idClicked.connect(self.play_as)
+        self.replay.open_file.clicked.connect(self.open_file)
+        self.replay.library.clicked.connect(self.open_in_library)
+        self.replay.customize.clicked.connect(self.customize)
+        self.replay_tab.toggled.connect(self.tab_changed)
+        self.builtin.toggled.connect(self.choose_opponent)
+        self.import_button.clicked.connect(self.import_opponent)
+        for panel in (self.replay.panel, self.custom.panel):
+            panel.duration.changed.connect(self.duration_changed)
+            panel.start.clicked.connect(self.launch)
+        self.custom.panel.random.clicked.connect(self.random_map)
+        self.map_mode.changed.connect(self.change_map)
+        self.map_mode.prepared.connect(self.adapted)
+        for control in (self.arena, self.level, self.race):
+            control.currentTextChanged.connect(self.opponent_changed)
+        self.keys.toggled.connect(self.choose_hotkeys)
+        self.overlay.toggled.connect(self.overlay_toggled)
+        self.host.browsing.images_ready.connect(self.update_art)
+
+    @property
+    def panel(self):
+        return self.replay.panel if self.state.from_replay else self.custom.panel
+
+    @property
+    def start_button(self):
+        return self.panel.start
+
+    @property
+    def player_key(self):
+        return self.state.match.human.key if self.state.match.human else None
+
+    @property
+    def busy(self):
+        return self.worker is not None
+
+    @property
+    def adaptive(self):
+        return bool(
+            self.ticket
+            and self.state.match.map_id
+            and self.state.match.map_id != self.ticket.map_id
+        )
+
+    def compare_rows(self):
+        """Keep every cue available for review, including repeat structures."""
+        self.icons = list(self.fixed_icons)
+        self.recorded = {}
+        self.differences = {}
+        self.row_keys = {}
+        self.target_rows = {}
+        self.table.setRowCount(0)
+        self.table.setRowCount(len(self.hud.targets))
+        self.table.setColumnHidden(
+            1, not any(cue.supply is not None for cue, _ in self.hud.targets.values())
+        )
+        for i, ((name, number), (cue, target)) in enumerate(self.hud.targets.items()):
+            key = name if number == 1 else f"{name} #{number}"
+            self.row_keys[name, number] = key
+            self.target_rows[key] = i
+            cell = QWidget()
+            cell.setObjectName("actionCell")
+            cell.setStyleSheet("QWidget#actionCell {background:transparent;}")
+            text = OpeningTitle("")
+            text.setText(key)
+            text.setToolTip(cue.label)
+            box(cell, 2, 7, h=True).addLayout(row(self.icon(cue.structure, 28), text, gap=8))
+            self.table.setCellWidget(i, 0, cell)
+            value = label("—")
+            value.setAccessibleName(f"{key} start")
+            self.recorded[key] = value
+            delta = label("—", "hint")
+            delta.setAccessibleName(f"{key} vs selected opening")
+            delta.setToolTip("Observed start vs target. Positive is late, negative is early.")
+            self.differences[key] = delta
+            supply = label(str(cue.supply) if cue.supply is not None else "—", "hint")
+            for column, widget in enumerate((supply, label(clock_text(target)), value, delta), 1):
+                widget.setAlignment(Qt.AlignCenter)
+                self.table.setCellWidget(i, column, widget)
+
+    def _setup_views(self, live):
+        from_replay = self.state.from_replay
+        self.custom.setVisible(not live and not from_replay)
+        self.replay.setVisible(not live and from_replay)
+        self.coach.setVisible(live)
+        self.tabs.setVisible(not live)
+        self.status.setVisible(live)
+        self.elapsed.setVisible(live)
+
+    def toggle_results(self):
+        self.show_results(self.coach.isHidden())
+
+    def show_results(self, on):
+        self._setup_views(on)
+        self.results.setText("Choose openings" if on else "Last match")
+        self.results.setVisible(not self.busy and bool(self.attempt))
+        self.again.setVisible(not self.busy)
+        if on:
+            match = self.state.match
+            self.coach_human.setText(participant(match.human))
+            self.coach_bot.setText(
+                self.state.ai.opponent + " · " + self.state.ai.difficulty
+                if self.state.against_ai
+                else participant(match.bot)
+            )
+            self.coach_terrain.image = self.panel.terrain.image
+            self.coach_terrain.update()
+            self.coach_map.setText(self.panel.terrain.accessibleName())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.timeline.setVisible(self.height() >= 640 + max(0, self.host.text_percent - 100) * 3)
+        self.timeline.setMinimumHeight(98 if self.height() < 720 else 134)
+        self.key_note.setVisible(self.width() >= 930)
 
     def icon(self, name, size):
         image = label()
@@ -274,63 +395,629 @@ class Practice(QWidget):
         self.icons.append((name, image))
         return image
 
+    def update_art(self, *_):
+        browser = self.host.browsing
+        if self.host.pack.folder and self.host.native and browser.installed is None:
+            browser.load_icons()
+        self.art = PlayArt(self.host.pack, browser.installed)
+        if self._selected:
+            self.load_icons()
+        self.bind_lists()
+        self.matchup()
+
     def load_icons(self):
-        pack = self.host.pack
+        if not self.art or self.art.base is not self.host.pack:
+            self.update_art()
+            return
+        race = getattr(self.build, "race", "Terran")
+        pack = (
+            self.art.coaching(self.build, race) if hasattr(self.build, "race") else self.host.pack
+        )
+        self.hud.pack = pack
         for name, image in self.icons:
-            image.setPixmap(
-                QPixmap.fromImage(pack.images[name]).scaled(
-                    image.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+            if name == "Supply Depot" and race != "Terran":
+                name = "Pylon" if race == "Protoss" else "Overlord"
+                self.art.image(race, name)
+            if name == "SCV" and race != "Terran":
+                image.hide()
+                continue
+            image.show()
+            source = pack.images.get(name)
+            if source:
+                image.setPixmap(
+                    QPixmap.fromImage(source).scaled(
+                        image.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+                    )
                 )
-            )
-        self.timeline.load(self.build, pack, self.host.service.settings)
-        self.timeline.set_zoom(1, force_fit=True)
+        if (
+            getattr(self.timeline, "build", None) is not self.build
+            or self.timeline.pack is not pack
+        ):
+            self.timeline.load(self.build, pack, self.host.service.settings)
+            self.timeline.set_zoom(1, force_fit=True)
+            self.timeline.setAccessibleName(self.build.name + " timing overview")
 
     def refresh(self):
         if self.busy:
             return
-        self.refresh_keys()
-        if self.attempt and not self.error:
-            return
-        if self.queen.isChecked():
-            self.source.setText("Local")
-            self.refresh_map()
-            return
-        cached = [name for name, key in LADDER.items() if (p := cache_file(key)) and p.is_file()]
-        self.has_cache = bool(cached)
-        self.source.setText(f"{len(cached)} cached")
-        if cached and self.arena.currentText() not in cached:
-            self.arena.setCurrentText(cached[0])
+        if not self.attempt or self.error:
+            self.map_mode.reset()
+        service = self.host.service
+        initial = self.revision is None
+        with service.lock:
+            self.builds = {key: b for key, b in service.builds.items() if b.visible}
+            self.revision = service.revision
+        if initial:
+            self.update_art()
+            if self.library.saved:
+                self.state.custom.human = next(iter(self.library.saved.values()))
         else:
-            self.refresh_map()
+            self.bind_lists()
+            selected = self.state.custom.human
+            if selected and selected.build and (not self.attempt or self.error):
+                self.state.custom.human = self.library.saved.get(selected.key)
+        self.refresh_keys()
+        if self._initial_map:
+            cached = [
+                name for name, key in LADDER.items() if (p := cache_file(key)) and p.is_file()
+            ]
+            self.has_cache = bool(cached)
+            if cached and self.arena.currentText() not in cached:
+                with QSignalBlocker(self.arena):
+                    self.arena.setCurrentText(cached[0])
+            self._initial_map = False
+        self.state.ai = replace(self.state.ai, arena=self.arena.currentText())
+        self.reload_tickets()
+        if not self.attempt or self.error:
+            self.configure()
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.timeline.setVisible(
-            self.height() >= 650 + max(0, getattr(self.host, "text_percent", 100) - 100) * 3
+    def reload_tickets(self):
+        self.provider = ReadOnlyTickets.from_browser(self.host.browsing)
+        provider, catalog = self.provider, self.catalog
+
+        def read():
+            tickets, errors = catalog.list()
+            return provider.read(), tickets, errors
+
+        self.index_job.start(read, self.indexed)
+
+    def indexed(self, value, error):
+        if error:
+            self.problem_notice(error)
+            return
+        self.roster, items, errors = value
+        self.tickets = {t.key: t for t in items}
+        self.enemies.source.setToolTip(
+            "Unavailable tickets\n" + "\n".join(errors[:5]) if errors else ""
         )
-        self.timeline.setMinimumHeight(98 if self.height() < 720 else 134)
+        if self._first_read:
+            self._first_read = False
+            with QSignalBlocker(self.replay.list.source):
+                self.replay.list.source.setCurrentIndex(0 if self.roster.saved_games else 1)
+        self.bind_lists()
+        if self.busy or self.attempt:
+            return
+        if self.roster.issue and not self.error and not self.prepare_job.active:
+            self.problem_notice(self.roster.issue, check=True)
+        match = self.state.custom
+        if match.bot and match.bot.ticket and not match.bot.recording:
+            current = match.bot.ticket
+            fresh = self.tickets.get(current.key)
+            if fresh != current:
+                match.choose_bot(self.prepared_side(fresh) if fresh else None)
+                if self.state.match is match and not self.state.against_ai:
+                    self.configure()
 
-    @property
-    def busy(self):
-        return self.worker is not None
+    def prepared_side(self, ticket):
+        return Opening.prepared(ticket, self.catalog.identities.get(ticket.key))
+
+    def bind_lists(self):
+        saved, humans, bots, games = self.roster.merged(
+            self.builds, self.tickets, self.catalog.identities, self.direct, queenbot.installed()
+        )
+        self.library.bind(saved, humans, self.art)
+        self.enemies.bind({k: v for k, v in saved.items() if v.can_control}, bots, self.art)
+        self.replay.list.bind(self.roster.saved_games, games, self.art)
+
+    def pick_build(self, key):
+        if self.busy:
+            return
+        side = self.library.list.entries.get(key)
+        if key is not None and not side:
+            return
+        self.state.custom.human = side
+        self.configure()
+
+    def pick_ticket(self, key):
+        if self.busy:
+            return
+        side = self.enemies.list.entries.get(key)
+        if key is not None and not side:
+            return
+        self.state.custom.choose_bot(side)
+        if self.builtin.isChecked():
+            self.replays.setChecked(True)
+        else:
+            self.configure()
+
+    def import_opponent(self):
+        if self.busy:
+            return
+        dialog = ImportOpponent(self.catalog, self)
+        dialog.located.connect(self.originals.remember)
+        dialog.prepared.connect(self.prepared)
+        dialog.open()
+
+    def prepared(self, ticket):
+        if self.busy:
+            return
+        known = {**self.tickets, ticket.key: ticket}
+        self.tickets = {t.key: t for t in ordered(known.values())}
+        self.bind_lists()
+        self.state.custom.choose_bot(self.prepared_side(ticket))
+        self.state.custom.map_id = ticket.map_id
+        if self.builtin.isChecked():
+            self.replays.setChecked(True)
+        else:
+            self.configure()
+
+    def pick_game(self, key):
+        if self.busy or key not in self.replay.list.list.entries:
+            return
+        game = self.replay.list.list.entries[key]
+        if not self.state.game or game.origin != self.state.game.origin:
+            self.state.select(game)
+        elif self.ready:
+            return
+        self.configure()
+
+    def play_as(self, index):
+        if (
+            not self.busy
+            and self.state.game
+            and self.state.game.sides[index] != self.state.replay.human
+        ):
+            self.state.play_as(index)
+            self.configure()
+
+    def open_in_library(self):
+        game = self.state.game
+        if self.busy or not game or not all(side.recording for side in game.sides):
+            return
+        self.host.show_library()
+        dialog = LibraryReplay(self.host, game, self.state.replay.human, self.art)
+        dialog.open()
+
+    def customize(self):
+        if self.busy or not self.state.game:
+            return
+        self.state.customize()
+        with QSignalBlocker(self.builtin):
+            self.replays.setChecked(True)
+        self.custom.ai(False)
+        self.custom_tab.setChecked(True)
+
+    def tab_changed(self, from_replay):
+        if not self.busy:
+            self.state.from_replay = from_replay
+            self.configure()
+
+    def swap(self):
+        if not self.busy and self.state.custom.swappable:
+            self.state.custom.swap()
+            self.configure()
+
+    def choose_opponent(self, builtin):
+        if not self.busy:
+            self.state.builtin = builtin
+            self.configure()
+
+    def opponent_changed(self):
+        if not self.busy:
+            self.state.ai = MatchSpec(
+                self.arena.currentText(), self.race.currentText(), self.level.currentText()
+            )
+            if self.state.against_ai:
+                self.configure()
+
+    def duration_changed(self, seconds):
+        if not self.busy:
+            self.state.match.duration(seconds)
+            self.configure()
+
+    def accept_shorter(self):
+        if self.shorter:
+            self.duration_changed(self.shorter)
+
+    def open_file(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open replay", "", "StarCraft II replay (*.SC2Replay)"
+        )
+        if path:
+            self.read_file(Path(path))
+
+    def locate_replay(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Locate the original replay", "", "StarCraft II replay (*.SC2Replay)"
+        )
+        if path and self.missing:
+            self.read_file(Path(path), self.missing)
+
+    def read_file(self, path, expected=None):
+        if self.busy:
+            return
+        self.invalidate()
+        self.map_mode.setEnabled(False)
+        self.custom.panel.random.setEnabled(False)
+        self.checking("Checking both starting economies…")
+        self.prepare_job.start(
+            partial(
+                self.originals.open,
+                path,
+                expected.origin if expected else "",
+                expected.event if expected else "",
+            ),
+            partial(self.file_ready, expected),
+        )
+
+    def file_ready(self, expected, local, error):
+        if error:
+            self.blocked(error, missing=expected)
+            return
+        self.replay.empty.setText("Select a replay to practice either opening.")
+        self.direct[local.game.origin] = local.game
+        self.bind_lists()
+        if not expected:
+            self.replay.list.source.setCurrentIndex(1)
+            self.replay.list.search.clear()
+            self.state.select(local.game)
+        self.configure()
+
+    def locate_map(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Original map edition", "", "StarCraft II maps (*.SC2Map *.s2ma)"
+        )
+        if path:
+            self.configure(map_file=Path(path))
+
+    def change_map(self, digest):
+        if not self.busy and not self.state.from_replay:
+            self.state.custom.map_id = digest
+            if self.prepare_job.active:
+                self.configure()
+            else:
+                self.refresh_map()
+
+    def use_original(self):
+        if self.ticket:
+            self.change_map(self.ticket.map_id)
+        elif self.state.custom.bot and self.state.custom.bot.preset:
+            self.change_map(queenbot.MAP_HASH)
+
+    def random_map(self):
+        if self.busy or self.prepare_job.active:
+            return
+        if self.state.against_ai:
+            choices = [name for name in LADDER if name != self.arena.currentText()]
+            shuffle(choices)
+            for name in choices:
+                try:
+                    map_bytes(name)
+                except (OSError, ValueError):
+                    continue
+                self.arena.setCurrentText(name)
+                return
+            self.problem_notice("No other compatible ladder map is installed.")
+        else:
+            self.refresh_map(random=True)
+
+    def select_human(self):
+        human = self.state.match.human
+        if human is self._selected and self.recorded:
+            return
+        self._selected = None
+        self.build = coaching_build(human) if human else seed()
+        self.hud.select(self.build)
+        self.compare_rows()
+        self.load_icons()
+        self._selected = human
+
+    def invalidate(self):
+        self.prepare_job.cancel()
+        self.map_mode.setEnabled(True)
+        self.preview_job.cancel()
+        self.map_mode.cancel()
+        self.shorter = self.missing = None
+        self.notice.hide()
+        self.error = ""
+        self.ready = False
+        self.start_button.setEnabled(False)
+        self.again.setEnabled(False)
+        self.status.setStyleSheet("")
+        self.message.setStyleSheet("")
+        self.problem.clear()
+        self.attempt = 0
+        self.clear()
+        self.show_results(False)
+        self.panel.terrain.image = None
+        self.panel.terrain.update()
+        self.panel.size_note.clear()
+        self.panel.compatibility.clear()
+
+    def configure(self, *, map_file=None):
+        if self.busy:
+            return
+        self.invalidate()
+        self.ticket = None
+        match = self.state.match
+        human = match.human
+        bot = None if self.state.against_ai else match.bot
+        active = self.state.game if self.state.from_replay else None
+        self.matchup()
+        if self.state.from_replay and not active:
+            return
+        need_human = human and not human.build and not human.recording
+        need_bot = (
+            bot
+            and not bot.preset
+            and (not bot.ticket or match.seconds != bot.ticket.duration or map_file)
+        )
+        if not need_human and not need_bot and not (active and not bot.recording):
+            self.ticket = bot.ticket if bot else None
+            self.apply_match()
+            return
+        self.checking("Preparing opening…")
+        self.map_mode.setEnabled(False)
+        self.custom.panel.random.setEnabled(False)
+        self.prepare_job.start(
+            partial(
+                self.originals.prepare,
+                human,
+                bot,
+                match.seconds,
+                self.provider,
+                map_file,
+                paired=bool(active),
+            ),
+            self.compiled,
+        )
+
+    def compiled(self, value, error):
+        if error:
+            self.blocked(error)
+            return
+        match = self.state.match
+        match.human = value.human
+        if value.bot:
+            match.bot = value.bot
+        self.ticket = value.ticket
+        if self.state.from_replay:
+            # Loading details must not move either of the two participant cards.
+            sides = tuple(
+                match.human if s.pid == match.human.pid else match.bot
+                for s in self.state.game.sides
+            )
+            if self.ticket and not match.map_id:
+                match.map_id = self.ticket.map_id
+            self.state.game = Replay(sides, match.map_id)
+            if self.ticket and self.ticket.map_id != match.map_id:
+                self.blocked("This opening does not belong to the original replay map.")
+                return
+        if value.error:
+            self.matchup()
+            self.blocked(
+                value.error,
+                shorter=value.shorter,
+                missing=value.missing,
+                retry_map=value.retry_map,
+            )
+            return
+        self.apply_match()
+
+    def apply_match(self):
+        try:
+            self.select_human()
+        except (ValueError, KeyError) as exc:
+            self.blocked(str(exc))
+            self.map_mode.setEnabled(False)
+            self.custom.panel.random.setEnabled(False)
+            return
+        self.refresh_map()
 
     def matchup(self):
-        race = "Zerg" if self.queen.isChecked() else self.race.currentText()
-        self.subtitle.setText(
-            f"Terran vs {race}   ·   {len(self.build.visible)} cues   ·   {stamp(self.build.cutoff)}"
+        human = self.state.match.human
+        bot = self.state.match.bot
+        ticket = self.ticket
+        ai = self.state.against_ai
+        race = self.state.ai.opponent if ai else bot.race if bot else ""
+        details = f"{human.race} vs {race}" if human and race else ""
+        self.enemies.map_changed(self.state.custom.map_id)
+        view = adaptive_card(ticket) if self.adaptive else ticket
+        if self.state.from_replay:
+            self.replay.bind(self.state, self.art)
+        else:
+            self.custom.bind(
+                self.state,
+                self.art,
+                details,
+                summary(view) if view else "",
+                describe(view) if view else "",
+            )
+            self.custom.panel.fixed.setVisible(bool(not ai and bot and bot.preset))
+            self.custom.panel.fixed.setText(queenbot.ARENA)
+            self.map_mode.setVisible(not ai and not (bot and bot.preset))
+            self.custom.panel.random.setEnabled(ai or not (bot and bot.preset))
+            self.custom.panel.random.setVisible(ai or not (bot and bot.preset))
+        status = ""
+        if ticket:
+            status = (
+                ticket.status if not self.adaptive or ticket.status == "Custom" else "Experimental"
+            )
+        elif not ai and bot and bot.preset:
+            status = "Custom"
+        self.panel.set_status(status, describe(view) if view else "")
+        self.overlay_toggled(self.overlay.isChecked())
+
+    def checking(self, note):
+        if self.state.from_replay and not self.state.game:
+            self.replay.empty.setText(note)
+        self.panel.compatibility.setText(note)
+        self.start_button.setEnabled(False)
+        self.ready = False
+
+    def problem_notice(
+        self, text, *, original=False, check=False, missing=None, shorter=None, map_file=False
+    ):
+        self.shorter = shorter
+        self.missing = missing
+        self.check_button.setVisible(check)
+        self.original_button.setVisible(original)
+        self.find_replay.setVisible(missing is not None)
+        self.find_map.setVisible(map_file)
+        self.shorten_button.setVisible(bool(shorter))
+        if shorter:
+            self.shorten_button.setText(f"Shorten to {stamp(shorter)}")
+        self.problem.setText(text)
+        self.problem.setToolTip(text)
+        self.notice.setVisible(bool(text))
+
+    def blocked(self, error, *, original=False, shorter=None, missing=None, retry_map=False):
+        self.failure(error)
+        self.ready = False
+        self.start_button.setEnabled(False)
+        self.again.setEnabled(False)
+        self.panel.compatibility.setText("Unavailable")
+        if self.state.from_replay and not self.state.game:
+            self.replay.empty.setText("Open another file or select a replay from the list.")
+        if not self.state.against_ai and not self.ticket:
+            self.custom.panel.random.setEnabled(False)
+        map_file = not self.state.against_ai and not original and (retry_map or ".s2ma" in error)
+        self.problem_notice(
+            error,
+            original=original,
+            shorter=shorter,
+            missing=missing,
+            check=not (shorter or original or missing or map_file),
+            map_file=map_file,
         )
 
-    def choose_opponent(self, queen):
-        self.options.setVisible(not queen)
-        self.opening.setVisible(queen)
-        self.arena.setVisible(not queen)
-        self.queen_map.setVisible(queen)
-        self.map_title.setText("PRACTICE MAP" if queen else "LADDER MAP")
-        self.start_button.setText("Play QueenBot" if queen else "Start match")
-        self.clear()
-        self.attempt = 0
+    def refresh_map(self, *, random=False):
+        if self.busy:
+            return
+        if self.state.match.human is not self._selected:
+            self.configure()
+            return
+        self.invalidate()
         self.matchup()
-        self.refresh()
+        match = self.state.match
+        bot = None if self.state.against_ai else match.bot
+        preset = bot and bot.preset
+        if not self.state.against_ai and not preset and not self.state.from_replay:
+            self.map_mode.populate(
+                self.catalog,
+                self.tickets.values(),
+                self.ticket,
+                match.map_id or (self.ticket.map_id if self.ticket else ""),
+            )
+            if random or self.adaptive or (match.map_id and not bot):
+                self.checking("Checking map…")
+                self.map_mode.request(
+                    self.catalog, self.tickets.values(), self.ticket, random=random
+                )
+                return
+        if not self.state.against_ai and not self.ticket and not preset:
+            self.checking("Choose an opponent")
+            return
+        if preset and match.map_id and match.map_id != queenbot.MAP_HASH:
+            self.blocked("Dark’s original preset requires King Sejong Station LE.", original=True)
+            return
+        try:
+            locate()
+            if self.ticket:
+                plan, data = self.catalog.resolve(self.ticket)
+                replay_match.check(plan, data)
+                arena = self.ticket.arena
+            elif preset:
+                data = queenbot.map_bytes()
+                arena = queenbot.ARENA
+            else:
+                arena = self.state.ai.arena
+                data = map_bytes(arena)
+            self.map_ready(data, arena)
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            self.blocked(str(exc))
+            if self.state.against_ai and isinstance(exc, ValueError):
+                if not self.has_cache:
+                    self.problem.setText(
+                        "No supported ladder maps found in the local SC2 cache. "
+                        "Open a ladder map in SC2 once, then close the game."
+                    )
+                self.message.setText(
+                    "Open the map in SC2 once, then close the game and check again."
+                )
+
+    def adapted(self, layout, error):
+        if self.busy or self.state.against_ai or self.state.from_replay:
+            return
+        if error:
+            self.blocked(error, original=bool(self.ticket))
+            self.panel.compatibility.setText("Incompatible map")
+            return
+        try:
+            locate()
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.blocked(str(exc))
+            return
+        self.state.custom.map_id = layout.selected.digest
+        self.matchup()
+        self.map_ready(layout.data, layout.selected.name)
+
+    def map_ready(self, data, arena):
+        self.panel.terrain.setAccessibleName(arena)
+        self.preview(data)
+        match = self.state.match
+        self.ready = bool(
+            match.human
+            and (self.state.against_ai or self.ticket or (match.bot and match.bot.preset))
+        )
+        self.status.setText("Ready   ·   Offline" if self.ready else "Choose an opening")
+        if self.state.against_ai:
+            note = "Map compatible"
+        elif self.adaptive:
+            note = "Adaptive placement"
+        elif self.ticket or match.bot:
+            note = "Original map"
+        else:
+            note = "Choose an opponent"
+        self.panel.compatibility.setText(
+            "✓  " + note if self.ready else "Choose your opening" if not match.human else note
+        )
+        self.start_button.setEnabled(self.ready)
+        self.again.setEnabled(self.ready)
+        self.message.setText("Real time   ·   Normal fog" if self.ready else note)
+        if self.adaptive and self.map_mode.adaptation.pattern.shifted:
+            self.problem_notice("An isolated supply Pylon moves home. Timing may change.")
+        elif self.ticket and not self.adaptive:
+            warning = timing_warning(self.ticket)
+            if warning or self.ticket.legacy_cyclones:
+                self.message.setText(warning or CYCLONE_NOTE)
+                self.problem_notice(self.message.text())
+
+    def preview(self, data):
+        self.preview_job.start(partial(render, data), self.preview_ready)
+
+    def preview_ready(self, info, error):
+        if error:
+            self.panel.size_note.setText("No preview")
+            return
+        self.panel.terrain.image = info.image
+        self.panel.terrain.update()
+        size = f"{info.width} × {info.height}"
+        self.panel.size_note.setText(size)
+        self.panel.terrain.setToolTip(f"{size}  ·  {info.spawns} starting positions")
+        if self.attempt or self.busy:
+            self.coach_terrain.image = info.image
+            self.coach_terrain.update()
 
     def choose_hotkeys(self, enabled):
         if self.profile_name:
@@ -346,10 +1033,6 @@ class Practice(QWidget):
         if self.busy and self.keys.isChecked() and not self.worker.stop_requested.is_set():
             self.key_note.setText(text or "Check bindings in SC2")
             self.key_note.setToolTip(text or "SC2 did not report comparable keyboard shortcuts.")
-
-    def opponent_changed(self):
-        if not self.busy and self.attempt:
-            self.refresh_map()
 
     def refresh_keys(self):
         try:
@@ -367,67 +1050,17 @@ class Practice(QWidget):
             self.key_note.setText("Offline controls")
             self.key_note.setToolTip(str(exc))
 
-    def refresh_map(self):
-        if self.busy:
-            return
-        if self.attempt:
-            self.clear()
-            self.attempt = 0
-            self.start_button.setText("Play QueenBot" if self.queen.isChecked() else "Start match")
-        self.message.setStyleSheet("")
-        self.status.setStyleSheet("")
-        self.ready = False
-        self.terrain.image = None
-        self.problem.hide()
-        self.check_button.hide()
-        self.map_info.clear()
-        self.error = ""
-        queen = self.queen.isChecked()
-        try:
-            locate()
-            data = queenbot.map_bytes() if queen else map_bytes(self.arena.currentText())
-            self.ready = True
-            self.status.setText("Ready   ·   Offline")
-            self.message.setText(
-                "Real time   ·   SC2 display settings   ·   Bot minimized"
-                if queen
-                else "Faster   ·   Normal fog   ·   Display changes won’t be saved."
-            )
-            try:
-                preview = render(data)
-                self.terrain.image = preview.image
-                self.map_info.setText(
-                    f"{preview.width} × {preview.height}   ·   {preview.spawns} starting positions"
-                )
-            except Exception:  # noqa: BLE001 - a missing preview need not prevent starting a verified map
-                self.map_info.setText("Preview unavailable")
-        except (OSError, ValueError, RuntimeError) as exc:
-            self.failure(str(exc))
-            self.problem.setText(
-                "No supported ladder maps found in the local SC2 cache."
-                if not queen and isinstance(exc, ValueError) and not self.has_cache
-                else str(exc)
-            )
-            self.problem.show()
-            self.check_button.show()
-            if queen:
-                self.message.setText("Check the local QueenBot setup or choose Built-in AI.")
-            elif isinstance(exc, ValueError):
-                self.message.setText(
-                    "Open the map in SC2 once, then close the game and check again."
-                )
-            else:
-                self.message.setText("Play requires a supported local StarCraft II installation.")
-        self.terrain.update()
-        self.start_button.setEnabled(self.ready)
-
     def clear(self):
         self.return_button.hide()
         self.starts = {}
         self.latest = None
         self.elapsed.clear()
         self.timeline.seek(0)
+        self.table.scrollToTop()
         self.recent.setText("Start times appear when construction begins.")
+        for delta in self.differences.values():
+            delta.setText("—")
+            delta.setStyleSheet("")
         for item in (*self.recorded.values(), *self.values):
             item.setText("—")
         if self.busy:
@@ -454,20 +1087,64 @@ class Practice(QWidget):
             self.host.library_tab,
             self.host.discover_tab,
             self.host.settings,
-            self.builtin,
-            self.queen,
-            self.level,
-            self.arena,
-            self.race,
+            self.custom,
+            self.replay,
+            self.tabs,
         ):
             w.setEnabled(not on)
         self.host.setAcceptDrops(not on)
+        self.show_results(on or bool(self.attempt))
         self.keys.setEnabled(not on and bool(self.profile_name))
         self.start_button.setVisible(not on)
         self.end_button.setVisible(on)
         self.end_button.setEnabled(on)
         self.restart_button.hide()
         self.return_button.hide()
+
+    def match_spec(self):
+        match = self.state.match
+        if (
+            not match.human
+            or match.human is not self._selected
+            or self.prepare_job.active
+            or self.map_mode.work.active
+        ):
+            raise ValueError("Check both selections before starting.")
+        human = match.human.race
+        keys = self.keys.isChecked()
+        if self.state.against_ai:
+            return replace(self.state.ai, use_hotkeys=keys, human=human)
+        if not match.bot:
+            raise ValueError("Choose an opponent before starting.")
+        if match.bot.preset:
+            if match.map_id and match.map_id != queenbot.MAP_HASH:
+                raise ValueError("Dark’s original preset requires King Sejong Station LE.")
+            queenbot.map_bytes()
+            return queenbot.QueenMatch(keys, human)
+        if (
+            not self.ticket
+            or self.ticket.race != match.bot.race
+            or self.ticket.duration != match.seconds
+            or (self.state.from_replay and self.ticket.map_id != match.map_id)
+        ):
+            raise ValueError("Check the selected opening and map before starting.")
+        plan, data = self.catalog.resolve(self.ticket)
+        if match.bot.origin and (plan.get("replay_sha256"), plan.get("pid")) != (
+            match.bot.origin,
+            match.bot.pid,
+        ):
+            raise ValueError("This plan belongs to another replay participant.")
+        adaptation = None
+        if self.adaptive:
+            adaptation = self.map_mode.adaptation
+            if (
+                not adaptation
+                or adaptation.target != match.map_id
+                or self.map_mode.currentData() != match.map_id
+            ):
+                raise ValueError("Check both starts on the selected map first.")
+            data = self.catalog.map_data(adaptation.target)
+        return replay_match.ReplayMatch(plan, data, keys, adaptation, human)
 
     def launch(self):
         if self.busy or not self.ready:
@@ -477,21 +1154,19 @@ class Practice(QWidget):
             ensure_idle()
         except (RuntimeError, OSError) as exc:
             self.failure(str(exc))
+            self.problem_notice(str(exc))
             return
         self.message.setStyleSheet("")
         self.status.setStyleSheet("")
         self.refresh_keys()
-        spec = (
-            queenbot.QueenMatch(self.keys.isChecked())
-            if self.queen.isChecked()
-            else MatchSpec(
-                self.arena.currentText(),
-                self.race.currentText(),
-                self.level.currentText(),
-                self.keys.isChecked(),
-            )
+        try:
+            spec = self.match_spec()
+        except (ValueError, OSError, RuntimeError, KeyError, TypeError) as exc:
+            self.blocked(str(exc))
+            return
+        self.worker = Worker(
+            spec, self.host.service.folder, self, targets=(k[0] for k in self.hud.targets)
         )
-        self.worker = Worker(spec, self.host.service.folder, self)
         self.worker.stage.connect(self.changed)
         self.worker.bindings.connect(self.checked_keys)
         self.worker.frame.connect(self.accept)
@@ -501,8 +1176,9 @@ class Practice(QWidget):
         self.attempt = 0
         self.started = now()
         self.clear()
+        self.notice.hide()
         self.lock(True)
-        self.changed("Starting QueenBot" if self.queen.isChecked() else "Starting SC2")
+        self.changed("Starting SC2" if self.state.against_ai else "Starting opponent")
         self.worker.start()
 
     def changed(self, stage):
@@ -544,22 +1220,31 @@ class Practice(QWidget):
         if not self.latest:
             self.recent.setText("Waiting for construction.")
         for event in sample.events:
-            t = stamp(event.loop / LOOPS)
+            t = clock_text(event.loop)
             if event.state == "started":
                 self.latest = event
-                if event.name not in self.starts:
-                    self.starts[event.name] = event.loop
-                    self.recorded[event.name].setText(t)
+                key = self.row_keys.get((event.name, event.number))
+                if key and key not in self.starts:
+                    self.starts[key] = event.loop
+                    self.recorded[key].setText(t)
+                    self.table.scrollTo(self.table.model().index(self.target_rows[key], 0))
+                    _, target = self.hud.targets[event.name, event.number]
+                    text, color = difference(event.loop, target)
+                    delta = self.differences[key]
+                    delta.setText(text)
+                    delta.setStyleSheet(f"color:{color};font-weight:600")
             self.recent.setText(
                 f"{t}   ·   {event.name} #{event.number}   ·   {event.state.capitalize()}"
             )
-        self.hud.update(sample, received, self.latest)
+        self.hud.update(sample, received)
 
     def focus_game(self):
         if self.busy and self.stage == "Playing" and not show_game(self.hud.pid):
             self.message.setText("Use Alt+Tab to switch to SC2.")
 
     def overlay_toggled(self, enabled):
+        self.replay.panel.human_title.setText("Your overlay" if enabled else "You")
+        self.custom.human_label.setText("Your overlay" if enabled else "You")
         if self.busy and not enabled:
             self.hud.hide()
 
@@ -613,10 +1298,12 @@ class Practice(QWidget):
         self.message.setStyleSheet("color:#ffc47d")
         self.status.setText("Practice unavailable")
         self.status.setStyleSheet("color:#ffc47d")
+        self.message.setToolTip(message)
         if self.busy:
             self.hud.reset()
 
     def finished(self):
+        result = self.worker.opening_result
         self.worker.deleteLater()
         self.worker = None
         self.lock(False)
@@ -624,18 +1311,21 @@ class Practice(QWidget):
             return
         self.refresh_keys()
         self.hud.reset()
-        self.start_button.setText(
-            "Play QueenBot"
-            if self.queen.isChecked()
-            else ("Play again" if self.attempt else "Start match")
-        )
+        if self.error:
+            self.problem_notice(self.error, check=True)
+            if self.adaptive:
+                self.ready = False
+                self.start_button.setEnabled(False)
+                self.again.setEnabled(False)
         if not self.error:
+            if self.attempt and not self.latest:
+                self.recent.setText("No construction starts observed in this attempt.")
             self.status.setText(
                 self.stage
                 if self.stage in ("Victory", "Defeat", "Tie", "Game closed")
                 else "Practice ended"
             )
-            self.message.setText("Start a fresh match or change the opponent.")
+            self.message.setText(opening_summary(result if self.attempt else None))
         self.host.next_bounds = self.host.next_search = 0
         self.host.last_status = None
         self.host.tick()
@@ -661,6 +1351,10 @@ class Practice(QWidget):
             self.host.timer.setInterval(interval)
 
     def shutdown(self):
+        for job in (self.index_job, self.preview_job, self.prepare_job):
+            job.shutdown()
+        self.map_mode.work.shutdown()
+        self.map_mode.scan.shutdown()
         self.hud.reset()
         if self.worker:
             self.worker.stop_requested.set()

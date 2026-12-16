@@ -20,10 +20,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .map_hover import MapHover
 from .model import precise, stamp
 from .planning.catalog import TAGS, timeline_goals
 from .planning.counts import counts_for
 from .timeline import ARMY_SLOT
+from .vod_ui import activate_link, show_choices, video_icon
 
 
 class Divider(QSplitterHandle):
@@ -255,12 +257,68 @@ class PreviewSplit(QSplitter):
 
 
 class OpeningCard(QStyledItemDelegate):
-    """Paint only visible results, with the entire row acting as one selection target."""
+    """Draw links in the subtitle without creating a child window per card."""
 
     details = Qt.UserRole + 1
     default_choice = Qt.UserRole + 2
     arriving = Qt.UserRole + 3
+    links = Qt.UserRole + 4
+    map_card = Qt.UserRole + 5
     height = 96
+    link_step = 24
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.icons = {}
+        self.regions = {}
+        self.hovered = None
+        view.model().modelAboutToBeReset.connect(self.regions.clear)
+
+    def text_percent(self):
+        return getattr(self.parent().window(), "text_percent", 100)
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        size.setHeight(round(size.height() * max(100, self.text_percent()) / 100))
+        return size
+
+    def link_at(self, index, rect, pos):
+        # Use the exact painted rectangles, including font rounding on fractional displays.
+        if not index.isValid() or index.row() not in self.regions:
+            return None
+        size, boxes = self.regions[index.row()]
+        if size == rect.size():
+            local = pos - rect.topLeft()
+            for link, box in boxes:
+                if box.contains(local) and link in (index.data(self.links) or ()):
+                    return link, box.translated(rect.topLeft())
+        return None
+
+    def paint_links(self, painter, index, rect, area, links, separator):
+        x = area.left()
+        if separator:
+            painter.setPen(QColor("#9eb6ce"))
+            painter.drawText(QRect(x, area.top(), 14, area.height()), Qt.AlignCenter, "·")
+            x += 14
+        boxes = []
+        step = (area.right() - x + 1) // len(links)
+        for link in links:
+            box = QRect(x, area.top() + (area.height() - 18) // 2, step - 2, 18)
+            boxes.append((link, box.translated(-rect.topLeft())))
+            if self.hovered == (link, box):
+                painter.setPen(QPen(QColor("#7dbfe0")))
+                painter.setBrush(QColor("#28465c"))
+                painter.drawRoundedRect(box.adjusted(0, 0, -1, -1), 4, 4)
+            if link.platform not in self.icons:
+                self.icons[link.platform] = video_icon(link.platform)
+            self.icons[link.platform].paint(painter, box.adjusted(2, 1, -2, -1))
+            if len(link.choices) > 1:
+                painter.setPen(QPen(QColor("#f4f8ff"), 1.5))
+                x0, y0 = box.right() - 4, box.bottom() - 3
+                painter.drawLine(x0, y0, x0 + 2, y0 + 2)
+                painter.drawLine(x0 + 2, y0 + 2, x0 + 4, y0)
+            x += step
+        self.regions[index.row()] = rect.size(), boxes
 
     @staticmethod
     def split_summary(text, metrics, width):
@@ -303,6 +361,9 @@ class OpeningCard(QStyledItemDelegate):
             super().paint(painter, option, index)
             return
         subtitle, meta, tag, quantities, armed = data
+        links = index.data(self.links) or ()
+        separator = 14 if links and subtitle else 0
+        reserve = self.link_step * len(links) + separator
         count = len(quantities)
         selected = option.state & QStyle.State_Selected
         hovered = option.state & QStyle.State_MouseOver
@@ -315,9 +376,11 @@ class OpeningCard(QStyledItemDelegate):
         painter.setBrush(QColor("#193538" if selected else "#19293b" if hovered else "#111c2a"))
         painter.drawRoundedRect(card, 9, 9)
         font = QFont(option.font)
+        scale = self.text_percent() / 100
+        extra = max(0, round(20 * scale) - 20)
 
         def style(size, bold=False):
-            font.setPixelSize(size)
+            font.setPixelSize(round(size * scale))
             font.setWeight(QFont.DemiBold if bold else QFont.Normal)
             painter.setFont(font)
             return painter.fontMetrics()
@@ -361,7 +424,7 @@ class OpeningCard(QStyledItemDelegate):
                 footer.setRight(dot.right())
 
         name = index.data()
-        title = QRect(bounds.left(), bounds.top(), bounds.width(), 20)
+        title = QRect(bounds.left(), bounds.top(), bounds.width(), 20 + extra)
         default = index.data(self.default_choice)
         if default:
             width = style(11, True).horizontalAdvance("Default") + 15
@@ -376,7 +439,7 @@ class OpeningCard(QStyledItemDelegate):
         metrics = style(14, True)
         if metrics.horizontalAdvance(name) > title.width():
             metrics = style(13, True)
-        block = title.adjusted(0, 0, 0, 14)
+        block = title.adjusted(0, 0, 0, 14 + extra)
         flags = Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap
         wrapped = metrics.horizontalAdvance(name) > title.width() and block.contains(
             metrics.boundingRect(block, flags, name)
@@ -394,22 +457,39 @@ class OpeningCard(QStyledItemDelegate):
 
         if subtitle.startswith(name.removeprefix("★  ") + " → "):
             subtitle = subtitle[subtitle.index("→") :]
-        summary = QRect(bounds.left(), title.bottom() + 1, bounds.width(), 18 if wrapped else 20)
+        summary = QRect(
+            bounds.left(), title.bottom() + 1, bounds.width(), (18 if wrapped else 20) + extra
+        )
         subtitle_width = style(12 if wrapped else 13).horizontalAdvance(subtitle)
         lines = None
+        # The army always gets the same space, with or without video links.
+        # Fit links to the text column and keep the full metadata in the map preview.
         if count:
             target, visible = self.icon_rect(bounds, count, footer.width(), title, subtitle_width)
-            space = target.left() - bounds.left() - 8
-            if not wrapped and subtitle_width > space:
-                small = style(12)
-                if small.horizontalAdvance(subtitle) > space:
-                    lines = self.split_summary(subtitle, small, space)
-                    if lines:
-                        target, visible = self.icon_rect(
-                            bounds, count, footer.width(), title, lines[0]
-                        )
-            if lines or target.top() <= summary.bottom():
+            if target.top() <= summary.bottom():
                 summary.setRight(target.left() - 9)
+        space = summary.width()
+        if links and subtitle_width + reserve > space:
+            small = style(12)
+            text_width = small.horizontalAdvance(subtitle)
+            step = max(18, min(self.link_step, (space - text_width - separator) // len(links)))
+            reserve = step * len(links) + separator
+            if text_width + reserve > space:
+                if not wrapped:
+                    second = target.left() - bounds.left() - 8 if count else space
+                    lines = self.split_summary(subtitle, small, min(space - reserve, second))
+                if not lines:
+                    # Three or four platforms can take the entire row on compact screens.
+                    subtitle = ""
+                    reserve = min(self.link_step * len(links), space)
+        elif count and not wrapped and subtitle_width > space:
+            small = style(12)
+            if small.horizontalAdvance(subtitle) > space:
+                lines = self.split_summary(subtitle, small, space)
+                if lines:
+                    target, visible = self.icon_rect(bounds, count, footer.width(), title, lines[0])
+                    summary.setRight(target.left() - 9)
+        if count:
             strip = index.data(Qt.DecorationRole).pixmap(QSize(ARMY_SLOT * count, ARMY_SLOT), 1.0)
             painter.drawPixmap(target, strip, QRect(0, 0, visible * ARMY_SLOT, ARMY_SLOT))
             painter.save()
@@ -426,6 +506,15 @@ class OpeningCard(QStyledItemDelegate):
                 painter.setPen(QColor("#f2f8ff"))
                 painter.drawText(badge, Qt.AlignCenter, text)
             painter.restore()
+        if links:
+            summary.setRight(summary.right() - reserve)
+            metrics = style(12 if wrapped or subtitle_width > summary.width() else 13)
+            first = (
+                lines[1] if lines else metrics.elidedText(subtitle, Qt.ElideRight, summary.width())
+            )
+            length = min(summary.width(), metrics.horizontalAdvance(first))
+            area = QRect(summary.left() + length, summary.top(), reserve, summary.height())
+            self.paint_links(painter, index, option.rect, area, links, bool(subtitle))
         if lines:
             summary.setHeight((footer.top() - summary.top()) // 2)
             line(lines[1], summary, "#bed1df")
@@ -470,8 +559,10 @@ class OpeningTitle(QLabel):
 
 
 class OpeningList(QListWidget):
-    def __init__(self):
+    def __init__(self, folder=None):
         super().__init__()
+        self.folder = folder
+        self.map_hover = None
         self.setItemDelegate(OpeningCard(self))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollMode(QListWidget.ScrollPerPixel)
@@ -482,25 +573,68 @@ class OpeningList(QListWidget):
         self.hover.setInterval(650)
         self.hover.timeout.connect(self.show_summary)
         self.hover_row = -1
+        self.pressed_link = None
         self.verticalScrollBar().valueChanged.connect(self.cancel_summary)
         self.model().modelAboutToBeReset.connect(self.cancel_summary)
 
     def cancel_summary(self, *_):
+        if self.map_hover:
+            self.map_hover.dismiss()
         if self.hover_row >= 0:
             self.hover_row = -1
             self.hover.stop()
             QToolTip.hideText()
+        delegate = self.itemDelegate()
+        if delegate.hovered is not None:
+            delegate.hovered = None
+            self.viewport().unsetCursor()
+            self.viewport().update()
+
+    def link_at(self, pos):
+        index = self.indexAt(pos)
+        return self.itemDelegate().link_at(index, self.visualRect(index), pos)
 
     def viewportEvent(self, event):
         kind = event.type()
         if kind == QEvent.ToolTip:
             return True
-        if kind in (QEvent.Leave, QEvent.Hide, QEvent.MouseButtonPress, QEvent.DragEnter):
+        if (
+            kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease)
+            and event.button() == Qt.LeftButton
+        ):
+            target = self.link_at(event.position().toPoint())
+            if kind == QEvent.MouseButtonRelease:
+                pressed, self.pressed_link = self.pressed_link, None
+                if pressed:
+                    if pressed == target:
+                        link, box = pressed
+                        anchor = self.viewport().mapToGlobal(box.bottomLeft() + QPoint(0, 4))
+                        activate_link(self, link, anchor)
+                    return True
+            elif target:
+                self.cancel_summary()
+                self.pressed_link = target if kind == QEvent.MouseButtonPress else None
+                return True
+        if kind in (QEvent.Leave, QEvent.Hide, QEvent.DragEnter):
+            self.pressed_link = None
+        if kind in (
+            QEvent.Leave,
+            QEvent.Hide,
+            QEvent.MouseButtonPress,
+            QEvent.DragEnter,
+            QEvent.WindowDeactivate,
+        ):
             self.cancel_summary()
         elif kind == QEvent.MouseMove and not event.buttons():
-            idx = self.indexAt(event.position().toPoint()).row()
-            if idx != self.hover_row:
+            pos = event.position().toPoint()
+            idx = self.indexAt(pos).row()
+            target = self.link_at(pos)
+            if idx != self.hover_row or target != self.itemDelegate().hovered:
                 self.cancel_summary()
+                if target:
+                    self.itemDelegate().hovered = target
+                    self.viewport().setCursor(Qt.PointingHandCursor)
+                    self.viewport().update()
                 if idx >= 0:
                     self.hover_row = idx
                     self.hover.start()
@@ -515,10 +649,37 @@ class OpeningList(QListWidget):
             and self.isVisible()
             and not QApplication.mouseButtons()
         ):
-            summary = escape(item.toolTip()).replace("\n", "<br>")
+            target = self.link_at(self.viewport().mapFromGlobal(pos))
+            if not target and self.folder:
+                card = item.data(OpeningCard.map_card)
+                if card and card.title:
+                    if self.map_hover is None:
+                        self.map_hover = MapHover(self, self.folder)
+                    rect = self.visualItemRect(item)
+                    rect.moveTopLeft(self.viewport().mapToGlobal(rect.topLeft()))
+                    self.map_hover.request(card, rect, pos)
+                elif card:
+                    QToolTip.showText(pos, escape(card.detail or item.text()), self.viewport())
+                return
+            summary = escape(target[0].label if target else item.toolTip()).replace("\n", "<br>")
             QToolTip.showText(pos, summary, self.viewport(), self.visualItemRect(item))
 
+    def contextMenuEvent(self, event):
+        keyboard = event.reason() == event.Reason.Keyboard
+        item = self.currentItem() if keyboard else self.itemAt(event.pos())
+        links = item.data(OpeningCard.links) if item else None
+        if not links:
+            return super().contextMenuEvent(event)
+        pos = (
+            self.viewport().mapToGlobal(self.visualItemRect(item).center())
+            if keyboard
+            else event.globalPos()
+        )
+        show_choices(self, links, pos)
+
     def resizeEvent(self, event):
+        if self.map_hover:
+            self.map_hover.dismiss()
         # Keep a visible selection in view, but respect scrolling to a different row.
         current = self.currentItem()
         old_height = event.oldSize().height()
@@ -531,19 +692,40 @@ class OpeningList(QListWidget):
         if keep_visible:
             self.scrollToItem(current)
 
-    def add_opening(self, pack, name, subtitle, meta, tag, army, *, key=None, note="", armed=False):
+    def add_opening(
+        self,
+        pack,
+        name,
+        subtitle,
+        meta,
+        tag,
+        army,
+        *,
+        key=None,
+        note="",
+        armed=False,
+        links=(),
+        map_card=None,
+    ):
         item = QListWidgetItem(name)
         item.setData(Qt.UserRole, key)
         units = tuple(kind for kind, _ in army)
         quantities = tuple(n for _, n in army)
         item.setData(OpeningCard.details, (subtitle, meta, tag, quantities, armed))
+        if links:
+            item.setData(OpeningCard.links, links)
+        if map_card:
+            item.setData(OpeningCard.map_card, map_card)
         text = "\n".join(
             filter(
                 None, (name, subtitle, meta, tag, "Auto" if armed else "", ", ".join(units), note)
             )
         )
         item.setToolTip(text)
-        item.setData(Qt.AccessibleTextRole, text)
+        extra = [map_card.title, map_card.detail] if map_card else []
+        item.setData(
+            Qt.AccessibleTextRole, "\n".join([text, *extra, *(link.label for link in links)])
+        )
         item.setSizeHint(QSize(190, OpeningCard.height))
         if units:
             item.setIcon(QIcon(pack.army_strip(units)))
@@ -551,10 +733,12 @@ class OpeningList(QListWidget):
         return item
 
 
-def build_subtitle(build, info):
+def build_subtitle(build, info, *, with_map=True):
     """Avoid repeating an army target already used as a tournament card's title."""
     if build.name not in (info.title, info.tournament_name(build.player)):
         return info.title
+    if not with_map:
+        return build.track.played[:10] if build.track else build.player
     opponent = build.track.opponent if build.track else ""
     return "   ·   ".join(
         filter(None, [f"vs {opponent}" if opponent else build.player, build.map_name])

@@ -228,16 +228,35 @@ class ReplayStore:
         with closing(self.connect()) as db:
             return {key for (key,) in db.execute("SELECT DISTINCT event FROM openings")}
 
+    @staticmethod
+    def saved_vods(folder):
+        """Library can read links before Discover is opened, without creating or migrating it."""
+        path = folder / "catalog.sqlite"
+        if not path.is_file():
+            return {}
+        try:
+            with closing(
+                sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.1)
+            ) as db:
+                return ReplayStore._read_vods(db)
+        except sqlite3.Error:
+            # Missing VOD table on older profiles, or Discover is unavailable.
+            return {}
+
     def custom_vods(self):
-        videos = {}
         with closing(self.connect()) as db:
-            for origin, url in db.execute(
-                "SELECT origin, url FROM replay_vods WHERE typeof(url)='text'"
-            ):
-                try:
-                    videos[origin] = parse_video(url)
-                except ValueError:
-                    continue
+            return self._read_vods(db)
+
+    @staticmethod
+    def _read_vods(db):
+        videos = {}
+        for origin, url in db.execute(
+            "SELECT origin, url FROM replay_vods WHERE typeof(url)='text'"
+        ):
+            try:
+                videos[origin] = parse_video(url, require_time=True)
+            except ValueError:
+                continue
         return videos
 
     def set_vod(self, origin, url):
@@ -247,7 +266,7 @@ class ReplayStore:
             else:
                 db.execute(
                     "INSERT OR REPLACE INTO replay_vods VALUES (?, ?)",
-                    (origin, parse_video(url).url),
+                    (origin, parse_video(url, require_time=True).url),
                 )
 
     def migrate(self, events):

@@ -2,6 +2,7 @@ import hashlib
 import io
 import re
 import time
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urljoin
 
@@ -19,7 +20,8 @@ URL = re.compile(
     r"(?i:https://(?:(?:lotv|www)\.)?spawningtool\.com)/(?:build/[1-9]\d{0,9}(?:/playable)?|[1-9]\d{0,9})/?",
     re.ASCII,
 )
-ROW = re.compile(r"^\s*(?:(\d{1,3})\s+)?(\d{1,3}):([0-5]\d(?:\.\d+)?)\s+(.+)$")
+# Each field separator may consume one tab. A second tab means an empty cell.
+ROW = re.compile(r"^(?:(\d{1,3})(?: *\t *| +))?(\d{1,3}):([0-5]\d(?:\.\d+)?)(?=\s|$)")
 ALIASES = {s.lower().replace(" ", ""): (s, "") for s in STRUCTURES}
 ALIASES.update({(p + a).lower().replace(" ", ""): (a, p) for p in PARENTS for a in ADDONS})
 for short, long in {
@@ -38,14 +40,69 @@ for short, long in {
     ALIASES[short] = ALIASES[long]
 
 
-def parse_rows(rows, **metadata):
+def _numbered_label(key):
+    """Keep add-on parent IDs. Review computes expansion numbers from the cue order."""
+    if re.fullmatch(r"(?:commandcenter|cc)#\d+", key):
+        return "commandcenter", ""
+    if match := re.fullmatch(r"([a-z]+)(#\d+)(reactor|techlab)", key):
+        alias = match[1] + match[3]
+        if alias in ALIASES and ALIASES[alias][1]:
+            return alias, match[2]
+    return key, ""
+
+
+def _without_annotations(actions):
+    """Ignore separators inside notes but keep later actions on the same row."""
+    if "(" not in actions:
+        return actions
+    result = []
+    depth = 0
+    for char in actions:
+        if char == "(":
+            depth += 1
+        elif char == ")" and depth:
+            depth -= 1
+        elif not depth:
+            result.append(char)
+    if depth:
+        raise ValueError("Check the closing parenthesis in the copied actions.")
+    return "".join(result)
+
+
+def _before_spaced_notes(actions):
+    """Keep wide spacing inside action names, but discard notes such as 'then, Barracks'."""
+    for gap in re.finditer(r" {3,}", actions):
+        left, right = actions[: gap.start()], actions[gap.end() :]
+        if not left or left.endswith((",", ";", "+")) or right.startswith((",", ";", "+")):
+            continue
+        current = re.split(r"[,;+]", left)[-1]
+        tail = re.split(r"[,;+]| {3,}", right)[0]
+        key = re.sub(r"#\d+|[\s_-]", "", (current + tail).lower())
+        key = re.sub(r"^\d+[x×]|[x×]\d+$", "", key)
+        if (
+            right.startswith("#")
+            or any(alias.startswith(key) for alias in ALIASES)
+            or re.match(r"[x×]\s*\d", right, re.IGNORECASE)
+        ):
+            continue
+        return left
+    return actions
+
+
+def parse_rows(rows, *, pasted=False, **metadata):
     cues = []
     ignored = 0
     for supply, at, actions in rows:
         if len(actions) > 2048:
             raise ValueError("A copied action is too long.")
-        # Discard note columns before splitting combined actions.
-        actions = re.split(r"\s+(?:[-–—/#]|\()", actions, 1)[0]
+        # Preserve numbered parents and dubious add-on labels for review.
+        actions = re.split(
+            r"(?i)\s+(?:[-–—/]|#(?!\d|\S*\s+(?:reactor|tech[\s_-]*lab)\b))",
+            _without_annotations(actions),
+            1,
+        )[0]
+        if pasted:
+            actions = _before_spaced_notes(actions)
         actions = re.sub(r"(?i)\b(weapons|armor|plating)\s*\+(?=[123]\b)", r"\1 ", actions)
         for part in re.split(r"[,;+]", actions):
             clean = " ".join(part.split())
@@ -62,14 +119,14 @@ def parse_rows(rows, **metadata):
                 count, clean = (int(a), b) if a.isdigit() else (int(b), a)
                 if not 1 <= count <= 200:
                     raise ValueError("Invalid repeat count")
-            key = re.sub(r"[\s_-]", "", clean.lower())
+            key, parent_id = _numbered_label(re.sub(r"[\s_-]", "", clean.lower()))
             tech = research.ALIASES.get(research.key(clean))
             if tech:
                 if len(cues) + count > 3000:
                     raise ValueError("Too many actions")
                 cues.extend(Cue(at=at, structure=tech, supply=supply) for _ in range(count))
                 continue
-            if key not in ALIASES:
+            if key not in ALIASES and "#" not in key:
                 # A space-aligned notes column can follow the action in plain text.
                 prefix = re.split(r"\s{3,}", part.strip(), 1)[0]
                 first = "".join(prefix.lower().split())
@@ -101,6 +158,7 @@ def parse_rows(rows, **metadata):
                     at=at,
                     structure=kind,
                     parent=parent,
+                    parent_id=parent_id,
                     supply=supply,
                     enabled=not missing,
                     warning="Missing parent" if missing else "",
@@ -137,29 +195,24 @@ def paste(text):
     if len(text) > 200000:
         raise ValueError("Paste up to 200,000 characters.")
     rows = []
-    for line in text.splitlines():
+    for number, line in enumerate(text.splitlines(), 1):
         if len(line) > 4096:
             raise ValueError("A copied row is too long.")
-        m = ROW.match(line.replace("\xa0", " "))
+        line = re.sub(r"[^\S\t]", " ", line).lstrip()
+        m = ROW.match(line)
+        if not m and re.match(r"\d+(?: *\t|:| +\d)", line):
+            raise ValueError(f"Line {number} needs a valid time such as 1:30 before the action.")
         if m:
-            supply, mins, sec, actions = m.groups()
-            actions = re.sub(r"([,+;])\s*\t\s*", r"\1 ", actions).split("\t")[0]
-            # A spaced notes column may itself contain a comma and another structure.
-            for gap in re.finditer(r" {3,}", actions):
-                left, right = actions[: gap.start()], actions[gap.end() :]
-                if left.endswith((",", ";", "+")) or right.startswith((",", ";", "+")):
-                    continue
-                # Preserve spacing inside names and their repeat counts.
-                current = re.split(r"[,;+]", left)[-1]
-                tail = re.split(r"[,;+]| {3,}", right)[0]
-                key = "".join((current + tail).lower().split())
-                key = re.sub(r"^\d+[x×]|[x×]\d+$", "", key)
-                if any(alias.startswith(key) for alias in ALIASES) or re.match(
-                    r"[x×]\s*\d", right, re.IGNORECASE
-                ):
-                    continue
-                actions = left
-                break
+            supply, mins, sec = m.groups()
+            fields = line[m.end() :].lstrip(" ").removeprefix("\t").split("\t")
+            actions = fields[0].strip()
+            if not actions:
+                raise ValueError(f"Line {number} is missing an action after the time.")
+            # Some copied combined actions wrap after a separator into the next cell.
+            for continuation in fields[1:]:
+                if not actions.endswith((",", ";", "+")) or not continuation.strip():
+                    break
+                actions += " " + continuation.strip()
             rows.append(
                 (
                     int(supply) if supply else None,
@@ -167,7 +220,7 @@ def paste(text):
                     actions,
                 )
             )
-    return [parse_rows(rows, name="Pasted opening")]
+    return [parse_rows(rows, pasted=True, name="Pasted opening")]
 
 
 def parse_page(html, url):
@@ -231,7 +284,7 @@ def parse_page(html, url):
             build.cutoff = reference.cutoff
             build.map_name = reference.map_name
             for cue in build.cues:
-                if cue.parent == "Barracks":
+                if cue.parent == "Barracks" and not cue.parent_id:
                     cue.parent_id = next(
                         (
                             c.parent_id
@@ -248,6 +301,21 @@ def parse_page(html, url):
 
 def fetch(url, transport=None):
     url = url.strip().partition("#")[0]
+    if not URL.fullmatch(url):
+        raise ValueError("Use an HTTPS Spawning Tool build or match URL.")
+    if transport is not None:
+        return _fetch_page(url, transport)
+    # Review dialogs edit their builds. Never hand a cached instance to the editor.
+    builds = _recent_page(url.lower(), int(time.monotonic() // 300))
+    return [build.model_copy(deep=True) for build in builds]
+
+
+@lru_cache(maxsize=16)
+def _recent_page(url, interval):
+    return _fetch_page(url, None)
+
+
+def _fetch_page(url, transport):
     deadline = time.monotonic() + 18
     try:
         with httpx.Client(timeout=6, trust_env=False, transport=transport) as client:
@@ -271,15 +339,15 @@ def fetch(url, transport=None):
     raise ValueError("Too many redirects. Paste rows instead.")
 
 
-def replay_path(file):
+def replay_path(file, *, folder=None):
     path = Path(file)
     if path.suffix.lower() != ".sc2replay":
         raise ValueError("Choose a .SC2Replay file.")
     with path.open("rb") as stream:
-        return replay(stream.read(MAX_REPLAY + 1))
+        return replay(stream.read(MAX_REPLAY + 1), folder=folder)
 
 
-def decode_replay(data):
+def decode_replay(data, *, tracker=None):
     if len(data) > MAX_REPLAY or data[:3] != b"MPQ":
         raise ValueError("Invalid replay or larger than 16 MB.")
     import mpyq
@@ -291,7 +359,11 @@ def decode_replay(data):
         archive = mpyq.MPQArchive(io.BytesIO(data), listfile=False)
         if sum(b.size for b in archive.block_table) > 128 * 1024 * 1024:
             raise ValueError()
-        game = SC2Factory().load(ProducerReplay, io.BytesIO(data), load_level=4, load_map=False)
+        # Discovery needs raw tracker events, not commands or engine plugins.
+        options = {"load_level": 3, "engine": None} if tracker else {"load_level": 4}
+        game = SC2Factory().load(
+            tracker or ProducerReplay, io.BytesIO(data), load_map=False, **options
+        )
     except Exception as exc:
         raise ValueError("Cannot read this replay. Check the file and game version.") from exc
     if game.speed != "Faster" or game.expansion != "LotV":
@@ -299,8 +371,14 @@ def decode_replay(data):
     return game
 
 
-def replay(data):
-    return replay_builds(decode_replay(data), data)
+def replay(data, *, folder=None):
+    game = decode_replay(data)
+    builds = replay_builds(game, data)
+    if folder:
+        from .map_depot import remember_map
+
+        remember_map(folder, builds[0].origin, getattr(game, "map_hash", None))
+    return builds
 
 
 def replay_builds(game, data):

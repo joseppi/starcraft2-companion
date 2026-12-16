@@ -8,16 +8,19 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
+from PySide6.QtCore import Qt
 
 from companion import windows
 from companion.play import bot_pipe, client, hud, queenbot, runner, screen
 from companion.play.client import common, sc
+from companion.play.session import PRESET
 from companion.window import Window
 
 
 @pytest.fixture
 def page(app, service, tmp_path, monkeypatch):
     monkeypatch.setattr(queenbot, "installed", lambda: True)
+    monkeypatch.setattr(screen.Catalog, "list", lambda _: ([], []))
     monkeypatch.setattr(queenbot, "map_bytes", lambda: b"queen")
     monkeypatch.setattr(screen, "map_bytes", lambda name: b"ladder")
     monkeypatch.setattr(screen, "cache_file", lambda name: None)
@@ -41,36 +44,41 @@ def page(app, service, tmp_path, monkeypatch):
 
 
 def test_queenbot_switch_pins_map_and_keeps_builtin_choices(page, app):
-    assert page.builtin.isChecked() and page.queen.isVisible()
+    assert page.builtin.isChecked() and page.replays.isVisible()
+    assert "Companion Bot" in page.replays.text() and PRESET in page.enemies.options
     page.race.setCurrentText("Protoss")
     page.level.setCurrentText("Hard")
     arena = page.arena.currentText()
-    page.queen.click()
+    page.replays.click()
+    page.enemies.search.setText("preset")
+    item = page.enemies.list.rows.index(0)
+    assert item.data(Qt.UserRole) == PRESET
+    page.enemies.list.clicked.emit(item)
     app.processEvents()
-    assert page.ready and page.queen_map.text() == queenbot.ARENA
-    assert page.queen_map.isVisible() and page.opening.isVisible()
+    assert page.ready and page.custom.panel.fixed.text() == queenbot.ARENA
+    assert page.custom.panel.fixed.isVisible() and page.enemy.isVisible()
     assert not page.race.isVisible() and not page.level.isVisible() and not page.arena.isVisible()
-    assert "Zerg" in page.subtitle.text() and "Real time" in page.message.text()
-    assert page.start_button.text() == "Play QueenBot"
+    assert "Zerg" in page.you.summary.text() and "Real time" in page.message.text()
+    assert page.start_button.text() == "Start practice"
     page.start_button.click()
     active = page.worker
     assert active.spec == queenbot.QueenMatch(use_hotkeys=False)
-    assert not page.builtin.isEnabled() and not page.queen.isEnabled()
+    assert not page.builtin.isEnabled() and not page.replays.isEnabled()
     page.launch()
     assert page.worker is active
     page.stop()
     assert active.stop_requested.is_set()
     page.finished()
-    assert page.queen.isChecked() and page.start_button.text() == "Play QueenBot"
+    assert page.replays.isChecked() and page.start_button.text() == "Start practice"
     page.builtin.click()
     assert page.race.isVisible() and page.arena.currentText() == arena
     assert page.level.currentText() == "Hard" and page.race.currentText() == "Protoss"
-    assert page.start_button.text() == "Start match"
+    assert page.start_button.text() == "Start practice"
 
 
 def test_invalid_queenbot_map_does_not_launch_or_fall_back(page, monkeypatch):
     monkeypatch.setattr(queenbot, "map_bytes", Mock(side_effect=RuntimeError("Map changed")))
-    page.queen.click()
+    page.pick_ticket(PRESET)
     page.start_button.click()
     assert not page.busy and not page.ready and page.problem.text() == "Map changed"
     assert page.check_button.isVisible() and not page.start_button.isEnabled()
@@ -346,7 +354,8 @@ def test_watchdog_covers_blocking_load_and_session_closes_both_clients(
         if loading.is_set():
             observed.set()
 
-    def load(terran, other, data, ports, pool):
+    def load(terran, other, data, ports, pool, race):
+        assert race == "Terran"
         loading.set()
         assert observed.wait(timeout=2)
         assert pool.submit(lambda: 42).result(timeout=2) == 42

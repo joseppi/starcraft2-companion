@@ -97,7 +97,7 @@ def create_app(s, token):
 
     @app.post("/imports/replay")
     def local(data: bytes = Body(media_type="application/octet-stream")):
-        return replay(data)
+        return replay(data, folder=s.folder)
 
     @app.post("/imports/text")
     def copied(payload: Rows):

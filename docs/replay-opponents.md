@@ -1,0 +1,159 @@
+# Practice against a replay opening
+
+**Play** supports a human Terran, Protoss or Zerg against **Companion Bot** in any of the nine matchups. The bot uses the local race controller to reproduce a chosen opening, then continues on its own. Install the optional [QueenBot and Ares runtime](queenbot.md) in the checkout. The pilot uses Windows SC2 build 98745, an exact local map and a fresh bot process per attempt.
+
+## Choose a matchup
+
+Close SC2 and open **Play**. Both ways to set up a match leave your saved openings and Game Plan unchanged.
+
+- **From Replay** keeps the original map. Search **All replays**, choose a saved game in **Library** when available, or open a local `.SC2Replay`. Choose **Play as** under either player. Their opening supplies your timeline and timing comparisons. Companion Bot follows the other player. You can switch sides before starting. **Customize matchup** copies your roles, both openings, the bot duration and the map to Custom Match. A saved game does not require separate opening saves.
+- **Custom Match** lets you mix two different games. Choose **Companion Bot**. Search and filter either list by player, map, unit, race or strategy. Pick an opening with a click, Enter or a drag to its slot. Repeat to replace it, use × to clear it, or choose **Swap sides** when both can be controlled. The two lists keep their filters. **Built-in AI** keeps its own map, race and difficulty. Dark’s original **QueenBot preset** is a special Companion Bot opening on King Sejong Station LE.
+
+The opponent’s **Opening** time defaults to its marked endpoint or 5:00. It can go up to 7:30 or the end of a shorter replay. **By** times on tickets describe cumulative production at that timestamp. They can differ from the bot duration and include units later lost or morphed. Hover over the ticket for details. Raid and push times mark recorded move orders. First contact depends on travel and resistance.
+
+Check the preview and choose **Start practice**. Alt+Tab back to Play to compare observed starts with your opening. **Restart match** creates two fresh clients. **End practice** closes the match. **Last match** shows the last attempt while its selections are still active.
+
+After both clients close, the footer shows how many opponent production steps finished. If it switched to regular play, the footer shows when. A match stopped early shows the latest count and observation time. No opponent progress is displayed during play. This count cannot promote an experimental ticket.
+
+Hover over an opponent with a previous test to see the observed step count, furthest placement and timing. **Move** compares departure to the replay order. **Milestone** compares a defining production or construction event. A positive time means the bot was later. A step more than 30 seconds early or late triggers a separate warning. This includes landings, morphs and upgrades. When the original step details are available, Play names the largest deviation on the card and lists each affected step on hover. **Earlier test** refers to a previous controller.
+
+If a ticket changes while Play is open, choose **Check again**. Play reloads test status and keeps a compatible selection. If the opponent is gone, choose another opening.
+
+| Ticket | What it tells you |
+| --- | --- |
+| Verified | This opening passed a private SC2 test with the same plan, map, game build, worker code, dependencies and step size. **Paired test** used a second active opening. **Passive test** used an idle opponent. Results can vary under pressure. |
+| Experimental | The opening has no current live verification. Map compatibility is checked separately. **Needs retest** means a previous pass exists, but it does not cover this version. |
+| Unsupported | The preparation dialog explains the problem. No launchable ticket is created. |
+| Custom | A synthetic scenario, kept separate from replay verification. |
+
+## Practice on another map
+
+In **Custom Match**, select the map between the openings or choose **Random map**. Play uses the original placement on the opponent’s recorded map. On another map, it checks adaptive placement for both spawns before enabling **Start practice**. Restart keeps that edition. SC2 chooses the starting side.
+
+For example, try an Oracle raid on two maps. Compare when the Stargate finishes and when the Oracle leaves. A longer flight can delay first contact even with the same production timing.
+
+The picker includes compatible installed ladder maps and local map editions with a previous private test. The original replay map must also be available. Each game needs two confirmed 12-worker starts. If an older ticket lacks its start record, open the original game through **From Replay** to verify both players again.
+
+**Original map only** keeps proxies, custom scenarios and other forward production on the recorded map. Some placements require a later geometry check. If a pairing cannot be prepared, select another map or choose **Use original map**. A completed, isolated scouting Pylon can move home for supply. Adaptive does not recreate complex walls, temporary Pylons, Force Fields or worker tricks to remove blockers.
+
+Adaptive layouts are **Experimental**. The map switch keeps your timeline, controls and saved plans unchanged. Map selections and adapted layouts last for this session. A result on the original map never certifies a different layout.
+
+## Add an opponent
+
+In **Custom Match**, choose **Companion Bot → Prepare opening…**. Select a game with its original file available in Discover or use **Open .SC2Replay…**. Choose either participant and set **Through** by dragging the slider or typing a time. The marks show when each new unit type appears. The counts show what that player completed by the selected time. Click **Include** to extend the opening through the next unit type. The initial suggestion is five minutes or the end of a shorter game. The production limit is 7:30. **Prepare opponent** compiles the ticket in the background.
+
+Both participants must have a verified frame-zero economy in a Faster 1v1. Each needs one base and exactly 12 workers of the chosen race. A Zerg player also needs one Overlord. Each starting unit must have its own known ID, distinct across both sides. Eight-Drone and unknown starts are excluded even when the other side is selected. [Supported source builds](../companion/opponents/tracker.py) include specific revisions of 5.0.12 through 5.0.15 and 5.0.17.98745.
+
+The replay must identify the precise map archive. If necessary, choose the original `.SC2Map` or `.s2ma` file. A matching name is insufficient. A three-start map, a missing build command, an unrecognized producer or an unsupported unit or upgrade can prevent preparation. If the compiler validates an earlier cutoff, choose **Shorten to** to accept it. In the preparation dialog, confirm with **Prepare opponent**. Play never shortens a selection automatically. If a replay was moved, **Locate replay…** checks the file against the original content hash.
+
+Play flags older Cyclone openings. [Patch 5.0.12](https://news.blizzard.com/en-gb/article/24009150/starcraft-ii-5-0-12-patch-notes) removed the Tech Lab requirement. [Patch 5.0.14](https://news.blizzard.com/en-us/article/24162754/starcraft-ii-5-0-14-patch-notes) reverted that change. A Reactor cannot produce pairs of Cyclones today. The bot uses current costs and brings forward a planned Tech Lab when possible. It can pay for a new lab on a free Factory pad. If the only Factory is occupied, its planned lab arrives too late or the queue contains a long double batch, the bot can also spend 150 minerals and 100 gas on another Factory and 50 minerals and 25 gas on its lab. Additional buildings receive no credit in the opening. Expect a delay, especially in large batches.
+
+## How the opening works
+
+- The [compiler](../companion/opponents/compiler.py) follows this player's births, morphs, completed foundations, upgrades and production tags. The six styles describe the selected side. Imported tickets use a heuristic. Curated names and styles can reflect a review of the player's actions. A style override does not change the recorded products or placements.
+- Play and the private tools share the [map layout reader](../companion/opponents/layout.py) and [Zerg opening reader](../companion/opponents/zerg.py). The portable app opens Play and reads replays independently of the developer tools. Running a replay opponent still needs the local worker and its scripts.
+- The [movement reader](../companion/opponents/moves.py) reconstructs that player's selection to date the first relevant outbound order. It may look up to 100 seconds beyond the production cutoff, always stopping by 7:30. If the selection is inconclusive, the bot waits for the required units and upgrades. Each bot makes targeting decisions using its own observations under normal fog.
+- A recorded Hellion, Gateway, Blink or Ling–Bane group limits how many units join the opening attack. Reserve troops can defend home. If the bot has finished production before the move, it can keep training units during the wait.
+- Transport orders help distinguish a ground attack from an airlift. When Marines were ordered into both Medivacs just before departure, the bot can load 12–16 Marines and fly out while Stim finishes. A Warp Prism can carry the first group of Adepts or Sentries ahead of an Immortal. A trial requires actual boarding, travel and disembarkation for these attacks.
+- The map's neutral resources determine the spawn transform. The controller checks placement in SC2, retries nearby sites and tracks actual foundations. Terran can swap add-ons and land flying producers. Protoss can use Chrono Boost, transform Gateways and warp in units. [QueenBot](queenbot-openings.md) handles Zerg behavior with opening-specific morph, injection, raid and defense logic.
+- If an opening rebuilds a Nexus or Command Center on the same spot, release the first reservation once the completed base disappears from the bot's own observations. The replacement still needs a successful placement query and a worker path. A surviving base cannot earn credit for a second construction.
+- Workers can clear small mineral blockers on a planned expansion. Gas and construction orders can draw workers from a six-patch gold base. At a remote Protoss geyser the builder can target a visible neutral geyser directly, then wait for the foundation. After two attempts, normal Ares handling resumes. In a Zerg opening with evidence of a cancelled Extractor, a Drone can start a temporary Extractor, free supply for a planned Drone and cancel the matching foundation after the Egg appears.
+- A Zerg player can seal a ramp and destroy a building later to leave. The bot checks whether a footprint would close the last ground route and prefers an open alternative within three tiles. Terran and Protoss sometimes keep units the original player lost. If the survivors cause a long supply block, the bot can pay for one extra Depot or Pylon outside the planned sites.
+- The controller can finish a structure or morph that began before the cutoff. If only structures remain after the cutoff, the bot can resume training workers and troops once every remaining foundation is visible. Extra units receive no credit for the opening. The controller still checks that those structures finish.
+- Production returns to normal when the queued work finishes or a recovery limit is reached. A first push can continue independently for up to 100 seconds. Terran and Protoss use ordinary Ares production, expansion and defense behaviors after handoff. Zerg returns to QueenBot, with extra Ling and Bane production when resources permit. A stalled opening can hand off incomplete.
+- Play keeps the human socket separate. The bot relay permits only its own raw actions and rejects requests to turn off fog. Human-side observations feed the timing display. Private simulations use a separate two-bot launcher.
+
+### How Adaptive chooses positions
+
+The [opening analysis](../companion/opponents/anchors.py) associates each site with a base, production area, ramp, add-on pad or power source. The [allocator](../companion/opponents/sites.py) finds the main, natural and later bases separately for each spawn. It protects mineral lanes and exits. The bot adjusts rallies, approaches and raid targets to the new enemy bases.
+
+Play estimates terrain from the map's [cliff grid](https://github.com/sc2-arcade-watcher/sc2-file-format-docs/blob/main/t3synccliff.md), [pathing data](https://github.com/sebosp/s2protocol-rs/blob/main/src/cache_handles/pathing.rs), playable bounds and neutral objects. Missing or unsupported geometry stops preparation. The [worker](../tools/replay_bots/adapt.py) applies the same placement rules to observed grids and resources. It uses precomputed sites as search origins if the live layout is tighter. SC2 placement checks still apply.
+
+Terran and Protoss consider nearby Ares placements first where possible. Terran reserves space on the right for add-ons and preserves shared landing pads through swaps. Protoss checks power, including warp-ins, and can move unissued sites after a blocked Pylon. Zerg keeps QueenBot's creep checks and retries. The opening can replace a limited number of lost prerequisites after observed destruction. Normal production takes over at handoff. Full recovery after base loss remains outside this opening controller.
+
+Layouts are keyed by mode, format, source plan, target map digest, spawn coordinates and controller fingerprint. Changing a map or worker invalidates that combination. Adapted layouts and their diagnostics stay separate from the original ticket and its test evidence.
+
+## Private verification
+
+Keep maps, replay files, trial output and the bot installation local. Use a separate `SC2_COMPANION_HOME` and trial folder outside the checkout. The following example assumes a compatible original 1v1 and its exact map. Only the trial command launches SC2.
+
+```powershell
+$trial = Join-Path $env:SC2_COMPANION_HOME 'trials'
+.\.venv\Scripts\python.exe -m tools.replay_bots.prepare $trial pair01 $replay $map --seconds 300 300
+.\.venv\Scripts\python.exe -m tools.replay_bots.trial $trial pair01 first --tail 160
+.\.venv\Scripts\python.exe -m tools.replay_bots.trial $trial pair01 isolate --passive 2 --tail 160
+```
+
+The pair defaults to the two original participants. To use different sources, pass `--second` and `--players` to preparation. Both must match the map digest and the opposing races. Use `--orientation original` or `--orientation opposite` for the first controller's recorded spawn or the other spawn. In mirrors the launcher assigns workers before orders begin. In mixed matchups SC2 chooses spawns.
+
+The private runner checks both clocks before the first order. Even a one-loop difference during startup can stall playback on build 98745. The runner stops after four mismatched joins or eight total joins when looking for a specific spawn. It records discarded starts and checks cleanup before each retry. Keep the first attempt and use a new name for each retry.
+
+The [scorer](../tools/replay_bots/measure.py) checks each participant independently. It matches unique observed product tags and upgrades against SC2's recorded tracker. It checks construction order, sites, add-ons, landing and warp-in locations, defining action and continued production more than 30 game seconds after handoff. Closely timed starts within three seconds can interchange. Site tolerance is three tiles and timing tolerance is 30 seconds. Moves need evidence such as a burrowed transported Mine, an actual Blink or Bile effect, an unloaded Prism group or contact near an enemy economy. Macro and proxy objectives use observed construction. A loss can interrupt a legitimate attempt. Review Disrupted and Failed results and retry ambiguous cases against a passive side.
+
+Each match saves separate observations, scores, both recordings and a cleanup record under `games/<pair>/<attempt>`. A local pass can be installed using `python -m tools.replay_bots.verify <attempt-folder> <slot> <maps-folder> local/replay-opponents`. The verifier re-scores the match and requires agreement between recordings. Keep the original result, both plan digests, frozen source, runtime manifest and recordings. A new score on old evidence retains its original controller identity.
+
+The [controller fingerprint](../companion/opponents/controller.py) includes the step size, the worker source snapshot, QueenBot, Ares and the private Python environment's code, native extensions and configuration. It must match before and after the trial, on installation and in Play. An absent or different fingerprint keeps a compatible historical ticket playable as Experimental. The profile's `opponents` cache uses the replay digest, participant, map digest, cutoff and plan version. An import or an offline check cannot supply verification.
+
+Installing a replacement result for the same opening preserves the previous card and evidence in the private library's `history` directory. The old and new recordings stay under their separate content hashes. Optional files under `timings` add names and step numbers to recorded timing warnings. Play checks them against the plan and proof. They cannot change verification or affect bot behavior.
+
+## Review saved matches offline
+
+Use the [read-only review](../tools/replay_bots/review.py) on one or more attempt folders. It checks both input hashes and re-scores the controlled players against their observations and both recordings. It leaves the original files and Play tickets unchanged.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.replay_bots.review "$trialRoot\games\example\first" "$trialRoot\games\example\opposite"
+```
+
+The command prints one JSON record per folder. Compare `recorded_result`, `issues`, `milestone`, `departure` and individual `outliers`. A grade describes that recorded game. The `observations` counters apply today's scheduling rules to the recorded economy and pending work. They flag retries, shortages and possible stalls. Earlier versions might lack some samples. The command reports unusable archives or diagnostics and continues to the next folder. It exits unsuccessfully if the evidence could not be processed.
+
+`departure` compares the attack’s dispatch with its reference time. `movement.half_at` is the first position sample by which at least half the group has moved three tiles from its observed starting positions. For a drop, only transports seen carrying group members count. `movement.delta` measures that sample against the same reference. A missing sample stays unknown. `compared_to` distinguishes a recorded move order from unit readiness. Displacement can include regrouping and does not establish contact by itself.
+
+`sustained` lists units observed completing more than 30 game seconds after the bot returned to ordinary play. Check the unit types to distinguish worker production from continued army production. Both are separate from the opening’s completion count.
+
+For Terran and Protoss training, `queues` compares the ordered producer with the unit's creator in both recordings. `different_producer` lists steps that may have been assigned to a neighboring queue. `unknown` lists missing or conflicting evidence. These diagnostics help interpret individual times when two buildings train the same unit. Only the recorded product and observations count toward completion.
+
+### Replay the observer callbacks
+
+With the optional private worker installed, run the [current observers](../tools/replay_bots/observe.py) against those saved unit changes. Use a new local report path. Both commands work offline.
+
+```powershell
+$report = Join-Path $env:TEMP ("sc2-observations-" + [guid]::NewGuid() + ".jsonl")
+.\.venv\Scripts\python.exe -m tools.replay_bots.review "$trialRoot\games\example\first" | Set-Content -LiteralPath $report -Encoding utf8
+.\local\queenbot\worker\runtime\Scripts\python.exe -I -B tools\replay_bots\observe.py $report
+```
+
+The second command checks the plan and observation hashes from the review. It reports the kind, tag and loop matches and compares exact construction sites. A control run keeps the same orders but withholds unit changes and upgrades. Expect zero `command_only_credits`. Older recordings lack producer queue lengths. Compare `same_step`, `missing_steps` and `unexpected_steps` against the original review’s creator tags when identical products differ. New stepped tests record changes in friendly producer position and queue length. This log is disabled during human practice.
+
+Append `--squads` to the second command to compare the recorded first group with today's choice at the same game loop. Compare `squad.recorded`, `squad.current` and `squad.source_selection`. The latter can count transports without passengers. A null loop means there was no recorded group to compare. The check uses sampled positions, the friendly roster and observed tech. Older traces lack hallucination flags. It cannot predict how a fresh match would play out.
+
+Landings reuse a building tag and are checked in the game review. Neither offline command starts SC2 or grants a badge.
+
+## Check adaptive layouts offline
+
+Use the [map audit](../tools/replay_bots/map_audit.py) with the local worker installed. Set `$report` to a new private JSONL filename outside the checkout. The command never launches SC2 or modifies tickets.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.replay_bots.map_audit .\local\replay-opponents $report --map "Blackrock LE" --block
+```
+
+Omit `--map` to check every offered edition. Repeat `--map` with an exact label or map digest, or repeat `--ticket` with ticket keys. Add `--replays <directory>` for original tracker balances from files named `<sha256>.SC2Replay`. Add `--costs <file.json>` for mineral and gas prices from the worker. Use `--block` to deny the first ordinary structure site and check the new layout again.
+
+Each `checked` row represents one spawn. Inspect `review` for missing dependencies or a failed check. An `unsupported` opening is skipped before pairing. An `incompatible` edition or pairing is reported once before either spawn can be used. The audit checks order, schedule, reservations, estimated power and creep, and access to movement targets. Recorded balances describe the source game. Only live observations can establish actual production, placement and timing.
+
+## Check a collection
+
+The offline audit measures compile coverage and opening unit frequencies. It reads a folder of local `.SC2Replay` files and a map folder containing `<sha256>.s2ma` files. It writes one row per distinct game to a new file, including exclusion reasons. No game clients start and no tickets are installed.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.replay_bots.audit $replayFolder $mapFolder $newReport --seconds 240 300 450
+```
+
+Each cutoff stops at the last full second available. The summary counts each unit once per player who made it by 7:30. A common unit appears in at least 20% of that race's openings or 35% of a matchup with at least 20 player examples. Unsupported versions and maps still count in the denominator when both starts can be verified. Compiling a side does not verify its live behavior.
+
+Add `--checks` to exercise the [offline scheduler checks](../tools/replay_bots/offline.py) on both sides. For resource checks add `--costs <file.json>` with prices from the worker's opening event, for example `{"MARINE": [50, 0]}`. The two entries are minerals and gas. Inspect the per-side `diagnostics` and `diagnostic_error` fields and the summary's `checks`. A diagnostic error leaves both sides in the frequency sample. Missing producers and prerequisites warrant investigation. Estimated queue overlaps can reflect Reactors or Chrono Boost. Sparse tracker balances can describe the instant after spending. Supply stress checks deliberately offer zero free supply.
+
+Prefer offline checks for routine changes. Aim for roughly nine offline checks per selective live check. Reserve live matches for changed mechanics, ambiguous outcomes and representative checks for each race once SC2 is available for testing. Only an observed foundation, product or move can substantiate that outcome.
+
+## Design references
+
+The worker uses [Ares](https://github.com/AresSC2/ares-sc2). The division between a limited opening, ordinary macro and combat draws on the Terran [why](https://github.com/raspersc2/why/blob/main/bot/main.py#L55), Protoss [really](https://github.com/raspersc2/really/blob/main/bot/main.py#L46) and Zerg [what](https://github.com/raspersc2/what/blob/main/bot/main.py#L53) examples. The runner follows the [SC2 client protocol](https://github.com/Blizzard/s2client-proto/blob/master/docs/protocol.md). Both clients produce a recording so the local scorer can catch divergent game histories.
