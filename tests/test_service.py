@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from time import monotonic, sleep
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -93,7 +94,30 @@ def test_clock():
     assert c.status == "Replay"
 
 
-def test_loopback(service, tmp_path):
+def practice_mirror():
+    from test_browsing import event, game
+
+    replay = game(
+        "Terran",
+        "Terran",
+        events=[
+            event("UnitInitEvent", 200, 1002, 2, "SupplyDepot"),
+            event("UnitDoneEvent", 300, 1002),
+            event("UnitInitEvent", 250, 1005, 5, "SupplyDepot"),
+            event("UnitDoneEvent", 350, 1005),
+        ],
+    )
+    for e in replay.tracker_events:
+        if e.unit_type_name == "COMMANDCENTER":
+            e.unit_type_name = "CommandCenter"
+    for player in replay.players:
+        player.team = SimpleNamespace(number=player.team_id)
+    replay.events = replay.tracker_events
+    replay.base_build = 90000
+    return replay
+
+
+def test_loopback(service, tmp_path, monkeypatch):
     token = install_token(tmp_path)
     assert (
         install_token(tmp_path) == token
@@ -114,13 +138,38 @@ def test_loopback(service, tmp_path):
                 ).status_code
                 == 422
             )
-            assert (
-                c.post("/imports/spawning-tool", json={"url": "http://localhost"}).status_code
-                == 422
+            for path, body in (
+                ("/imports/spawning-tool", {"url": "https://lotv.spawningtool.com/23543/"}),
+                ("/imports/text", {"text": "0:05 Depot"}),
+            ):
+                assert c.post(path, json=body).status_code == 410
+            starter = c.get("/builds/1").json()
+            assert c.post("/builds", json=starter).status_code == 422
+            assert c.patch("/builds/1", json={"favorite": True}).json()["favorite"]
+            assert c.patch("/builds/1", json={"source": "Replay"}).status_code == 422
+
+            monkeypatch.setattr("companion.imports.decode_replay", lambda data: practice_mirror())
+            result = c.post(
+                "/imports/replay",
+                content=b"MPQ mirror",
+                headers={"Content-Type": "application/octet-stream"},
             )
-            build = c.post("/imports/text", json={"text": "0:05 Depot"}).json()[0]
-            key = c.post("/builds", json=build).json()["id"]
+            first, second = result.raise_for_status().json()
+            assert [b["track"]["pid"] for b in (first, second)] == [2, 5]
+            assert len(service.builds) == 1
+            for change in (
+                {"source": "Clipboard"},
+                {"origin": "0" * 64},
+                {"track": second["track"]},
+                {"cues": second["cues"]},
+            ):
+                assert c.post("/builds", json=first | change).status_code == 422
+            build = first | {"name": "Reviewed", "favorite": True, "cutoff": 90}
+            key = c.post("/builds", json=build).raise_for_status().json()["id"]
+            assert service.selected == service.active == 1
+            assert service.get(key).track.pid == 2 and not service.replays.cards()
             route = f"/builds/{key}"
+            assert c.patch(route, json={"track": second["track"]}).status_code == 422
             assert c.patch(route, json={"name": "Test"}).json()["name"] == "Test"
             assert c.get(route).json()["name"] == "Test"
             assert c.post(route + "/activate").json()["active"] == key

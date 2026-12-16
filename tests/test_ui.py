@@ -1,4 +1,3 @@
-from time import monotonic, sleep
 from unittest.mock import Mock
 
 import pytest
@@ -6,8 +5,8 @@ from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QScreen
 
 from companion.app import unsaved
-from companion.dialogs import ImportDialog, Preferences, Review
-from companion.imports import paste
+from companion.dialogs import Preferences, Review
+from companion.imports import copied_table, paste
 from companion.model import Settings, layout, seed
 from companion.timeline import Pack, Timeline, placement, trim
 from companion.window import Window
@@ -125,7 +124,7 @@ def test_manual_and_scrub(window, app):
     w.maps_tab.click()
     w.maps.action.click()
     assert not w.service.active
-    w.library_tab.click()
+    w.show_library()
     assert w.activate.isEnabled()
     w.activate.click()
     assert w.service.active == 1
@@ -218,19 +217,27 @@ def test_review_ambiguous(window, app):
     dlg.reject()
 
 
-def test_async_import(window, app):
-    dlg = ImportDialog(window)
-    dlg.show()
-    dlg.tabs.setCurrentIndex(2)
-    dlg.text.setPlainText("0:17 Depot")
-    dlg.start()
-    dlg.text.setPlainText("0:27 Barracks")
-    dlg.start()
-    end = monotonic() + 2
-    while dlg.isVisible() and monotonic() < end:
-        app.processEvents()
-        sleep(0.01)
-    assert dlg.choices[0].visible[0].structure == "Barracks"
+def test_drop_and_file_picker_open_the_matching_replay_preview(window, app, monkeypatch, tmp_path):
+    from PySide6.QtCore import QMimeData, QUrl
+
+    path = str(tmp_path / "example.SC2Replay")
+    picker = Mock(return_value=(path, ""))
+    monkeypatch.setattr("companion.window.QFileDialog.getOpenFileName", picker)
+    show = Mock()
+    monkeypatch.setattr(window, "show_tickets", show)
+    window.import_build()
+    show.assert_called_once_with(False, replays=True)
+    show.return_value.import_replay.assert_called_once_with(path)
+    show.reset_mock()
+    data = QMimeData()
+    data.setUrls([QUrl.fromLocalFile(path)])
+    drop = Mock()
+    drop.mimeData.return_value = data
+    window.dropEvent(drop)
+    app.processEvents()
+    show.assert_called_once_with(False, replays=True)
+    show.return_value.import_replay.assert_called_once_with(data.urls()[0].toLocalFile())
+    picker.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -316,26 +323,17 @@ def test_settings(window, service):
             combination(key)
 
 
-def test_paste_html(window, app):
-    from PySide6.QtCore import QMimeData
-
-    data = QMimeData()
+def test_historical_html_rows_are_isolated_by_player():
     html = """<table>
     <tr><td>19</td><td>1:26</td><td>Reaper,&nbsp;<b>Orbital Command</b></td><td>Factory</td></tr>
     <tr><td>22</td><td>2:00</td><td>Marine x2, Barracks Reactor</td><td>also, Factory</td></tr>
     <tr><td>25</td><td></td><td>Starport</td></tr></table>"""
-    data.setHtml(html)
-    dialog = ImportDialog(window)
-    dialog.text.insertFromMimeData(data)
-    assert [c.label for c in paste(dialog.text.toPlainText())[0].visible] == [
+    assert [c.label for c in paste(copied_table(html))[0].visible] == [
         "Orbital Command",
         "Barracks Reactor",
     ]
-    dialog.text.clear()
-    data.setHtml(html + html)
-    dialog.text.insertFromMimeData(data)
-    assert not dialog.text.toPlainText() and "one player" in dialog.error.text()
-    dialog.reject()
+    with pytest.raises(ValueError, match="one player"):
+        copied_table(html + html)
 
 
 def test_pack_variants(tmp_path, app):

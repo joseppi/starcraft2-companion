@@ -12,8 +12,8 @@ import pytest
 
 from companion.api import Server
 from companion.app import run
-from companion.imports import fetch, replay_path
-from companion.model import BYUN, seed
+from companion.imports import replay_path
+from companion.model import seed
 from companion.session import Poller
 from companion.window import Window
 
@@ -205,17 +205,34 @@ def test_game_five():
     assert result.visible[18].at == 5822 / 22.4
 
 
-@pytest.mark.skipif(os.getenv("SC2_TEST_LIVE") != "1", reason="Opt-in public page verification")
-def test_live_sources():
-    def signature(b):
-        return [(c.at, c.label, c.supply) for c in b.visible]
+def test_api_candidates_expire_on_restart_even_if_json_claims_a_replay(service, monkeypatch):
+    from test_service import practice_mirror
 
-    (match,) = fetch(BYUN)
-    assert match.player == "ByuN" and signature(match) == signature(seed())
-    (pig,) = fetch("https://lotv.spawningtool.com/build/50999/")
-    (playback,) = fetch("https://lotv.spawningtool.com/build/50999/playable/")
-    assert pig.creator == "PiG" and len(pig.visible) == 18
-    assert signature(pig) == signature(playback) != signature(match)
+    monkeypatch.setattr("companion.imports.decode_replay", lambda data: practice_mirror())
+
+    def request(path, **kwargs):
+        server = Server(service, "test")
+        try:
+            with httpx.Client(
+                base_url=f"http://127.0.0.1:{server.port}",
+                trust_env=False,
+                headers={"Authorization": "Bearer test"},
+            ) as client:
+                return client.post(path, **kwargs)
+        finally:
+            server.close()
+
+    preview = (
+        request(
+            "/imports/replay",
+            content=b"MPQ example",
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        .raise_for_status()
+        .json()[0]
+    )
+    assert request("/builds", json=preview).status_code == 422
+    assert list(service.builds) == [1]
 
 
 def test_http_loading_pause_hiccup_restart(app, service):

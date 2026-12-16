@@ -368,6 +368,7 @@ class ReplayStore:
         sort="Date",
         descending=None,
         vod_origins=None,
+        verified_origins=None,
     ):
         column = SORTS[sort]
         if descending is None:
@@ -377,6 +378,9 @@ class ReplayStore:
             order += ", played DESC"
         where = " WHERE event=?" if event else " WHERE 1"
         args = [event] if event else []
+        if verified_origins is not None:
+            where += " AND origin IN (SELECT value FROM json_each(?))"
+            args.append(json.dumps(sorted(verified_origins)))
         with closing(self.connect()) as db:
             if sort == "Patch":
                 db.create_function("patch_key", 1, patch_key, deterministic=True)
@@ -438,16 +442,15 @@ class ReplayStore:
             raise ValueError("Invalid replay data. Rebuild the tournament.")
         return build
 
-    def comparison(self, build):
+    def comparison(self, build, *, verified_origins=None):
         card = opening(build)
+        where = "WHERE cohort=? AND disruption='' AND origin<>?"
+        args = [cohort(build, card), build.origin]
+        if verified_origins is not None:
+            where += " AND origin IN (SELECT value FROM json_each(?))"
+            args.append(json.dumps(sorted(verified_origins)))
         with closing(self.connect()) as db:
-            times = [
-                t
-                for (t,) in db.execute(
-                    "SELECT ready FROM openings WHERE cohort=? AND disruption='' AND origin<>?",
-                    (cohort(build, card), build.origin),
-                )
-            ]
+            times = [t for (t,) in db.execute("SELECT ready FROM openings " + where, args)]
         if len(times) < 3:
             return "Too few comparable games"
         delta = ((card.ready or build.track.ready) - median(times)) / LOOPS

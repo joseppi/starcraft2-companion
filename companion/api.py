@@ -1,19 +1,21 @@
 import ctypes as ct
+import json
 import logging
 import secrets
 import socket
 import tempfile
 import threading
 import time
+from collections import deque
+from hashlib import sha256
 from pathlib import Path
 
 import uvicorn
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import Field
 
-from .imports import MAX_REPLAY, fetch, paste, replay
+from .imports import MAX_REPLAY, replay
 from .model import Build, Model
 
 
@@ -50,21 +52,22 @@ def install_token(folder):
     return token
 
 
-class Link(Model):
-    url: str = Field(max_length=500)
-
-
-class Rows(Model):
-    text: str = Field(max_length=200000)
-
-
 class Control(Model):
     action: str
     id: int | None = None
 
 
+def candidate_key(build):
+    # A client may rename, favorite or shorten a reviewed candidate. It cannot
+    # attest to the underlying replay, slot or cue sequence simply by sending JSON.
+    data = build.model_dump(mode="json", exclude={"name", "favorite", "cutoff"})
+    return sha256(json.dumps(data, sort_keys=True, separators=(",", ":")).encode()).digest()
+
+
 def create_app(s, token):
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    # Session-local proof of a successful decode without retaining any replay bytes.
+    candidates = deque(maxlen=64)
 
     @app.middleware("http")
     async def authorize(req: Request, call_next):
@@ -97,15 +100,20 @@ def create_app(s, token):
 
     @app.post("/imports/replay")
     def local(data: bytes = Body(media_type="application/octet-stream")):
-        return replay(data, folder=s.folder)
+        builds = [b for b in replay(data, folder=s.folder) if b.track is not None]
+        if not builds:
+            raise ValueError("No Terran practice opening with a verified player slot.")
+        keys = [candidate_key(b) for b in builds]
+        with s.lock:
+            candidates.extend(keys)
+        return builds
 
     @app.post("/imports/text")
-    def copied(payload: Rows):
-        return paste(payload.text)
-
     @app.post("/imports/spawning-tool")
-    def web(payload: Link):
-        return fetch(payload.url)
+    def retired():
+        raise HTTPException(
+            410, "Sheet imports are retired. Use /imports/replay with a .SC2Replay."
+        )
 
     @app.get("/builds")
     def listing():
@@ -114,7 +122,11 @@ def create_app(s, token):
 
     @app.post("/builds", status_code=201)
     def create(build: Build):
-        return {"id": s.save(build)}
+        key = candidate_key(build)
+        with s.lock:
+            if key not in candidates:
+                raise ValueError("Import the original .SC2Replay before saving this opening.")
+            return {"id": s.save(build, select_saved=False)}
 
     @app.get("/builds/{i}")
     def get(i: int):
@@ -122,7 +134,14 @@ def create_app(s, token):
 
     @app.patch("/builds/{i}")
     def patch(i: int, changes: dict):
-        return s.patch(i, changes)
+        # Old sheets and personal edits stay usable, with their original provenance.
+        with s.lock:
+            protected = changes.keys() & {"source", "origin", "team", "track", "plan"}
+            if protected:
+                original = s.get(i).model_dump(mode="json")
+                if any(changes[k] != original[k] for k in protected):
+                    raise ValueError("Cannot replace the source or recorded player of an opening.")
+            return s.patch(i, changes)
 
     @app.delete("/builds/{i}")
     def delete(i: int):

@@ -14,7 +14,7 @@ Choose **Getting Started** next to **Settings** to reopen the checklist. Use **S
 
 Choose a checklist step marked **↗** to see a gold ball guide you to the next control. It pauses inside the highlighted control so you can click it. With animations disabled, the ball appears directly at the destination.
 
-**Find One-Base Tank Drop** searches Discovery for a historical opening. Follow the ball to the card, then **Add to Library**. The ball points to **Use this Build Order** in Library. Your active opening stays unchanged until you click that button. Choose **Use One-Base Tank Drop** in the checklist to see the cue again.
+**Find One-Base Tank Drop** searches the Discover practice catalog for a historical opening. Follow the ball to the card, then **Add and select build**. The ball points to **Use this Build Order** in Library. Your active opening stays unchanged until you click that button. Choose **Use One-Base Tank Drop** in the checklist to see the cue again.
 
 Put Tank Drop first in each matchup under **Game Plan → All maps**. The final first-match goal uses a regular SC2 match with the strip visible. Private **Play** uses its own opening selection and hides the checklist during the session.
 
@@ -92,7 +92,7 @@ Automatic timing reads only the community `/game` and `/ui` endpoints on 127.0.0
 
 ## Recall the opening
 
-Select **Recall** beside the scrubber in **Library** or **Discovery**. The timeline and counts disappear. You can practice a tournament opening before adding it to your library.
+Select **Recall** beside the scrubber in **Library → Practice builds** or **Discover → Practice catalog**. The timeline and counts disappear. You can practice a tournament opening before adding it to your library.
 
 1. Pick the enabled actions before the cutoff in order. Recall skips Reactors, Tech Labs and Orbital Command upgrades. They remain on the timeline and in the overlay. New Command Centers, repeated structures and research still count. A grouped ×3 Supply Depot takes three picks. Actions at exactly the same timestamp are accepted in either order.
 2. Pick the next icon from the same grid each time. The strip shows only steps you have already answered. There is no timer. A wrong pick leaves the step open. **Reveal** gives the answer and advances.

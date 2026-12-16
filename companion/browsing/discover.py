@@ -328,6 +328,8 @@ class RaceDiscovery(QObject):
             self.events()
             self.reposition = True
             self.page.populate()
+        elif not self.active and report and report.added:
+            self.page.populate()
         if self.pending:
             self.pending = False
             if not (report and report.cancelled):

@@ -1393,6 +1393,32 @@ def game(left="Terran", right="Protoss", workers=(12, 12)):
     )
 
 
+def test_localized_mirror_uses_only_the_original_slots_placement_commands():
+    replay = game("Zerg", "Zerg")
+    for player in replay.players:
+        player.play_race = "Зерги"
+    replay.tracker_events.extend(
+        [
+            event(785, "UnitInitEvent", 220, "SpawningPool", pid=2, location=(117, 129)),
+            event(1800, "UnitDoneEvent", 220, pid=2),
+        ]
+    )
+    command = Record(
+        frame=777,
+        name="TargetPointCommandEvent",
+        player=replay.players[0],
+        ability_name="BuildSpawningPool",
+        location=(117.5, 129.5),
+    )
+    replay.game_events.append(command)
+    with pytest.raises(ValueError, match="No matching placement"):
+        queenbot_replay.compile_opening(replay, 100, pid=2)
+    command.player = replay.players[1]
+    plan = queenbot_replay.compile_opening(replay, 100, pid=2)
+    assert [g["kind"] for g in plan["goals"]] == ["SPAWNINGPOOL"]
+    assert replay.players[1].play_race == "Зерги"
+
+
 @pytest.mark.parametrize("release", ["5.0.17.98745", "5.0.15.96592"])
 def test_computer_foundation_requires_its_completion_and_verified_starts(release):
     replay = game("Terran", "Zerg")
@@ -1412,6 +1438,14 @@ def test_computer_foundation_requires_its_completion_and_verified_starts(release
     replay.tracker_events.pop(1)
     with pytest.raises(ValueError, match="12-worker"):
         queenbot_replay.compile_opening(replay, 100, pid=2)
+
+
+def test_three_spawn_map_explains_the_replay_bot_limit():
+    from companion.opponents.layout import layout as resolve_layout
+
+    objects = [{"Type": "StartLoc", "Position": p} for p in ("30,40", "50,60", "20,10")]
+    with pytest.raises(ValueError, match="3 starting positions.*two-start map"):
+        resolve_layout({"origin": (30, 40)}, objects)
 
 
 def layout(opening, data):

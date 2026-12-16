@@ -1,6 +1,7 @@
 """Race- and slot-aware replay evidence shared by import and local trials."""
 
 from collections import defaultdict
+from copy import copy
 
 FPS = 22.4
 LIMIT = 10080
@@ -30,7 +31,9 @@ RICH_GAS = {k + "RICH": k for k in GAS}
 
 
 def structure_kind(kind):
-    """Building on a rich geyser uses the same worker order, with a different result ID."""
+    """Canonical command targets across rich gas and alternate appearance IDs."""
+    if kind == "GHOSTALTERNATE":
+        return "GHOST"
     return RICH_GAS.get(kind, kind)
 
 
@@ -130,6 +133,11 @@ def starting_units(replay):
             initial[e.control_pid][e.unit_type_name.upper()].add(getattr(e, "unit_id", None))
     claimed = set()
     for pid, p in players.items():
+        # Some sc2reader versions leave the plural Russian race untranslated.
+        # Keep the original replay object intact and verify the same frame-zero tags.
+        if p.play_race == "Зерги":
+            players[pid] = p = copy(p)
+            p.play_race = "Zerg"
         units = initial[pid]
         if not standard_economy(p.play_race, units):
             raise ValueError(
@@ -163,7 +171,7 @@ def products(replay, limit=LIMIT):
         tag = getattr(e, "unit_id", None)
         if e.name in ("UnitBornEvent", "UnitInitEvent"):
             owned[tag] = e.control_pid
-            kind = e.unit_type_name.upper()
+            kind = structure_kind(e.unit_type_name.upper())
             if getattr(e, "producer_id", None) in sentries:
                 # Hallucinations arrive in the tracker as normal births.
                 continue

@@ -1,0 +1,123 @@
+"""One checked match, two opening recordings and seekable full-game evidence."""
+
+from dataclasses import dataclass, field
+from hashlib import sha256
+from pathlib import Path
+
+from ..imports import MAX_REPLAY, decode_replay
+from ..map_depot import remember_map
+from ..producer_replay import ProducerReplay
+from ..replay_timeline import PlayerTimeline, build_timelines
+from . import index
+from .extract import extract
+from .openings import LOCAL, Recording
+
+VERSION = 1
+
+
+@dataclass(frozen=True)
+class Match:
+    pair: tuple[Recording, Recording]
+    timelines: tuple[PlayerTimeline, PlayerTimeline]
+    winner: int | None = None
+    # Temporary Play previews carry their local source only in memory.
+    source: Path | None = field(default=None, repr=False, compare=False)
+    map_hash: str = ""
+
+    def __post_init__(self):
+        if len(self.pair) != 2 or len(self.timelines) != 2:
+            raise ValueError("A match requires both players.")
+        a, b = (r.card for r in self.pair)
+        if a.origin != b.origin or a.pid == b.pid or a.team == b.team or a.frames != b.frames:
+            raise ValueError("Inconsistent match participants.")
+        for recording, track in zip(self.pair, self.timelines, strict=True):
+            if recording.card.id != track.id or track.end != recording.card.frames:
+                raise ValueError("Timeline belongs to a different replay or participant.")
+
+    @property
+    def origin(self):
+        return self.pair[0].card.origin
+
+    @property
+    def end(self):
+        return self.timelines[0].end
+
+    def side(self, key):
+        for recording, track in zip(self.pair, self.timelines, strict=True):
+            if recording.card.id == key:
+                return recording, track
+        raise ValueError("No matching opening in this game.")
+
+    def snapshot(self):
+        return {
+            "version": VERSION,
+            "winner": self.winner,
+            "timelines": [t.to_dict() for t in self.timelines],
+        }
+
+    @classmethod
+    def restore(cls, pair, snapshot):
+        if snapshot.get("version") != VERSION:
+            raise ValueError("Unknown replay snapshot. Rebuild from the original.")
+        tracks = tuple(PlayerTimeline.from_dict(d) for d in snapshot["timelines"])
+        return cls(pair, tracks, snapshot.get("winner"))
+
+
+def decode(raw, *, expected="", event=LOCAL):
+    digest = sha256(raw).hexdigest()
+    if expected and expected != digest:
+        raise ValueError("This is a different replay. Locate the original .SC2Replay.")
+    game = decode_replay(raw, tracker=ProducerReplay)
+    pair = tuple(sorted(extract(game, digest, event), key=lambda r: r.card.pid))
+    timelines = build_timelines(
+        game.tracker_events, origin=digest, players=tuple(r.card.pid for r in pair), end=game.frames
+    )
+    winners = [p.pid for p in game.players if getattr(p, "result", None) == "Win"]
+    return Match(
+        pair,
+        timelines,
+        winners[0] if len(winners) == 1 else None,
+        map_hash=getattr(game, "map_hash", ""),
+    )
+
+
+def import_file(store, path, *, expected=""):
+    path = Path(path)
+    if path.suffix.casefold() != ".sc2replay":
+        raise ValueError("Choose a .SC2Replay file.")
+    if path.drive.startswith("\\\\") or path.is_symlink() or not path.is_file():
+        raise ValueError("Choose a local .SC2Replay file.")
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_REPLAY + 1)
+    origin = sha256(raw).hexdigest()
+    _, known = store.indexed(index.REVISION)
+    match = decode(raw, expected=expected, event=known.get(origin, LOCAL))
+    store.publish(
+        [(origin, match.pair[0].card.event, "", match.pair)],
+        index.REVISION,
+        sources=[index.source_hint(origin, path)],
+    )
+    remember_map(store.path.parent.parent, origin, match.map_hash)
+    return match
+
+
+def load_match(store, archive, card):
+    if archive.contains(card.origin):
+        pair = archive.load(card.origin)
+        try:
+            return Match.restore(pair, archive.snapshot(card.origin))
+        except (KeyError, TypeError, IndexError, ValueError):
+            raw = archive.original(card.origin)
+            if raw is None:
+                raise ValueError("The archived replay could not be restored.") from None
+    else:
+        raw = index.original(store, card.origin)
+    return decode(raw, expected=card.origin, event=card.event)
+
+
+def save_match(store, archive, match):
+    if archive.contains(match.origin):
+        return
+    # Verify the source again at save time. A stale preview cannot authorize changed bytes.
+    raw = index.original(store, match.origin, path=match.source)
+    archive.save(match.pair, raw, match.snapshot())

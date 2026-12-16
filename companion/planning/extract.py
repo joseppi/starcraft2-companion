@@ -6,7 +6,7 @@ from .spec import STRUCTURES, UNITS
 
 BUILDINGS = {name.replace(" ", ""): name for name in STRUCTURES}
 TROOPS = {name.replace(" ", ""): name for name in UNITS}
-TROOPS.update(VikingFighter="Viking", HellionTank="Hellbat", MULE="MULE")
+TROOPS.update(VikingFighter="Viking", HellionTank="Hellbat", MULE="MULE", GhostAlternate="Ghost")
 BUILDINGS.update(RefineryRich="Refinery", RichRefinery="Refinery")
 
 

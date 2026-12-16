@@ -105,7 +105,7 @@ SHAPES = {
 COLORS = {
     "Terran": ("#9bceff", "#19354c"),
     "Protoss": ("#f6d586", "#42351f"),
-    "Zerg": ("#dcb1ff", "#342949"),
+    "Zerg": ("#ffc9c6", "#50202d"),
 }
 
 
@@ -141,6 +141,11 @@ class BrowseArt:
         self.installed = installed or {}
         self.pack = copy(pack)
         self.pack.images = pack.images.copy()
+        # A Terran pack preloads pictograms for missing artwork. Prefer verified
+        # local research icons while keeping the user's custom pack untouched.
+        for name, image in self.installed.items():
+            if name in self.pack.images and name not in pack.custom:
+                self.pack.images[name] = image
         self.pack.armies = {}
         self.fallbacks = set()
         self.icons = {}
@@ -172,9 +177,7 @@ class BrowseArt:
                     if not image.isNull():
                         self.pack.images[name] = image
                         return
-        local_name = {"Warp Gate research": "Warp Gate", "Tectonic Destabilizers": "Tempest"}.get(
-            name, name
-        )
+        local_name = "Warp Gate" if name == "Warp Gate research" else name
         if local_name in self.installed:
             self.pack.images[name] = self.installed[local_name]
             return

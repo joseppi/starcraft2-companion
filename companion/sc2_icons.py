@@ -269,8 +269,13 @@ def decode(data):
         start += size
     if dds[84:88] == b"DXT5":
         return dxt5(dds[128:])
-    # Liberator is uncompressed BGRA.
-    return QImage(dds[128:], 76, 76, QImage.Format_ARGB32).copy()
+    # Uncompressed BGRA icons are 76px except for Tectonic Destabilizers.
+    if len(dds) < 128:
+        return QImage()
+    height, width = struct.unpack_from("<II", dds, 12)
+    if height != width or width not in (76, 256) or len(dds) < 128 + width * height * 4:
+        return QImage()
+    return QImage(dds[128:], width, height, QImage.Format_ARGB32).copy()
 
 
 def fetch(client, archive, offset, length, digest):

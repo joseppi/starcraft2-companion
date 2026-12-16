@@ -3,9 +3,7 @@
 from threading import Event
 
 import pytest
-from PySide6.QtTest import QTest
 
-from companion.dialogs import ImportDialog
 from companion.session import Clock, Poller
 from companion.window import Window
 
@@ -156,18 +154,22 @@ def test_hidden_library_and_no_game_window(app, service, monkeypatch):
     w.shutdown()
 
 
-def test_directory_uses_only_private_qt_clipboard(app, service):
+def test_replay_picker_cancel_keeps_private_clipboard_and_selection(app, service, monkeypatch):
     assert app.platformName() == "offscreen"
-    w = Window(service, False)
-    d = ImportDialog(w)
-    d.show()
-    d.copy_url.click()
-    assert app.clipboard().text() == "https://lotv.spawningtool.com/build/"
-    assert not d.url.text() and d.copy_url.text() == "Copied"
-    d.reject()
-    d.deleteLater()
-    QTest.qWait(20)
-    w.shutdown()
+    app.clipboard().setText("existing clipboard")
+    window = Window(service, False)
+
+    def cancel(parent, title, folder, pattern):
+        assert parent is window and "*.SC2Replay" in pattern
+        return "", ""
+
+    monkeypatch.setattr("companion.window.QFileDialog.getOpenFileName", cancel)
+    try:
+        window.import_build()
+        assert app.clipboard().text() == "existing clipboard"
+        assert not window.collections and service.active == service.selected == 1
+    finally:
+        window.shutdown()
 
 
 def test_integer_phase_sweep():

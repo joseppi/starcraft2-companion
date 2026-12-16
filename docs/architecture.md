@@ -13,10 +13,12 @@ flowchart LR
     Poller --> Clock[Practice clock]
     S <--> Clock
     S <--> L[(library.sqlite)]
-    D[Discover] -->|Page of summaries| C[(catalog.sqlite)]
-    D -->|Load one timeline| C
-    D -->|Add to library| S
-    Packs[Tournament files] -->|Parse locally| C
+    D[Discover and Library] -->|Pairs and saved openings| R[(races.sqlite)]
+    D -->|Original replay and comparison| L
+    D -->|Practice catalog| C[(catalog.sqlite)]
+    Packs[Local replays and verified packs] -->|Parse locally| R
+    P[Play] -->|Read only| R
+    P -->|Read saved matches| L
     UI -->|Optional update check| GH[GitHub Releases]
 ```
 
@@ -32,12 +34,15 @@ flowchart LR
 
 A saved build is a validated [Pydantic model](../companion/model.py) serialized as JSON in one SQLite row. Think of the in-memory library as a dictionary keyed by integer IDs. The full **personal library** stays in RAM while the process runs. This includes any replay tracks explicitly saved with those builds. A save commits its SQLite transaction before updating the dictionary.
 
-On first run, the bundled **Discovery catalogue** populates 1,169 openings after a SHA-256 integrity check. Existing profiles keep their catalogues. Requesting the Tank Drop shortcut can add missing groups without replacing local events, legacy JSON or saved video links. [ReplayStore](../companion/replay_store.py) separates searchable columns in `openings` from JSON payloads in `timelines`. Searches page through up to 100 summaries. Selecting a result loads its timeline. Browsing 500 results therefore does not require decoding 500 full replays. Rebuilding an event streams candidates into a single transaction. Readers can continue using the previous version until the replacement commits.
+The [paired index](../companion/browsing/store.py) groups a match by the SHA-256 of the original bytes. An opening adds the participant ID. Discovery publishes both players in the same transaction after checking their starts. The browser reads summaries first and resolves full evidence for the selected game on a worker. Late selections cannot replace a newer result. Each page retains at most three decoded games. The [archive](../companion/browsing/archive.py) checks the source again when saving a match. Saved player snapshots remain independent of that match and of the derived index.
+
+The earlier [practice catalog](../companion/replay_store.py) contains one-sided timing data. Existing profiles keep their catalogues. Requesting the Tank Drop shortcut can add missing groups without replacing local events, legacy JSON or saved video links. New paired tickets require replay evidence for both players.
 
 | Location | Role |
 | --- | --- |
 | Extracted `SC2Companion/` | Executable, Qt and Python runtime, bundled data, licenses |
-| `library.sqlite` | Saved builds, favorites, selected and armed IDs, overlay preferences, map presets and shortcuts |
+| `library.sqlite` | Saved practice builds, selected and armed IDs, preferences, presets, shortcuts and archived original replays with their comparison snapshots |
+| `discover/races.sqlite` | Indexed games, private source locations, player recordings, independently saved openings, favorites and production history. Include this database in backups. |
 | `windows.ini` | Window geometry, sidebar widths, Discover ordering, last edited map, picker and Reference placement, and both test images’ framing |
 | `menu-check.json` | Optional, single-match diagnostic of screen transitions and end-of-game fields |
 | `overlay-preview.jpg` or `overlay-preview.png` | Optional personal gameplay still for desktop placement tests |
@@ -60,9 +65,8 @@ All rows except the first live under `%LOCALAPPDATA%\SC2 Companion`. To test wit
 | Manual practice or review | Local models, icons and clock |
 | Missing game icons at launch or manual check | [Download only pinned byte ranges](../companion/sc2_icons.py) from Blizzard’s HTTPS CDN. Verify SHA-256 before decoding. Refresh bypasses the cache. No game installation, account or replay is sent. |
 | Import Hotkeys icons | [Read the chosen image locally](../companion/hotkey_icons.py). [Settings](../companion/icon_settings.py) keeps the preview folder on Apply and removes it on Cancel. |
-| Import a replay | Read the file locally and store the selected build on save |
+| Import a replay | Read the file locally. Saving an opening stores one side. Saving a replay stores the original file locally. |
 | Hover over a Library or Discover card | Read cached terrain or request a missing map by SHA-256 from Blizzard’s HTTPS depot. Only the map identifier is sent. |
-| Import a Spawning Tool page | Reuse up to 16 parsed results in memory within five-minute intervals. Otherwise fetch a supported public URL and parse the timed table locally. |
 | Get replays | Download selected files from the configured event source and verify their digests before parsing |
 | Check for updates | GET public release metadata for this repository on GitHub, with the application version in the user agent |
 | Download update | Open a validated GitHub release page in the user's browser |

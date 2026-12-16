@@ -235,13 +235,12 @@ def compile_opening(replay, seconds, *, pid=None):
     limit = floor(seconds * FPS + 0.5)
     if not 0 < limit <= min(replay.frames, round(450 * FPS)):
         raise ValueError("Opening cutoff must be in the first 7:30 of the game")
-    if pid is None and sorted(p.play_race for p in replay.players) != ["Terran", "Zerg"]:
+    if pid is None and sorted(p.play_race for p in players.values()) != ["Terran", "Zerg"]:
         raise ValueError("Expected one Zerg and one Terran")
-    zerg = (
-        players[pid]
-        if pid is not None
-        else next(p for p in replay.players if p.play_race == "Zerg")
-    )
+    # A translated race may be exposed on a copy. Command events reference
+    # the original participant object, so recover it by the verified slot.
+    slot = pid if pid is not None else next(i for i, p in players.items() if p.play_race == "Zerg")
+    zerg = next(p for p in replay.players if p.pid == slot)
     commands = defaultdict(list)
     previous = None
     last_target = 0

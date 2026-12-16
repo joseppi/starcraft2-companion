@@ -191,11 +191,11 @@ def test_sidebars_resize_independently_and_remember_widths(library, service, app
     library.resize(2200, 1150)
     app.processEvents()
     assert split.sizes()[0] == saved
-    library.discover_tab.click()
+    library.show_discover()
     app.processEvents()
     assert isinstance(library.discover.list, OpeningList)
     other = drag(library.discover.splitter, -110)
-    library.library_tab.click()
+    library.show_library()
     app.processEvents()
     assert split.sizes()[0] == saved
     library.hide()
@@ -208,7 +208,7 @@ def test_sidebars_resize_independently_and_remember_widths(library, service, app
         handle = restored.library.handle(1)
         QTest.mouseDClick(handle, Qt.LeftButton, pos=handle.rect().center())
         assert restored.library.sizes()[0] == default
-        restored.discover_tab.click()
+        restored.show_discover()
         app.processEvents()
         d = restored.discover.splitter
         assert d.sizes()[0] == other

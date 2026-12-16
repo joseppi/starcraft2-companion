@@ -156,7 +156,7 @@ def test_patch_conflicts_are_specific_to_the_opening():
     assert "8 starting" in patch_warning(b)
 
 
-def test_historical_catalog_opt_in(app, service):
+def test_legacy_patch_toggle_cannot_reintroduce_an_unverified_start(app, service):
     b = sample()
     b.version = "5.0.16.97425"
     b.track.units["SCV"] = ([0] * 8, [])
@@ -164,12 +164,14 @@ def test_historical_catalog_opt_in(app, service):
     w = Window(service, False)
     try:
         w.show()
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
-        assert not d.rows and "older rules" in d.blank.text()
+        assert not d.rows
         d.compatible.click()
-        assert d.current and "8 starting" in d.warning.text()
-        assert not d.list.item(0).icon().isNull()
+        assert not d.current and not d.rows
+        d.current = b
+        d.save()
+        assert "12 verified" in d.warning.text() and len(service.builds) == 1
         d.reset()
         assert not d.rows
     finally:
@@ -330,7 +332,16 @@ def test_zenodo_only_uses_expected_pack_and_origin():
             discovery.source(client, "unlisted.zip", lambda: None)
 
 
-def test_empty_discover_download_and_filter(app, service, monkeypatch):
+@pytest.fixture
+def practice_sources(monkeypatch):
+    from companion.browsing.store import BrowseStore
+
+    # These synthetic timing tracks stand in for the practice sides of indexed pairs.
+    origins = {"one", "flagged", *(str(i) for i in range(PAGE_SIZE + 1))}
+    monkeypatch.setattr(BrowseStore, "verified_origins", lambda self: set(origins))
+
+
+def test_empty_discover_download_and_filter(app, service, monkeypatch, practice_sources):
     import time
 
     def sync(folder, key, progress, check):
@@ -344,7 +355,7 @@ def test_empty_discover_download_and_filter(app, service, monkeypatch):
     w = Window(service, False)
     try:
         w.show()
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         assert not d.current and d.fetch.isVisible()
         d.fetch.click()
@@ -363,7 +374,7 @@ def test_empty_discover_download_and_filter(app, service, monkeypatch):
         w.close()
 
 
-def test_dense_replay_can_be_inspected_without_changing_overlay(app, service):
+def test_dense_replay_can_be_inspected_without_changing_overlay(app, service, practice_sources):
     b = sample()
     b.cues += [
         Cue(at=245 + i * 0.25, structure=kind)
@@ -375,7 +386,7 @@ def test_dense_replay_can_be_inspected_without_changing_overlay(app, service):
     w = Window(service, False)
     try:
         w.show()
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         assert d.dense and d.preview.isVisible() and not hasattr(d, "view")
         d.preview.slider.setValue(245000)
@@ -387,7 +398,7 @@ def test_dense_replay_can_be_inspected_without_changing_overlay(app, service):
         w.close()
 
 
-def test_preview_isolated_and_add_does_not_arm_or_duplicate(app, service):
+def test_preview_isolated_and_add_does_not_arm_or_duplicate(app, service, practice_sources):
     b = sample()
     b.cues.append(Cue(at=90, structure="Orbital Command"))
     b.cues.append(Cue(at=100, structure="Reactor", parent="Barracks"))
@@ -398,7 +409,7 @@ def test_preview_isolated_and_add_does_not_arm_or_duplicate(app, service):
     w = Window(service, False)
     try:
         w.show()
-        w.discover_tab.click()
+        w.show_discover()
         app.processEvents()
         d = w.discover
         assert d.isVisible() and len(d.rows) == 1
@@ -422,7 +433,7 @@ def test_preview_isolated_and_add_does_not_arm_or_duplicate(app, service):
         d.add.click()
         assert w.library_tab.isChecked() and service.active == 1 and service.selected == 2
         assert w.preview.production.alive["Banshee"] == 1
-        w.discover_tab.click()
+        w.show_discover()
         assert w.discover.add.text() == "Open in Library"
         w.discover.add.click()
         assert len(service.builds) == 2
@@ -507,7 +518,7 @@ def test_catalog_sort_precedes_paging_and_preserves_filters(service):
     assert not page("Map", False, matchup="TvP")
 
 
-def test_paging_only_deserializes_selected_replay(app, service, monkeypatch):
+def test_paging_only_deserializes_selected_replay(app, service, monkeypatch, practice_sources):
     store = ReplayStore(service.folder / "discover")
     games = [sample(str(i)) for i in range(PAGE_SIZE + 1)]
     games[-1].name = "Unique %_ß"
@@ -525,7 +536,7 @@ def test_paging_only_deserializes_selected_replay(app, service, monkeypatch):
     w = Window(service, False)
     try:
         w.show()
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         assert len(loads) == 1 and d.list.count() == PAGE_SIZE
         d.populate()

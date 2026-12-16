@@ -2,11 +2,19 @@
 
 ## Discover
 
-Open **Discovery** beside **Library**. New profiles include 1,166 tournament openings and three reviewed recordings. **All openings** searches these offline, newest games first. If a tournament is missing, select it and click **Get replays** to download and index it. Search by player, map, unit, action or patch, then filter by matchup and strategy. **Sort by** orders all matching pages by date, strategy tag, patch, benchmark, player, map, matchup or build name. The arrow reverses the order. The tab remembers both settings. Selecting a result opens the inline timeline without saving it. **Add to Library** selects the new opening and keeps the existing default. Existing games reopen by replay digest and team. Dense openings go through **Review opening** so you can set a shorter cutoff for the in-game strip.
+Choose **Replays** for a whole match or **Openings** for one player. Both tabs remember their filters, selection and page separately. A search such as `ByuN vs Dark` looks for the two participants in either order. The **TvZ** replay filter includes games listed as ZvT. In **Openings**, choose **Terran** for the opening race and **Zerg** for the opponent to get just the Terran side. A mirror has two distinct openings.
+
+Drag in an original `.SC2Replay` up to 16 MiB or choose **Import replay**. A game needs two opposing players on Faster and 12 distinct starting workers for each player. Both sides are skipped if either count is missing or different. **Rescan** checks local replay caches and approved tournament archives. The first scan runs in the background. Stop and resume it without saving anything to Library.
+
+**Save replay** stores the original bytes and the comparison locally. The saved match can reopen after the source moves. **Save opening** stores only that participant's recording and available production history. Save either side, both or neither. Removing a saved match leaves the source file, saved openings and practice builds intact. If an unsaved original moves, use **Locate replay** to verify its replacement by checksum.
+
+### Practice catalog
+
+**Practice catalog** opens the earlier Terran training view. Existing personal builds and edits remain available in **Library → Practice builds**. Paired replay verification and the reviewed examples determine which recordings are eligible. The bundled search index alone cannot establish both players' starts. The Getting Started shortcut uses the reviewed One-Base Tank Drop. **Add and select build** changes the practice selection and keeps the existing default.
 
 The catalog draws from the [organizer pack index](https://lotv.spawningtool.com/replaypacks/), [SC2ReSet](https://zenodo.org/records/14963356) and [SC2Rep's Hangzhou All-Star games](https://sc2rep.ru/search.php?contest=Allstar_CN_HangZhou). It includes selected Terran games from HomeStory Cups XXIV through XXIX. The app checks each download against its approved digest, then matches Terran players by tournament, region and account ID in Faster human 1v1 games. Downloads and indexes stay in the local `discover` folder next to the library. Rebuilding an index reuses intact downloads. Canceling keeps the previous catalog. No personal replays are uploaded.
 
-**Hide patch conflicts · 5.0.17** screens the bundled and downloaded games. Choose HomeStory Cup XXVIII or Hangzhou for recent 12-SCV openings. Uncheck the filter to browse historical timings and see the reason for each warning. The filter leaves saved builds and replay timestamps unchanged.
+**Hide patch conflicts · 5.0.17** screens eligible practice recordings. Uncheck the filter to see other historical timings with a patch warning. The 12-worker requirement still applies. The filter leaves saved builds and replay timestamps unchanged.
 
 - [Legacy of the Void](https://news.blizzard.com/en-us/article/18483059/starcraft-ii-legacy-of-the-void-beta-release-patch-notes) raised starting workers from six to twelve in 2015. The [balance timeline](https://github.com/stared/sc2-balance-timeline) shows further changes to production, tech and resources. The tournament selection starts in late 2023, after [5.0.11](https://news.blizzard.com/en-us/article/23893118/starcraft-ii-5-0-11-patch-notes) changed Raven production time and gas costs for Ravens and Liberators.
 - [5.0.12](https://news.blizzard.com/en-us/article/24009150/starcraft-ii-5-0-12-patch-notes) allowed cheaper Cyclones without a Tech Lab. [5.0.14](https://news.blizzard.com/en-us/article/24162754/starcraft-ii-5-0-14-patch-notes) reverted that change. The filter checks affected openings for Cyclones, [Armory and infantry upgrade costs](https://news.blizzard.com/en-us/article/24078322/starcraft-ii-5-0-13-patch-notes), Sensor Towers, [Viking costs and Ghost supply](https://news.blizzard.com/en-us/article/24225313/starcraft-ii-5-0-15-patch-notes).
@@ -26,7 +34,7 @@ The default filter hides games with an enemy kill of an SCV anywhere or another 
 
 ## Watch a game from its card
 
-Library and Discover show available links on the second line of each card. On narrow cards the links share space with the date or subtitle. Unit icons keep the same size whichever links are available. The map and opponent remain searchable.
+In Library and Discover, choose a provider beside **Watch VOD** or use a link on the ticket. On narrow windows, hover over a provider icon for its name. The map and opponent remain searchable.
 
 Click the chain to open that series on SC2Links. A video icon jumps to the recorded start of the map. A small arrow means several broadcasts are available on that platform. Pick the channel and start time from the menu. Clicking a link keeps the current opening selected. Use **VOD** in Discover to limit results to games with timed videos.
 
@@ -42,9 +50,19 @@ The replay's map checksum identifies the edition. For a known ladder title witho
 
 ## Reading the timeline
 
+**Replays** opens on **Full game**. Each player's lane shows completed construction at its recorded start time. Nearby starts of the same production building share a cumulative count at the latest start. Expansions keep separate markers. The starting base counts as one. Hover for individual start and completion times. Race-colored ticks end at each opening marker. Red ticks show unit losses through the whole game. Drag the cursor or use the arrow keys. Choose **4 min** or **2 min** and drag the overview to move the window.
+
+The two panels below show living units and ready facilities at the cursor. Red unit losses cover the preceding ten seconds of enemy kills. A red deficit on a destroyed facility persists until its replacement finishes. A loss leaves historical construction totals unchanged.
+
+Select **View opening** on either side to see that player's first 7:30 or the end of a shorter match. The timeline groups nearby repeats and includes supply, technology, Queens and Overlords. Combat units appear in **Production**, which opens first. Expand bases to see worker assignments. When the game lacks reliable producer IDs the history groups completions by unit. **Build order** shows individual steps, sampled supply and known completion times. **View replay** returns to the comparison.
+
+Opening titles use recorded events and reviewed examples. **Produced by** includes units that later died or morphed. This count cannot establish a move-out or defensive commitment. In the reviewed Game 5, ByuN's ready force and departure have different times. Dark's **Group orders** describes commands recorded for that game. The evidence button explains the label. No text generation service is used.
+
+### Practice timeline
+
 The main window and Review remember their size, position and maximized state separately in `windows.ini` beside the library. On large desktops the first launch uses 85% of the available width and height. Use the chevron next to **Build orders** or **Tournaments** to hide the list and the arrow on the left to bring it back. Drag the divider under the timeline down to enlarge the icons and widen the time scale. Scroll horizontally with the wheel or scrollbar. **Fit build** brings the whole opening back into view. Resize the lower panels independently. Double-click a divider to restore its original proportions. Library and Discover remember their layouts separately. The game strip keeps its configured size and speed.
 
-**Import opening** defaults to **Local replay**. Prefer original tournament files and follow the [replay selection rules](../BENCHMARKS.md#replay-selection-rules). A raw replay alone does not establish a verified attack timing. The five replay-based starters have reviewed names and cutoffs that also apply when importing their original files again.
+Prefer original tournament files and follow the [replay selection rules](../BENCHMARKS.md#replay-selection-rules). A raw replay alone does not establish a verified attack timing.
 
 The library shows a short army or expansion title and one strategy tag for each reviewed opening. Click **Eco**, **Standard**, **Harass**, **Pressure**, **Timing** or **Proxy** above the list. Multiple tags match any selected style. Search, matchup and favorites narrow those results. Click a tag again to clear it. Search also matches the original opening name and player. A custom rename takes precedence. Supported local 1v1 imports carry recorded counts. Automatic tags require a unit checkpoint. Changing the enabled order or timings detaches those counts.
 
@@ -88,8 +106,8 @@ Select **Review / Edit** to change a timed opening. Double-click an action or se
 
 **Save copy** creates an independent variant and leaves the original intact. **Save** updates the selected opening, including its live overlay if active. **Save & use as default** also puts the build first in **Game Plan → All maps → Default**. **Cancel** discards the draft. The timeline shows construction, research and planned moves.
 
-- **Import opening → Spawning Tool → Copy URL** copies the [public build list](https://lotv.spawningtool.com/build/). Open it in your browser and paste an individual HTTPS build, playable or match link into the app. [PiG's build](https://lotv.spawningtool.com/build/50999/) is a separate opening. Imports use timed tables only.
-- Drop a local `.SC2Replay` (up to 16 MiB) into the window or browse for one. Replay parsing stays local. Select the correct Terran player and team. Replay starts use tracker frames divided by 22.4, so website seconds can differ. The first ByuN Orbital is 1:27.01 in the replay and 1:26 online.
-- Or paste timestamped rows such as `19  1:26  Reaper, Orbital Command`. Supply is optional. Only the structure survives this example. Copy one player's table at a time. Rich tables and tab-separated rows keep notes separate. With plain text, check ambiguous spacing in Review.
+New tickets come from replay files. Previously saved build sheets and personal variations remain editable in **Practice builds**. The desktop and local API no longer import pasted orders or build-sheet links as new content.
 
-Check the cutoff and tick the desired starts. When reviewing multiple players, each player keeps their own draft until you save or cancel. The matching ByuN Game 5 replay defaults to 4:35. Replays without a reviewed profile start with a five-minute cutoff. Cutoff is exclusive. Disabled and later rows stay available in **Review**. Yellow rows have warnings. Unconfirmed starts and canceled construction are excluded by default. A missing add-on parent prevents inclusion. If distinct starts cannot fit in three rows, exclude a cue or increase scroll speed. No times are shifted. **Save** selects an opening and **Save & activate** also arms it. Duplicate reviews offer replacement or a separate copy.
+On a saved Terran opening, **Review / Edit** opens the matching practice build or asks you to review a new one. **Use for the matchup** places the chosen build first under **All maps** for that matchup. The remaining choices keep their order. Default, map-specific overrides and any running session stay intact. Other races remain available for study and supported Play sessions.
+
+Check the cutoff and tick the desired starts. When reviewing multiple players, each player keeps their own draft until you save or cancel. The matching ByuN Game 5 replay defaults to 4:35. Replays without a reviewed profile start with a five-minute cutoff. Cutoff is exclusive. Disabled and later rows stay available in **Review**. Yellow rows have warnings. Unconfirmed starts and canceled construction are excluded by default. A missing add-on parent prevents inclusion. If distinct starts cannot fit in three rows, exclude a cue or increase scroll speed. No times are shifted. Saving from a study ticket keeps the current practice selection. Duplicate reviews offer replacement or a separate copy.

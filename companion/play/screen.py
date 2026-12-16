@@ -35,7 +35,7 @@ from .jobs import Latest
 from .roster import Catalog, Originals, ReadOnlyTickets, Roster
 from .runner import Worker
 from .session import Opening, PlaySession, Replay
-from .setup import CustomPane, LibraryReplay, ReplayPane, Terrain, divider, participant, segmented
+from .setup import CustomPane, ReplayPane, Terrain, divider, participant, segmented
 from .ticket_art import PlayArt, symbol
 from .timing import clock_text, coaching_build, difference
 
@@ -583,11 +583,7 @@ class Practice(QWidget):
 
     def saved_replay_link(self):
         game = self.state.game
-        return bool(
-            game
-            and game.origin in self.roster.saved_games
-            and getattr(self.host, "show_tickets", None)
-        )
+        return bool(game and game.origin in self.roster.saved_games)
 
     def open_in_library(self):
         game = self.state.game
@@ -596,18 +592,12 @@ class Practice(QWidget):
         if self.saved_replay_link():
             # The archive already has everything it needs, even while the bot compiles.
             self.host.show_tickets(True, replays=True, key=game.origin)
-        elif not all(side.recording for side in game.sides):
-            return
-        elif getattr(self.host, "show_tickets", None):
+        else:
             self.replay.library.setEnabled(False)
             self.library_job.start(
                 partial(self.originals.preview, game.sides[0], self.provider),
                 self.library_preview,
             )
-        else:
-            self.host.show_library()
-            dialog = LibraryReplay(self.host, game, self.state.replay.human, self.art)
-            dialog.open()
 
     def library_preview(self, match, error):
         self.replay.library.setEnabled(True)

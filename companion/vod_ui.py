@@ -116,10 +116,18 @@ class VideoEditor(QDialog):
         self.setMinimumWidth(475)
         layout = box(self, 20, 12)
         layout.addWidget(label(build.name, "head", True))
-        if build.track:
+        if getattr(build, "track", None):
             layout.addWidget(
                 label(
                     f"{build.player} vs {build.track.opponent} · {build.map_name} · {build.track.played}",
+                    "hint",
+                    True,
+                )
+            )
+        elif getattr(build, "opponent", None):
+            layout.addWidget(
+                label(
+                    f"{build.player} vs {build.opponent} · {build.map_name} · {build.played}",
                     "hint",
                     True,
                 )

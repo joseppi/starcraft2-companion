@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field, replace
 
-from companion.browsing.openings import FOCUS, Card, Recording, reviewed_side
+from companion.browsing.openings import Card, Recording, reviewed_side
 from companion.model import Build
 from companion.opponents.tickets import Ticket
 from companion.opponents.tracker import FPS, LIMIT
@@ -13,6 +13,12 @@ from .client import MatchSpec
 
 PRESET = "dark-preset"
 MAX_SECONDS = round(LIMIT / FPS)
+
+
+def opening_seconds(card):
+    """Whole seconds that the user can actually select on the Play duration control."""
+    horizon = card.frames if card.frames is not None else card.end
+    return min(MAX_SECONDS, int(horizon / FPS))
 
 
 @dataclass(frozen=True)
@@ -70,19 +76,13 @@ class Opening:
     @classmethod
     def shared(cls, card, *, saved=False, archived=False, endpoint=None, search=""):
         # Card.end describes how far extraction went. It isn't an opening marker.
-        horizon = card.frames if card.frames is not None else card.end
-        maximum = min(MAX_SECONDS, int(horizon / FPS))
+        maximum = opening_seconds(card)
         if maximum < 1:
             raise ValueError("This replay has no opening to practice.")
-        caption = ""
-        if shared.benchmarks:
-            name = shared.benchmarks.short_title(card)
-            point = shared.benchmarks.benchmark(card)
-            army, frame = point.counts, point.frame
-            caption = shared.ticket_art.compact_time(point)
-        else:
-            name = card.name.removesuffix(f" · {card.player}")
-            army, frame = card.army, min(FOCUS, card.end)
+        name = shared.benchmarks.short_title(card)
+        point = shared.benchmarks.benchmark(card)
+        army, frame = point.counts, point.frame
+        caption = shared.ticket_art.compact_time(point)
         return cls(
             card.id,
             card.player,

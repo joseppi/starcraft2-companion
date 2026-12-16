@@ -39,7 +39,13 @@ def test_collect_rejects_unknown_games_and_preserves_existing_files(tmp_path, mo
 def test_local_reference_game(digest):
     if not refs.FOLDER.exists() and "SC2_REFERENCE_REPLAYS" not in os.environ:
         pytest.skip("Optional local games. See docs/references.md.")
-    builds = replay(refs.checked(digest).read_bytes())
+    raw = refs.checked(digest).read_bytes()
+    if digest == refs.RAINFALL:
+        # Keep the original fixture. Its eight-worker start disqualifies both sides.
+        with pytest.raises(ValueError, match="Eight-worker start"):
+            replay(raw)
+        return
+    builds = replay(raw)
     by_pid = {b.track.pid: b for b in builds if b.track}
     for pid in refs.PLAYERS[digest]:
         b = by_pid[pid]
@@ -80,8 +86,6 @@ def test_local_reference_game(digest):
             else:
                 assert lost == [("Barracks", 2246, 6585)]
             assert track.disruption
-        elif digest == refs.RAINFALL:
-            assert ("Command Center", 6012, 9314) in [(r.kind, r.ready, r.lost) for r in rows]
         else:
             assert rows == [Producer.model_validate(row) for row in PRODUCTION[digest, pid]]
             end, units, buildings = RECORDINGS[digest, pid]

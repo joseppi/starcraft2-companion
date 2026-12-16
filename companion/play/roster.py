@@ -13,7 +13,7 @@ from companion.opponents.tickets import Ticket
 from companion.opponents.transfer import retain
 
 from . import shared
-from .session import Opening, Replay, dark_preset
+from .session import Opening, Replay, dark_preset, opening_seconds
 
 
 class Catalog(Opponents):
@@ -102,6 +102,8 @@ class Roster:
         return saved, humans, bots, games
 
     def include_archive(self, cards):
+        if any(not opening_seconds(card) for card in cards):
+            return
         sides = []
         for card in cards:
             indexed = self.openings.get(card.id)
@@ -126,8 +128,7 @@ class ReadOnlyTickets:
 
     @classmethod
     def from_browser(cls, browser):
-        # Older profiles can use the opening index before the replay archive ships.
-        archive = getattr(browser.window.service, "replays", None)
+        archive = browser.window.service.replays
         # Do not initialize a new index on a profile that has never used Discover.
         if not (browser.folder / "discover/races.sqlite").is_file():
             return cls(archive=archive)
@@ -156,10 +157,14 @@ class ReadOnlyTickets:
         pairs = defaultdict(dict)
         for race in RACES:
             for card in self.store.library(race):
+                if not opening_seconds(card):
+                    continue
                 side = Opening.shared(card, saved=True)
                 result.saved[side.identity] = side
                 result.openings[side.identity] = side
         for card, text in shared.indexed(self.store):
+            if not opening_seconds(card):
+                continue
             side = Opening.shared(card, search=text)
             pairs[card.origin][card.pid] = side
         for pair in pairs.values():
@@ -283,6 +288,18 @@ class Originals:
         return local
 
     def preview(self, side, tickets):
+        # Study uses the full replay reader even for patches outside the bot's
+        # controller support. Only retain a dropped path for an explicit later save.
+        from companion.browsing import index, match_data
+
+        source = self.files.get(side.origin)
+        if source and source.is_file():
+            raw = index.original(None, side.origin, path=source)
+            return replace(
+                match_data.decode(raw, expected=side.origin, event=side.event), source=source
+            )
+        if raw := tickets.original(side.origin):
+            return match_data.decode(raw, expected=side.origin, event=side.event)
         local = self.cache.get(side.origin)
         if not local:
             # A preview can overlap a new selection. Only preparation owns the LRU.

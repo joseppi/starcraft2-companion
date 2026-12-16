@@ -153,7 +153,7 @@ def test_failed_catalog_upgrade_keeps_library_usable(app, service, monkeypatch):
     window = Window(service, False)
     try:
         window.show()
-        window.discover_tab.click()
+        window.show_discover()
         app.processEvents()
         assert messages and window.library_tab.isChecked() and window.library.isVisible()
         assert read(store.path, "PRAGMA user_version") == [(1,)]

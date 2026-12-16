@@ -8,11 +8,12 @@ from pathlib import Path
 from ..sc2_icons import decode
 from ..timeline import trim
 
-# Liberty.SC2Mod/Base.SC2Assets, 76px icons in build 98745. Only the local
+# Liberty.SC2Mod/Base.SC2Assets, icons in build 98745. Only the local
 # CASC index prefixes and SHA-256 checksums of the encoded records are pinned.
 # Unknown formats, missing files or different bytes use the built-in artwork.
 PINS = {
     "Adept": "eef4ee2ac3d6b8b3ed 49aa5ec13e88603e13ede86ac3a21f38bd8b6aa93f4c28e875df80deff94471e",
+    "Adrenal Glands": "8b5e67787e59de5d47 01909184d4915a8d675e9f46899669d682f17c1e33f316625c961b30b9cdc8b9",
     "Archon": "c1a5f5d0909d259d72 f4cb1af3da9b9b9b7d103eefef06a2e62ed932bdcc1a56943329c93de8f626bc",
     "Assimilator": "d6cb6ca769e6628231 5d7d31bbf0658df9c05cf8b1538ed5a1a87430e3faa44b117875bb5405d0acbb",
     "Baneling": "94e29553be741169f0 a248a6a1825fdfc07e1444da192f4b4771d82c59af2df6a7d859f2943db5a466",
@@ -23,12 +24,14 @@ PINS = {
     "Carrier": "1b9b945f2f530d600d 6ca471beebb1fffe1dc22e6549ff67b328a4abf22d6a4e20d18ed5c84db05d0b",
     "Centrifugal Hooks": "4c24cad1fda2134db2 e44ddd49b127a4f9214a5c80df3dd835ac59206ac7520688ea36098c9353972f",
     "Charge": "6c8faa5f4f83ba9462 3ec33112f7539d7e382ea4fb993b0efbe754e76cd82810b941808c6f97484343",
+    "Chitinous Plating": "1b14a54a2585d47464 760544cf5e0e267ee713fc3148fd26d6d9184ff9bd870386334f683b710f05f0",
     "Colossus": "0000be6f494da79dfa 3db28b42928d91a7f4fe5641e9bbcc67f4196105b620e35e27adbd13dee54180",
     "Corruptor": "c950f1350dd22e19ff 3d405b0d619dc8cbfb976dd7c313f52eac32b8ee05baa4373b13059c58a9cb8c",
     "Cybernetics Core": "45bbbac11151588389 da63be3e5410de190e980f1822824fc2b63cf8673a8a17bb9a87be5f630cb613",
     "Dark Shrine": "960a9c55d1af31ab5c 7704fbd66f4db522d0b97d91ec130ee01230a4fd12623e91f43ec4bdc9078679",
     "Dark Templar": "54411327065736988c b5dda63836d2cd657fbe952e60404546f976498c94347a60911d051f23864800",
     "Disruptor": "9b40f079d0392e7cdb 7c10fc374c57d3ccce43eff4f067b458200c81bc2d5b1259c01e3108e282e941",
+    "Drone": "e9815c2eef707f87b9 2fb8ca51aad55e1d1d34d6532c37e16c2b89de03518015c961b1e15f341710a7",
     "Evolution Chamber": "3ce9719c58ec4c26fb 228427a37e58b206daf2b2fea8421700c3167528722c8191e73d2da6ca9d0048",
     "Extended Thermal Lance": "ea610427e49a50d838 ce40f378774b2500f92b77859a940d01f7f88faaa3f2f29764ff29a8de3fd324",
     "Extractor": "3070ebed70b1ec2191 11a73e7b3d37fbd0034dcbcdf4ed81dfc23aa1b73e374c5f1b98ca8cb05d04b5",
@@ -46,12 +49,14 @@ PINS = {
     "Hive": "1431a6549a6f47727d 31769b420709b6b6862f55344584b99bf33cbd5474b028ed91a5daa67da11bab",
     "Hydralisk": "b7993e2e9692d1d5f0 fe472e9e89023a361db00cdb89266162b909b39e5e96d5e06b9c2d13ec94cf1a",
     "Hydralisk Den": "d5935216480c73c7da 377e8496942fb787123eaaa053d19002b89cf7c347c213636b55006ee240f4fe",
+    "Hyperflight Rotors": "b253310e8c3a4caeaf 0dd1496dd883e9ff050c3290768a0a0f027a96366db4faf824d846f1ef6d92e5",
     "Immortal": "4226e1b4d735ad5e2b d611b5d545db5ed650bb111e8fd4a9b179848d267a30a5827c6fced6343cd02e",
     "Infestation Pit": "c106aa2990d4eaebd4 c42b1b2e252785d0f8ced821ce41e72a8e57a2a7b5ffc94314272446598827ad",
     "Infestor": "3931730539bb4763b1 736fc8c5e41829623bdbae28add736a3260f044bdc071886058e031aa1685e3f",
     "Lair": "41abaa404ff25e1916 31be402d134f2f3f74bcd1d29e11dee166b39cc33981a91c0797fe65e32b67f5",
     "Lurker": "1dabde9de6542a2015 86045ebd2b0f793d0b745ac307a4d0a9dbb55c527bc466b21446107c925cf9b3",
     "Lurker Den": "db49cb0da47ed9f7ce 6323309f8c6c947a3aff336d1639d9462a260e855e33f1045ddcdc918315c708",
+    "Mag-Field Accelerator": "198db2cdb4e540a4cf 8fe825553136f625ffd2910c1a0c42b596dc63c737af6a013a069db4c704bcc4",
     "Metabolic Boost": "bc53abc5be99ba9fb3 e90b5ac6f3ed6fd4d2cb612c8569a03f22f33223855b9b24045a4e32307bfe8d",
     "Mothership": "eb0185b7218b6ebf7c ea24885d076df8a5ebbf3b65611770a7b2a2a9438391bd94e1c6d2434fc88ccc",
     "Mothership Core": "2dbd56c9e662cf7c9f bb1ef12a3bcff5f031bee35f9a5b5360eaa4b9647279bd0614780cda2a14675b",
@@ -67,9 +72,17 @@ PINS = {
     "Phoenix": "b4bab81d2caa490e10 677dbe0884c3b94e55637e2a909dbb719dc6ed12a254317afb2e73a45966bb31",
     "Photon Cannon": "1d882acd8fe37f7845 68e70e5e502a4c5c351e16b38253a6aa6afaa22087bd885073f6d1b1f873a77f",
     "Pneumatized Carapace": "0341cc829b5ba3eef5 dbff8eacaad72ff893bd258e40db1955ff0cd72ba0d268a5230b8b1b6dd80d14",
+    "Probe": "6c9b8b78151f447d98 d03f1751b8ee61109106c4aacfea9b80e34e6fe839c7f1e8889b35c952717b07",
+    "Protoss Air Armor Level 1": "c6b2c9310a65665716 b830bdca2d7d4790382f8580efc032c4fbfa10efb0c2dd2b2c37670c10cb0289",
+    "Protoss Air Armor Level 2": "3558f4b1189c222778 ee921169444c43c146108aa472a98a4d2261f4c1e61b06f5f7b9026eeafff662",
     "Protoss Air Weapons Level 1": "3972bffdc8da291810 362689c0b559070514d598b8b54575ee4477e3abda84985c3f766488106d89fe",
+    "Protoss Air Weapons Level 2": "7a4171255146e08cb5 560fb934e62ba9683872025811616d0494fe1ccdd7f706a4d6fd1f5825860704",
     "Protoss Ground Armor Level 1": "0ab80de94c6d32f278 856ebf736642814667bb6f9e21980330c21a64b5909ed3ac8b98e897df658b89",
+    "Protoss Ground Armor Level 2": "86e972dabd74e55115 80ad2c269b782ddd3a6bf0092ed6ac92f43d6548ad90e2a99b4f60d1e69b14aa",
     "Protoss Ground Weapons Level 1": "64ce48d52dcf3138b9 c68a5172c7d8be7453f630a188e21d630317f4fbd7147dd8a484ffc1188648f2",
+    "Protoss Ground Weapons Level 2": "2ef7832fa929965bce 031f8b09536cc76abdbca1f67ecf67ae485a5fb774d6c1e213d42391bf0cfc48",
+    "Protoss Shields Level 1": "cb5d4117c565a7bfce 9f1e6b9841da49e6c4e9a6bb35b8f77d00bd61bbbc88c835a65ab11d0e8e0562",
+    "Protoss Shields Level 2": "c278e2bd9086c8280e 9c37ecf2d560bfed9ed3f3e7526618ad09fe5f6e78f0c578c7b48d5417f5b274",
     "Psionic Storm": "051b15f3f19d1797cc 9dad0bfdd2a1cec5f1881683ca1a1ccd9cedc002c7501db80dfbf9ce51340ad8",
     "Pylon": "635bae22e44fd395c0 32438cc10015404c4f0a09b82d40c50e1cee6c6a43dbc676a62ae5ee92416303",
     "Queen": "7447507ec8acc6edad 0f39ae1ebdeaf8c0f8e681aa8943d74227cbd0e92f4756bbb54ea1d36b6b72e0",
@@ -89,6 +102,7 @@ PINS = {
     "Stalker": "80fccc736b9dc3856f 1ce7df6e0770bc9291afd1972156dd8099677ab78a729771a437124e8a94bcda",
     "Stargate": "3459ceda5ce1cc94f5 a759f9a0c8f9de7dfb46c009ad6229cb3de63c77fd0a372690e4e5183fd5e957",
     "Swarm Host": "3d18fd0c0c9354cecd 8a58e5d0ef1c03c28cf801d8bad4a74ce6697073f3f9eb2b1f0a93e28878133f",
+    "Tectonic Destabilizers": "ce7c762996c9474fb1 711f4a1501ef6ae9abc2c48baaa3406698b67b285a94f0e024dd8d2ca0483054",
     "Tempest": "5df8c24d80bf3c803f fe64673fcad5b87cf4783b9589eeff7949f0b8b598f4c5f92598ca0898f56da0",
     "Templar Archives": "7127816714d26a152b 7749faf673b74c4788fbfc86d1f0a0c7d84e04e45255a8880b04d12511e450cb",
     "Transport Overlord": "dad158828725c29e00 d2a12e85376ac21925eac47be4f72bdbff9659dbebd8383e219415147e46fb03",
@@ -101,10 +115,16 @@ PINS = {
     "Warp Gate": "59ade81d3cd11a18c5 1ec07459c4470a982fda267d8735a8e614f09da8f1dae0b7033bb371a0bc4176",
     "Warp Prism": "c79ae2c6464974e5ea c5b7b9d7794010d521392f3b71f6214edebe839a3f4e286b76324b675a63e834",
     "Zealot": "91bf8a6b94b8722862 3f0f860d0a7a70f6657ca75d8386b24248d9f51a505d21a9ca6d2610938852eb",
+    "Zerg Flyer Armor Level 1": "2d9ce62b9b4ecf6dd8 77a9bd6f57dc5fbdb94ac8840d602061b3307ebbecf9196d55664f0204948b3c",
+    "Zerg Flyer Armor Level 2": "eb499ca9c0bf8f8c79 b0573b31f9b4bdf9f9b59bfc1b52ee2a3ba5e17d3a80f907ae7048c6680dbbd9",
     "Zerg Flyer Weapons Level 1": "8da1ca9c9c136bfbb8 2a6bb164c55d206c1c3a308fa702f6fbb7045d690ddc1bfa5a183d08f9d78b20",
+    "Zerg Flyer Weapons Level 2": "7bef66fd6616332f39 d1b561fcc7266f958ecc94b5121b9b535d4cd8e48710019c361dcdff09fb5d5c",
     "Zerg Ground Armor Level 1": "d9e813365b09d3f630 1289e0c69950050e9ebe44a14f1f7760163bd093204e44a12c42246714749c5b",
+    "Zerg Ground Armor Level 2": "a62803f07176d9af12 25fc28d4ca5b0977e55ea19e450914f536d2f3928db3d9a4d4acbfa886f0364b",
     "Zerg Melee Weapons Level 1": "fff390658b20b3e02d e1349c41e3122189b42e809ed1246db6b57940df7a596aa64d7ac14d133535f6",
+    "Zerg Melee Weapons Level 2": "25e3fac47fa5337335 86ada34d5c81883f44d524e017b56096632f84d0614bd074b21feeb6606df5e1",
     "Zerg Missile Weapons Level 1": "3cd17390bd77ab52f6 8866c75afe7b537d710e884ab6ba6ae77f280fa513037f97eb62c1dd8e440c03",
+    "Zerg Missile Weapons Level 2": "060fb94cbf7022fab3 6d6175fd961d40003054ecb121395aa8d3297ddc8ebba873615dcefe85a04dfd",
     "Zergling": "1f0784b2326fe24132 edb8c1b898eb3abe6f08d9bb1fc07f4926a3b7dca777f94f442172ace0f6a403",
 }
 ENTRY = struct.Struct("<9s5sI")
@@ -147,18 +167,24 @@ def read_icons(folder, cancelled):
             break
         try:
             for prefix, address, size in records(index):
-                if prefix not in wanted or not 38 < size <= 30_000:
+                if prefix not in wanted:
+                    continue
+                name, digest = wanted[prefix]
+                # This single 256px texture is larger than the normal 76px records.
+                large = name == "Tectonic Destabilizers" and size == 140_289
+                if not large and not 38 < size <= 30_000:
                     continue
                 if cancelled():
                     return images
-                name, digest = wanted[prefix]
                 position = int.from_bytes(address, "big")
                 archive = folder / f"data.{position >> 30:03}"
                 with archive.open("rb") as stream:
                     stream.seek((position & 0x3FFFFFFF) + 30)
                     data = stream.read(size - 30)
                 if sha256(data).hexdigest() == digest:
-                    images[name] = trim(decode(data))
+                    image = trim(decode(data))
+                    if not image.isNull():
+                        images[name] = image
                     del wanted[prefix]
         except OSError:
             continue

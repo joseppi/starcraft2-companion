@@ -37,7 +37,7 @@ def test_use_build_goes_to_game_plan_and_promotes_only_all_maps_default(host, co
     page.arena.setCurrentText(MAP)
     page.transfer(5, "", DEFAULT)
     page.search.setText("unrelated filter")
-    w.library_tab.click()
+    w.show_library()
     s.control("disarm")
     s.choose(5)
     w.tick()
@@ -53,13 +53,13 @@ def test_use_build_goes_to_game_plan_and_promotes_only_all_maps_default(host, co
     assert s.presets.entries(MAP, "TvZ") == [4, 5]
     assert page.lists[DEFAULT].item(0).data(OpeningCard.default_choice)
     assert not page.lists[DEFAULT].item(1).data(OpeningCard.default_choice)
-    w.library_tab.click()
+    w.show_library()
     assert not page.flight.isVisible() and w.activate.text() == "Using as default"
     assert w.activate.toolTip() == "View in Game Plan"
     w.activate.click()
     app.processEvents()
     assert not page.flight.isVisible() and s.presets.entries(ALL_MAPS, DEFAULT) == [5, 2]
-    w.library_tab.click()
+    w.show_library()
     s.choose(1)
     w.tick()
     assert w.activate.text() == "Use this Build Order"
@@ -79,7 +79,7 @@ def test_dragged_default_matches_library_status_without_replacing_active_match(h
     assert host.help.text() == "Active · Fallback"
     host.maps_tab.click()
     host.maps.transfer(5, "", DEFAULT, 0)
-    host.library_tab.click()
+    host.show_library()
     host.tick()
     assert host.help.text() == "Active · Alternative"
     assert report(s, 1, arena=MAP)["id"] == 3

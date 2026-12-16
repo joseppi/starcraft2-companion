@@ -11,7 +11,7 @@ import pytest
 from PySide6.QtCore import QEvent
 from PySide6.QtGui import QColor, QImage
 
-from companion import imports, sc2_icons
+from companion import sc2_icons
 from companion.app import unsaved
 from companion.dialogs import Preferences
 from companion.model import STRUCTURES, seed
@@ -233,22 +233,3 @@ def test_offline_keeps_bundled_pack(app, service, monkeypatch):
     finally:
         w.shutdown()
         w.close()
-
-
-def test_spawning_cache_is_bounded_in_time_and_edits_are_private(monkeypatch):
-    calls = []
-
-    def fetch(url, transport):
-        calls.append(url)
-        return [seed()]
-
-    monkeypatch.setattr(imports, "_fetch_page", fetch)
-    monkeypatch.setattr(imports, "time", type("Clock", (), {"monotonic": lambda: 30}))
-    url = "https://lotv.spawningtool.com/build/777888/"
-    first = imports.fetch(url)[0]
-    second = imports.fetch(url + "#order")[0]
-    assert first == second and first is not second and calls == [url]
-    monkeypatch.setattr(imports, "time", type("Clock", (), {"monotonic": lambda: 331}))
-    imports.fetch(url)
-    assert calls == [url, url]
-    imports._recent_page.cache_clear()

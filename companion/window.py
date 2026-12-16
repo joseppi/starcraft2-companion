@@ -6,6 +6,7 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
+    QFileDialog,
     QInputDialog,
     QLineEdit,
     QListWidgetItem,
@@ -19,7 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .browsing.library import Browser, practice_source, reviewed_event, summary
 from .browsing.openings import search_terms
-from .dialogs import ImportDialog, Preferences, Review
+from .dialogs import Preferences, Review
 from .discover_ui import Discover
 from .geometry import WindowGeometry, desktop_settings, text_size
 from .getting_started import GettingStarted, GuideCue, is_tank_drop
@@ -117,12 +118,15 @@ class Window(QWidget):
             "Overlay, shortcuts, icons, updates and local data",
         )
         self.discover = None
+        self.collections = {}
+        self.replay_positions = {}
+        self.scan_replays = native
         self.custom_vods = ReplayStore.saved_vods(service.folder / "discover")
         self.maps = None
         self.play = None
         self.nav = QButtonGroup(self)
-        self.discover_tab = button("Discovery", self.show_discover)
-        self.library_tab = button("Library", self.show_library)
+        self.discover_tab = button("Discover", lambda: self.show_tickets(False))
+        self.library_tab = button("Library", lambda: self.show_tickets(True))
         self.maps_tab = button("Game Plan", self.show_maps)
         self.play_tab = button("Play", self.show_play)
         for tab, purpose in (
@@ -137,7 +141,7 @@ class Window(QWidget):
         self.library_tab.setChecked(True)
         self.guide = GettingStarted(service)
         self.guide.shortcut_requested.connect(self.guide_shortcut)
-        self.import_button = button("+  Import opening", self.import_build)
+        self.import_button = button("+  Import replay", self.import_build)
         self.brand = label("SC2 Companion", "brand")
         self.header = row(
             logo,
@@ -178,7 +182,14 @@ class Window(QWidget):
         self.updates.changed.connect(self.update_notice)
         left = box(gap=12)
         self.total = label("", "hint")
-        heading = row(label("BUILD ORDERS", "small"), None, self.total)
+        self.saved_tickets = button(
+            "Saved tickets",
+            lambda: self.show_tickets(True),
+            "flat",
+            tip="Open saved replays and openings",
+        )
+        self.saved_tickets.setStyleSheet("padding:1px 3px;")
+        heading = row(label("PRACTICE", "small"), self.total, None, self.saved_tickets, gap=4)
         left.addLayout(heading)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
@@ -261,12 +272,14 @@ class Window(QWidget):
         blank.addStretch()
         blank.addWidget(label("Find your first opening", "title"), 0, Qt.AlignCenter)
         blank.addWidget(
-            label("Browse tournament replays or import your own opening.", "hint"),
+            label("Browse local games or import a replay.", "hint"),
             0,
             Qt.AlignCenter,
         )
         blank.addWidget(
-            button("Discover openings", self.show_discover, "primary"), 0, Qt.AlignCenter
+            button("Discover openings", lambda: self.show_tickets(False, replays=False), "primary"),
+            0,
+            Qt.AlignCenter,
         )
         blank.addStretch()
         self.library = SidebarSplit(
@@ -295,6 +308,8 @@ class Window(QWidget):
         self.tick()
         width = 1320 if self.guide.enabled else 1020
         self.geometry_memory = WindowGeometry(self, "library", QSize(width, 742))
+        if self.browsing.settings.value("tickets/start") == "saved":
+            self.show_tickets(True)
 
     def defer_update(self):
         self.updates.dismissed = True
@@ -317,7 +332,32 @@ class Window(QWidget):
             )
         )
 
+    def hide_tickets(self):
+        for collection in self.collections.values():
+            collection.hide()
+
+    def show_tickets(self, saved, *, replays=None, key="", preview=None):
+        from .browsing.collection import Collection
+
+        self.hide_maps()
+        if self.play:
+            self.play.hide()
+        if self.discover:
+            self.discover.hide()
+        self.library.hide()
+        self.hide_tickets()
+        if saved not in self.collections:
+            self.collections[saved] = Collection(self, saved=saved)
+            self.guide.pages.addWidget(self.collections[saved])
+        page = self.collections[saved]
+        (self.library_tab if saved else self.discover_tab).setChecked(True)
+        self.import_button.show()
+        page.show()
+        page.open_view(replays=replays, key=key, preview=preview)
+        return page
+
     def show_discover(self, *, find_tank=False, source=None):
+        self.hide_tickets()
         if self.play:
             self.play.hide()
         self.hide_maps()
@@ -354,6 +394,8 @@ class Window(QWidget):
             self.guide.complete("discover")
 
     def show_library(self):
+        self.hide_tickets()
+        self.browsing.settings.setValue("tickets/start", "practice")
         if self.play:
             self.play.hide()
         self.hide_maps()
@@ -367,6 +409,7 @@ class Window(QWidget):
         self.import_button.setVisible(self.browsing.terran)
 
     def show_maps(self):
+        self.hide_tickets()
         if self.play:
             self.play.hide()
         if self.discover:
@@ -384,6 +427,7 @@ class Window(QWidget):
     def show_play(self):
         from .play.screen import Practice
 
+        self.hide_tickets()
         self.hide_maps()
         if self.discover:
             self.discover.hide()
@@ -410,7 +454,7 @@ class Window(QWidget):
         compact = width < 925 + scale * 5
         self.brand.setVisible(width >= 1080 + scale * 7)
         self.header.setSpacing(4 if compact else 10)
-        self.import_button.setText("+ Import" if compact else "+  Import opening")
+        self.import_button.setText("+ Import" if compact else "+  Import replay")
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -477,6 +521,8 @@ class Window(QWidget):
 
     def shutdown(self):
         self.closing = True
+        for collection in self.collections.values():
+            collection.shutdown()
         self.browsing.settings.sync()
         if self.play:
             self.play.shutdown()
@@ -966,8 +1012,11 @@ class Window(QWidget):
         except KeyError:
             return
 
-    def edit_video(self, build):
-        if not build or not (origin := recording_key(build)):
+    def edit_video(self, build, *, origin=""):
+        if not build:
+            return
+        origin = origin or recording_key(build)
+        if not origin:
             return
         try:
             store = (
@@ -983,6 +1032,7 @@ class Window(QWidget):
                 self.populate()
                 if self.discover:
                     self.discover.populate()
+                return True
         except (OSError, sqlite3.Error, ValueError):
             QMessageBox.warning(
                 self, "Video link", "Could not access saved video links in Discover."
@@ -1034,6 +1084,8 @@ class Window(QWidget):
             view.history_header()
         for items in self.findChildren(OpeningList):
             items.doItemsLayout()
+        for page in getattr(self, "collections", {}).values():
+            page.side.list.doItemsLayout()
 
     def use_game_icons(self, path):
         if self.service.settings.icons != path:
@@ -1047,6 +1099,8 @@ class Window(QWidget):
         self.tick()
         if self.discover and self.discover.isVisible():
             self.discover.populate()
+        for page in self.collections.values():
+            page.update_art()
 
     def guide_shortcut(self, key):
         source = self.guide.shortcuts[key]
@@ -1136,31 +1190,24 @@ class Window(QWidget):
         self.tick()
 
     def import_build(self, path=""):
-        dlg = ImportDialog(self)
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(
+                self, "Open replay", "", "SC2 replay (*.SC2Replay)"
+            )
         if path:
-            dlg.tabs.setCurrentIndex(1)
-            dlg.file.setText(path)
-            QTimer.singleShot(0, dlg.start)
-        if dlg.exec():
-            review = Review(self, dlg.choices)
-            if review.exec():
-                self.browsing.practice()
-                if not review.use_saved:
-                    self.show_library()
-                self.reset_filter()
-            review.deleteLater()
-        dlg.deleteLater()
-        self.tick()
+            self.show_tickets(False, replays=True).import_replay(path)
 
     def dragEnterEvent(self, e):
-        if e.mimeData().hasUrls() and e.mimeData().urls()[0].toLocalFile().lower().endswith(
-            ".sc2replay"
-        ):
+        urls = e.mimeData().urls()
+        if urls and urls[0].isLocalFile() and urls[0].toLocalFile().lower().endswith(".sc2replay"):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
-        if not e.mimeData().hasUrls() or not e.mimeData().urls():
+        urls = e.mimeData().urls()
+        if not urls or not urls[0].isLocalFile():
             return
-        path = e.mimeData().urls()[0].toLocalFile()
+        path = urls[0].toLocalFile()
+        if not path.lower().endswith(".sc2replay"):
+            return
         e.acceptProposedAction()
         QTimer.singleShot(0, lambda: self.import_build(path))

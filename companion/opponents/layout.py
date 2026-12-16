@@ -21,6 +21,11 @@ def layout(opening, objects):
 
     origin = tuple(opening["origin"])
     starts = [xy(o) for o in objects if o.get("Type") == "StartLoc"]
+    if len(starts) > 2:
+        raise ValueError(
+            f"This map has {len(starts)} starting positions. Replay bots need a two-start map. "
+            "You can still study both openings in Library."
+        )
     if len(starts) != 2 or len(set(starts)) != 2 or origin not in starts:
         raise ValueError("Expected two starting positions including the replay main")
     other = next(p for p in starts if p != origin)

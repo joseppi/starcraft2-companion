@@ -6,6 +6,7 @@ from sqlalchemy import URL, Column, Integer, MetaData, Table, Text, create_engin
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.schema import CreateTable
 
+from .browsing.archive import ReplayArchive, replay_schema
 from .maps import ALL_MAPS, DEFAULT, Presets
 from .menu_check import MenuCheck
 from .migrations import migrate
@@ -112,6 +113,7 @@ LIBRARY_MIGRATIONS = (
     library_v5,
     library_v6,
     library_v7,
+    replay_schema,
 )
 
 
@@ -127,6 +129,7 @@ class Service:
         self.folder = Path(path).parent
         self.menu_check = MenuCheck(self.folder)
         migrate(Path(path), LIBRARY_MIGRATIONS, self.folder / "backups")
+        self.replays = ReplayArchive(path)
         self.engine = create_engine(URL.create("sqlite", database=str(path)))
         self.lock = RLock()
         self.revision = 0
@@ -213,6 +216,15 @@ class Service:
     def missing_starters(self):
         with self.lock:
             return missing_from(self.builds.values())
+
+    def promote_matchup(self, key, matchup):
+        """Only change the first choice for this matchup. Keep the live session intact."""
+        with self.lock:
+            if matchup not in ("TvT", "TvP", "TvZ") or self.get(key).matchup != matchup:
+                raise ValueError("Choose a practice build for the same matchup.")
+            cfg = self.presets.model_copy(deep=True)
+            cfg.replace(ALL_MAPS, matchup, [key, *cfg.entries(ALL_MAPS, matchup)])
+            self.set_presets(cfg)
 
     def set_presets(self, presets):
         with self.lock:

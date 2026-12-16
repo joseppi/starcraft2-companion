@@ -14,7 +14,7 @@ Practice Terran openings in StarCraft II with a moving build-order overlay. Foll
 
 1. Download **SC2Companion-Windows-x64.zip** from [Releases](https://github.com/joseppi/starcraft2-companion/releases/latest) and choose **Extract All**.
 2. Open the extracted **SC2Companion** folder and run **SC2Companion.exe**. Keep the whole folder together. The original 512×512 icons are included for offline use. You don't need Python or a GitHub account.
-3. In **Library**, pick a build. Scrub the timeline to see **Units alive** and **Production history**. Choose **Recall** to learn the order from memory.
+3. In **Library → Practice builds**, pick a build. Scrub the timeline to see **Units alive** and **Production history**. Choose **Recall** to learn the order from memory.
 4. Click **Use this Build Order**. Companion opens **Game Plan** and places the opening first in **All maps → Default**. Matchup lists still take priority. You can override the choice for one game during loading.
 5. In **Settings → Customization**, position the in-game overlay and loading picker. Enable **Macro cycles** for optional reminders after the opening.
 
@@ -44,11 +44,11 @@ Open **Getting Started** beside **Settings**, or choose **Settings → Getting S
 ## Find an opening
 
 - **Library** starts with ByuN’s 2-1-1 as the default for all maps. Browse by army, matchup or strategy. Save a copy to try a different timing.
-- **Discovery** includes 1,169 offline openings on a new profile. **Find One-Base Tank Drop** in the checklist brings up the historical recording with a patch warning. Filter by patch and early losses, then sort the results by date, tag, patch, benchmark, player, map, matchup or build name.
-- **Import opening** accepts local `.SC2Replay` files, supported Spawning Tool links and copied build orders. Review the starts and cutoff before saving.
+- **Discover → Replays** compares both players on a full-game timeline. Drop a local `.SC2Replay` or use **Import replay**. Companion checks that both players started with 12 workers in a Faster 1v1. **Save replay** stores a private copy of the exact file.
+- **Discover → Openings** filters by opening race and opponent race. Choose either player, scrub the opening and inspect **Production** or **Build order**. **Save opening** keeps just that side. The two tabs in **Library** keep these saves separate from practice builds.
 - **[Game Plan](docs/practice.md#game-plan-and-match-selection)** lets you drag openings from Library into Default, TvP, TvZ and TvT lists. Companion uses player races from SC2’s local API to choose a list under **All maps**. To use a map-specific list, select the map in the loading picker.
-- **Library** and **Discovery** share a [timeline and production view](docs/replays.md#reading-the-timeline). In ByuN vs Dark, all 16 Marines and both Medivacs were ready at **4:33.53**. The move-out order followed at **4:35.94**.
-- **[Recall](docs/practice.md#recall-the-opening)** hides the timeline so you can practice the opening from memory. Pick the actions in order, skipping add-ons and Orbital Command upgrades, then jump back to any missed step. You can try an opening in Discovery before saving it.
+- **Library** and **Discover** share a [timeline and production view](docs/replays.md#reading-the-timeline). In ByuN vs Dark, all 16 Marines and both Medivacs were ready at **4:33.53**. The move-out order followed at **4:35.94**.
+- **[Recall](docs/practice.md#recall-the-opening)** hides the timeline so you can practice the opening from memory. Pick the actions in order, skipping add-ons and Orbital Command upgrades, then jump back to any missed step. Find the reviewed Tank Drop through **Getting Started** or **Discover → Practice catalog**.
 
 ![ByuN vs Dark in Library with surviving units and production history at the drop benchmark](docs/images/visualizer.png)
 
@@ -60,7 +60,7 @@ Your builds, favorites, settings and tournament cache stay in `%LOCALAPPDATA%\SC
 
 Existing profiles keep their original collection. To try the bundled openings, check **Add missing starter openings** in **App & updates** and click **Apply**. The app skips saved matches and names you already use.
 
-At launch, Companion checks GitHub for a stable release at most once per day. Disable this or check manually in **App & updates**. Public imports and tournament downloads use the network on request. Local replays stay on your PC. There are no accounts or analytics.
+At launch, Companion checks GitHub for a stable release at most once per day. Disable this or check manually in **App & updates**. Tournament downloads use the network on request. Local replays stay on your PC. There are no accounts or analytics.
 
 To update, open **Download update**, download the new ZIP and right-click the tray icon → **Quit SC2 Companion**. Extract into a fresh folder and run the new executable. Your profile loads automatically. The close button normally hides the window in the tray.
 

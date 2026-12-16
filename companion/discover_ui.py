@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from . import discovery
 from .browsing.discover import RaceDiscovery
+from .browsing.openings import REVIEW
 from .dialogs import Review
 from .getting_started import TANK_NAME, GuideCue, is_tank_drop
 from .map_depot import MapCard
@@ -266,6 +267,17 @@ class Discover(QWidget):
         self.populate()
         self.list.scrollToTop()
 
+    def verified_origins(self):
+        # The offline training examples have reviewed replay identities. The older
+        # practice catalog by itself cannot establish the other player's start.
+        origins = {origin for origin, _ in REVIEW}
+        if self.browse.store:
+            try:
+                origins.update(self.browse.store.verified_origins())
+            except (OSError, sqlite3.Error):
+                pass
+        return origins
+
     def populate(self, *, find_tank=False):
         self.browse.prioritize_ui()
         self.status.setVisible(bool(self.status.text()))
@@ -286,6 +298,7 @@ class Discover(QWidget):
                 sort=self.sort.currentText(),
                 descending=self.descending,
                 vod_origins=linked,
+                verified_origins=self.verified_origins(),
             )
         )
         if self.offset and self.offset >= page.matches:
@@ -353,7 +366,7 @@ class Discover(QWidget):
             event = discovery.EVENTS[key]
             roster = "   ·   ".join(sorted(set(event.roster.values())))
             note = (
-                "Historical 8-SCV starts. Uncheck Hide patch conflicts after downloading."
+                "Only replays with 12 verified starting workers per player are eligible."
                 if key == "hsc29"
                 else "Recommended first tournament.\nGet replays to browse these openings offline."
                 if key == "hsc28" and not self.catalogs
@@ -370,7 +383,7 @@ class Discover(QWidget):
         if self.browse.active:
             self.browse.select(index)
             return
-        if row_id != self.current_id:
+        if row_id is None or row_id != self.current_id:
             try:
                 self.current = self.store.load(row_id) if row_id is not None else None
                 if self.current and self.current.name.endswith(" · " + self.current.player):
@@ -407,7 +420,8 @@ class Discover(QWidget):
             + (f"   ·   Enemy-side kill {precise(t.contact / LOOPS)}" if t.contact else "")
         )
         self.evidence.setText(
-            f"{t.disruption or 'No early loss flagged'}   ·   {self.store.comparison(b)}   ·   {t.played}"
+            f"{t.disruption or 'No early loss flagged'}   ·   "
+            f"{self.store.comparison(b, verified_origins=self.verified_origins())}   ·   {t.played}"
         )
         for w in (self.source, self.title, self.summary, self.evidence):
             w.setToolTip(w.text())
@@ -422,7 +436,13 @@ class Discover(QWidget):
         self.warning.setVisible(bool(warning))
         self.preview.setVisible(True)
         self.dense = False
-        self.add.setText("Open in Library" if self.existing() else "Add to Library")
+        existing = self.existing()
+        if existing:
+            self.add.setText(
+                "Open in Library" if self.service.selected == existing else "Select practice build"
+            )
+        else:
+            self.add.setText("Add and select build")
         try:
             self.preview.load(
                 b,
@@ -456,7 +476,9 @@ class Discover(QWidget):
                 (
                     i
                     for i, b in self.service.builds.items()
-                    if b.origin == self.current.origin and b.team == self.current.team
+                    if b.origin == self.current.origin
+                    and b.track
+                    and b.track.pid == self.current.track.pid
                 ),
                 None,
             )
@@ -468,11 +490,20 @@ class Discover(QWidget):
         if self.browse.active:
             self.browse.save()
             return
+        if (
+            not b.track
+            or b.origin not in self.verified_origins()
+            or b.track.units.get("SCV", ([], []))[0].count(0) != 12
+        ):
+            self.warning.setText("Locate a replay with 12 verified starting workers per player.")
+            self.warning.show()
+            return
         existing = self.existing()
         reviewed = False
         try:
             if existing:
-                self.service.choose(existing)
+                if self.service.selected != existing:
+                    self.service.choose(existing)
             elif self.dense:
                 dlg = Review(self.host, [b])
                 accepted = dlg.exec()

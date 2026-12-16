@@ -109,13 +109,18 @@ def test_require_distinct_workers_and_opposing_players():
 
 
 def test_localized_play_race_still_requires_verified_drone_tags():
+    from companion.opponents.tracker import participants
+
     for number in (12, 8):
         replay = game("Zerg", "Zerg", workers=(12, number))
         replay.players[1].play_race = "Зерги"
         if number == 12:
+            assert participants(replay)[replay.players[1].pid].play_race == "Zerg"
             assert extract(replay, ORIGIN)[1].card.matchup == "ZvZ"
             assert replay.players[1].play_race == "Зерги"
         else:
+            with pytest.raises(ValueError, match="12-worker"):
+                participants(replay)
             with pytest.raises(Ineligible):
                 extract(replay, ORIGIN)
 

@@ -84,7 +84,9 @@ def render_window(folder, dest, width, height):
     from PySide6.QtGui import QPainter
     from PySide6.QtWidgets import QApplication
 
-    from companion.dialogs import ImportDialog, Preferences, Review
+    from companion.app import wait_for_tickets
+    from companion.browsing.match_data import import_file
+    from companion.dialogs import Preferences, Review
     from companion.planning.reference import original
     from companion.planning.spec import LOOPS
     from companion.service import Service
@@ -100,6 +102,7 @@ def render_window(folder, dest, width, height):
     seed_catalog(folder)
     service = Service(folder / "library.sqlite", starters=starter_openings())
     window = Window(service, False)
+    window.scan_replays = False
     window.timer.stop()
     window.resize(app.primaryScreen().size())
     window.show()
@@ -134,12 +137,12 @@ def render_window(folder, dest, width, height):
 
     try:
         settle()
-        window.discover_tab.click()
+        window.show_discover()
         settle()
         if not window.discover.current:
             raise ValueError("No matching tournament game")
         grab("discover")
-        window.library_tab.click()
+        window.show_library()
         window.goal.click()
         preview.production.clear_flash()
         preview.history.fade()
@@ -174,9 +177,12 @@ def render_window(folder, dest, width, height):
         for key, build in service.builds.items():
             window.maps.transfer(key, "", build.matchup)
         grab("setup")
-        window.library_tab.click()
+        match = import_file(window.browsing.store, refs.checked(refs.GAME5_HASH))
+        replays = window.show_tickets(False, replays=True, key=match.origin, preview=match)
+        wait_for_tickets(app, replays)
+        grab("import")
+        window.show_library()
         settle()
-        dialog(ImportDialog(window), "import")
         review = Review(window, [service.get(1)], 1)
         review.resize(round(window.width() * 0.83), round(window.height() * 0.82))
         dialog(review, "review")

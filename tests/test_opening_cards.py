@@ -180,7 +180,7 @@ def test_existing_catalog_refreshes_once_and_saves_the_same_force(app, service):
     w = Window(service, False)
     try:
         w.show()
-        w.discover_tab.click()
+        w.show_discover()
         app.processEvents()
         d = w.discover
         d.compatible.setChecked(False)

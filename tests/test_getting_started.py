@@ -226,7 +226,7 @@ def test_discover_add_use_and_reopen_from_a_clean_profile(desktop, app):
     pos = check_landing(w, d.list)
     QTest.mouseClick(d.list.viewport(), Qt.LeftButton, pos=pos)
     app.processEvents()
-    assert is_tank_drop(d.current) and d.add.text() == "Add to Library"
+    assert is_tank_drop(d.current) and d.add.text() == "Add and select build"
     assert d.warning.isVisible() and "4.12.0" in d.warning.text()
     assert GuideCue.current(w).source is d.list and not g.done
     pos = check_landing(w, d.add)
@@ -318,7 +318,7 @@ def test_use_cue_lands_on_button_without_changing_default(desktop, app, width, h
 def test_guided_search_clears_conflicts_and_reveals_collapsed_list(desktop, app):
     w = desktop()
     g = w.guide
-    w.discover_tab.click()
+    w.show_discover()
     d = w.discover
     d.search.setText("unrelated")
     d.matchup.setCurrentText("TvZ")

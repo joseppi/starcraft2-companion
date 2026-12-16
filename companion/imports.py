@@ -1,12 +1,8 @@
 import hashlib
 import io
 import re
-import time
-from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urljoin
 
-import httpx
 from bs4 import BeautifulSoup
 
 from . import research
@@ -16,10 +12,7 @@ from .planning.profiles import REPLAY_DEFAULTS
 from .planning.spec import LOOPS
 
 MAX_REPLAY = 16 * 1024 * 1024
-URL = re.compile(
-    r"(?i:https://(?:(?:lotv|www)\.)?spawningtool\.com)/(?:build/[1-9]\d{0,9}(?:/playable)?|[1-9]\d{0,9})/?",
-    re.ASCII,
-)
+# Pure parsers below remain for reproducing historical builds in compatibility tests.
 # Each field separator may consume one tab. A second tab means an empty cell.
 ROW = re.compile(r"^(?:(\d{1,3})(?: *\t *| +))?(\d{1,3}):([0-5]\d(?:\.\d+)?)(?=\s|$)")
 ALIASES = {s.lower().replace(" ", ""): (s, "") for s in STRUCTURES}
@@ -299,46 +292,6 @@ def parse_page(html, url):
     return choices
 
 
-def fetch(url, transport=None):
-    url = url.strip().partition("#")[0]
-    if not URL.fullmatch(url):
-        raise ValueError("Use an HTTPS Spawning Tool build or match URL.")
-    if transport is not None:
-        return _fetch_page(url, transport)
-    # Review dialogs edit their builds. Never hand a cached instance to the editor.
-    builds = _recent_page(url.lower(), int(time.monotonic() // 300))
-    return [build.model_copy(deep=True) for build in builds]
-
-
-@lru_cache(maxsize=16)
-def _recent_page(url, interval):
-    return _fetch_page(url, None)
-
-
-def _fetch_page(url, transport):
-    deadline = time.monotonic() + 18
-    try:
-        with httpx.Client(timeout=6, trust_env=False, transport=transport) as client:
-            for _ in range(5):
-                if not URL.fullmatch(url):
-                    raise ValueError("Use an HTTPS Spawning Tool build or match URL.")
-                url = url.lower()
-                with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response:
-                    if response.is_redirect:
-                        url = urljoin(url, response.headers.get("location", ""))
-                        continue
-                    response.raise_for_status()
-                    data = bytearray()
-                    for block in response.iter_bytes():
-                        data.extend(block)
-                        if len(data) > 4_000_000 or time.monotonic() > deadline:
-                            raise ValueError("Page too large or slow. Paste rows instead.")
-                    return parse_page(data.decode("utf8", errors="replace"), url)
-    except httpx.HTTPError as exc:
-        raise ValueError("Cannot load this page. Check the URL or paste timed rows.") from exc
-    raise ValueError("Too many redirects. Paste rows instead.")
-
-
 def replay_path(file, *, folder=None):
     path = Path(file)
     if path.suffix.lower() != ".sc2replay":
@@ -382,21 +335,22 @@ def replay(data, *, folder=None):
 
 
 def replay_builds(game, data):
+    # Practice uses a Terran perspective but eligibility is a property of the match.
+    from .browsing.extract import verified_players
+    from .planning.inspection import inspect_opening
+
+    players = verified_players(game)
     digest = hashlib.sha256(data).hexdigest()
     result = []
-    for p in game.players:
+    for p in players.values():
         if p.play_race != "Terran":
             continue
         cues = events(game.events, p.pid, game.base_build)
         if not cues:
             continue
-        vs = "X"
-        opponent = ""
-        if len(game.players) == 2:
-            enemy = next(other for other in game.players if other.pid != p.pid)
-            opponent = enemy.name
-            if enemy.play_race in ("Terran", "Zerg", "Protoss"):
-                vs = enemy.play_race[0]
+        enemy = next(other for other in players.values() if other.pid != p.pid)
+        opponent = enemy.name
+        vs = enemy.play_race[0]
         cutoff = 300
         if (
             p.name == "ByuN"
@@ -428,19 +382,16 @@ def replay_builds(game, data):
         imported = result[-1]
         if preset := REPLAY_DEFAULTS.get(fingerprint(imported)):
             imported.name, imported.cutoff = preset
-        if len(game.players) == 2:
-            from .planning.inspection import inspect_opening
-
-            try:
-                inspect_opening(game, p, imported)
-                if imported.track and not preset and cutoff == 300:
-                    # The default can't extend past the last observed frame.
-                    end = int(imported.track.end / LOOPS)
-                    if 0 < end < cutoff and any(c.at < end for c in imported.visible):
-                        imported.cutoff = end
-            except (KeyError, ValueError, AttributeError, IndexError):
-                # Unsupported event variants must not break plain timing imports.
-                imported.track = None
+        try:
+            inspect_opening(game, p, imported)
+            if imported.track and not preset and cutoff == 300:
+                # The default can't extend past the last observed frame.
+                end = int(imported.track.end / LOOPS)
+                if 0 < end < cutoff and any(c.at < end for c in imported.visible):
+                    imported.cutoff = end
+        except (KeyError, ValueError, AttributeError, IndexError):
+            # Unsupported event variants must not break plain timing imports.
+            imported.track = None
     if not result:
         raise ValueError("No Terran player with recorded construction starts.")
     return result

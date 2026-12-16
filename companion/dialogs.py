@@ -1,10 +1,8 @@
 import math
 import re
-from functools import partial
-from threading import Thread
 from time import perf_counter as monotonic
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -13,14 +11,12 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDoubleSpinBox,
-    QFileDialog,
     QFormLayout,
     QHeaderView,
     QKeySequenceEdit,
     QLineEdit,
     QListWidget,
     QMessageBox,
-    QPlainTextEdit,
     QSpinBox,
     QStackedWidget,
     QTableWidget,
@@ -29,7 +25,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import imports
 from .geometry import TEXT_SIZES, WindowGeometry, text_size
 from .getting_started import GuideSettings
 from .icon_settings import IconSettings
@@ -52,172 +47,6 @@ from .timeline import CC_ACCENT, strip_factor
 from .transforms import GAME_IMAGE, clamp, fit, read_view, write_view
 from .version import VERSION
 from .widgets import Preview, box, button, card, combo, desktop_style, label, row
-
-
-class RowEditor(QPlainTextEdit):
-    def canInsertFromMimeData(self, source):
-        return source.hasHtml() or super().canInsertFromMimeData(source)
-
-    def insertFromMimeData(self, source):
-        if source.hasHtml():
-            try:
-                rows = imports.copied_table(source.html())
-            except ValueError as exc:
-                self.window().error.setText(str(exc))
-                return
-            if rows:
-                self.insertPlainText(rows)
-                return
-        super().insertFromMimeData(source)
-
-
-class ImportDialog(QDialog):
-    finished_job = Signal(int, object, str)
-
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setWindowTitle("Import opening")
-        self.setAcceptDrops(True)
-        self.resize(610, 448)
-        self.generation = 0
-        self.tabs = QTabWidget()
-        self.tabs.currentChanged.connect(self.invalidate)
-        self.finished_job.connect(self.done_job)
-        self.finished.connect(self.invalidate)
-        self.error = label("", "warn", True)
-        self.submit = button("Review opening", self.start, "primary")
-        self.url = QLineEdit()
-        self.url.setPlaceholderText("https://lotv.spawningtool.com/build/50999/")
-        self.file = QLineEdit()
-        self.file.setReadOnly(True)
-        self.file.setPlaceholderText("Drop a .SC2Replay here")
-        self.text = RowEditor()
-        self.text.setPlaceholderText(
-            "14    0:17    Supply Depot\n15    0:39    Barracks\n19    1:26    Reaper, Orbital Command"
-        )
-        for index, title in enumerate(["Spawning Tool", "Local replay", "Paste rows"]):
-            page = QWidget()
-            col = box(page, 20, 14)
-            if index == 0:
-                col.addWidget(label("Paste a public build or match link", "head"))
-                col.addWidget(self.url)
-                col.addWidget(
-                    label(
-                        "Copied the table instead? Use Paste rows. Only timed actions are imported.",
-                        "hint",
-                        True,
-                    )
-                )
-                col.addStretch()
-                self.directory = label("https://lotv.spawningtool.com/build/", "good")
-                self.directory.setTextInteractionFlags(
-                    Qt.TextSelectableByMouse | Qt.TextSelectableByKeyboard
-                )
-                col.addWidget(label("Browse Spawning Tool", "small"))
-                self.copy_url = button("Copy URL", self.copy_directory)
-                col.addLayout(row(self.directory, None, self.copy_url))
-            elif index == 1:
-                col.addWidget(label("Drop a replay anywhere in this window", "head"))
-                col.addLayout(row(self.file, button("Browse…", self.browse)))
-                col.addWidget(
-                    label(
-                        "Recommended for practice. Use the original tournament replay. "
-                        "Gold targets appear only for reviewed openings.\n\n"
-                        "Parsed on this computer. No upload. Legacy of the Void · Faster · Terran",
-                        "hint",
-                        True,
-                    )
-                )
-                col.addStretch()
-            else:
-                col.addWidget(label("Copy the rows with timestamps from Spawning Tool.", "hint"))
-                col.addWidget(self.text)
-            self.tabs.addTab(page, title)
-        self.tabs.setCurrentIndex(1)
-        self.url.returnPressed.connect(lambda: self.start() if self.submit.isEnabled() else None)
-        self.url.textChanged.connect(self.invalidate)
-        self.file.textChanged.connect(self.invalidate)
-        self.text.textChanged.connect(self.invalidate)
-        outer = box(self, 22, 14)
-        outer.addWidget(label("Import an opening", "title"))
-        outer.addWidget(self.tabs)
-        outer.addWidget(self.error)
-        outer.addLayout(row(None, button("Cancel", self.reject, "flat"), self.submit))
-
-    def copy_directory(self):
-        QApplication.clipboard().setText(self.directory.text())
-        self.copy_url.setText("Copied")
-        QTimer.singleShot(1500, self.copy_url, lambda: self.copy_url.setText("Copy URL"))
-
-    def invalidate(self, *args):
-        self.generation += 1
-        self.submit.setEnabled(True)
-        self.error.clear()
-        self.submit.setText("Review opening")
-
-    def browse(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Select a replay", "", "SC2 replay (*.SC2Replay)"
-        )
-        if path:
-            self.file.setText(path)
-
-    def dragEnterEvent(self, e):
-        if e.mimeData().hasUrls() and e.mimeData().urls()[0].toLocalFile().lower().endswith(
-            ".sc2replay"
-        ):
-            e.acceptProposedAction()
-
-    def dropEvent(self, e):
-        self.tabs.setCurrentIndex(1)
-        self.file.setText(e.mimeData().urls()[0].toLocalFile())
-        e.acceptProposedAction()
-
-    def start(self):
-        self.invalidate()
-        job = self.generation
-        fn, arg = [
-            (imports.fetch, self.url.text()),
-            (partial(imports.replay_path, folder=self.parent().service.folder), self.file.text()),
-            (imports.paste, self.text.toPlainText()),
-        ][self.tabs.currentIndex()]
-        if not arg.strip():
-            self.error.setText(
-                [
-                    "Paste a public Spawning Tool build or match link.",
-                    "Drop a replay here or choose Browse.",
-                    "Paste rows with timestamps, e.g. 14  0:17  Supply Depot.",
-                ][self.tabs.currentIndex()]
-            )
-            return
-        self.submit.setEnabled(False)
-        self.submit.setText("Reading…")
-
-        def run():
-            result = []
-            error = ""
-            try:
-                result = fn(arg)
-            except ValueError as exc:
-                error = str(exc).splitlines()[0][:200]
-            except Exception:  # noqa: BLE001 - keep failed external parsers isolated from Qt
-                error = "Could not read the source. Check the file or try pasting timed rows."
-            try:
-                self.finished_job.emit(job, result, error)
-            except RuntimeError:
-                pass
-
-        Thread(target=run, daemon=True).start()
-
-    def done_job(self, job, result, error):
-        if job != self.generation:
-            return
-        self.invalidate()
-        if error:
-            self.error.setText(error)
-            return
-        self.choices = result
-        self.accept()
 
 
 class CueEditor(QDialog):
@@ -292,6 +121,8 @@ class CueEditor(QDialog):
 class Review(QDialog):
     def __init__(self, parent, choices, key=None):
         super().__init__(parent)
+        self.select_saved = True
+        self.saved_key = None
         self.host = parent
         self.service = parent.service
         self.setWindowTitle("Review opening")
@@ -662,7 +493,9 @@ class Review(QDialog):
                     suffix = f" (copy {number})"
                 b.name = stem + suffix
         try:
-            self.service.save(b, key, expected=expected)
+            self.saved_key = self.service.save(
+                b, key, expected=expected, select_saved=self.select_saved or activate
+            )
         except (ValueError, KeyError) as exc:
             self.alert.setText(str(exc))
             return

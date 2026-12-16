@@ -29,6 +29,7 @@ REVIEW[GAME5_HASH, 1] = ("ByuN · 2-1-1 vs Dark", "16 Marines + 2 Medivacs", "Ti
 # also keeps later production and tech, up to 7:30 or the end of the game.
 FOCUS = round(300 * FPS)
 LABELS = {
+    "GHOSTALTERNATE": "Ghost",
     "VIKINGFIGHTER": "Viking",
     "HELLIONTANK": "Hellbat",
     "LURKERMP": "Lurker",
@@ -62,6 +63,25 @@ def search_terms(query):
     if len(words) > 1:
         words = [word for word in words if word not in {"vs", "vs.", "·"}]
     return tuple(dict.fromkeys(words))
+
+
+def versus(query):
+    """Names immediately around 'vs' are participants, even when a name is a unit term."""
+    hit = re.search(r"([^\s·]+)\s+vs\.?\s+([^\s·]+)", query.casefold())
+    return hit.groups() if hit else ()
+
+
+def matches_players(card, names):
+    if not names:
+        return True
+    participants = (card.player, card.opponent, *card.aliases)
+    a, b = names
+    return any(
+        a in left.casefold() and b in right.casefold()
+        for i, left in enumerate(participants)
+        for j, right in enumerate(participants)
+        if i != j
+    )
 
 
 def reviewed_side(build):

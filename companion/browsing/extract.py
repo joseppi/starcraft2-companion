@@ -2,7 +2,6 @@
 
 from bisect import bisect_left
 from collections import Counter, defaultdict
-from copy import copy
 from dataclasses import dataclass, field
 
 from ..discovery import EVENTS
@@ -49,14 +48,6 @@ class Ineligible(ValueError):
 
 
 def verified_players(game):
-    # sc2reader recognizes the singular Russian label but can leave the plural
-    # untranslated. Never infer the race from a lobby choice or an account.
-    if any(p.play_race == "Зерги" for p in game.players):
-        game = copy(game)
-        game.players = [copy(p) for p in game.players]
-        for player in game.players:
-            if player.play_race == "Зерги":
-                player.play_race = "Zerg"
     if any(type(p.pid) is not int or not 1 <= p.pid <= 16 for p in game.players):
         raise Ineligible("Invalid participant")
     try:

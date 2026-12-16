@@ -31,7 +31,7 @@ TANK_NAME = REPLAY_DEFAULTS[TANK_DROP][0]
 FIRST_MATCH = {
     "find": (
         f"Find {TANK_NAME}",
-        "In Discovery, select the build and choose Add to Library.",
+        "Open the practice catalog in Discover. Choose Add and select build.",
     ),
     "default": (
         f"Use {TANK_NAME}",
@@ -58,16 +58,16 @@ FIRST_MATCH = {
 EXPLORE = {
     "discover": (
         "Explore a tournament",
-        "Preview a tournament build in Discovery.",
+        "In Discover, preview a tournament replay or either opening.",
     ),
     "save": (
-        "Add another build to Library",
-        "In Discovery, choose another opening and use Add to Library.",
+        "Save another opening",
+        "In Discover → Openings, choose a player and select Save opening.",
     ),
     "practice": ("Start and reset practice", "Start manual practice, then reset the clock."),
     "drill": (
         "Finish a Recall exercise",
-        "In Library or Discovery, choose Recall and finish the order. Any score counts.",
+        "In Library → Practice builds, choose Recall and finish the order. Any score counts.",
     ),
 }
 GOALS = FIRST_MATCH | EXPLORE
@@ -707,7 +707,7 @@ class GettingStarted(QWidget):
         hint = (
             FIRST_MATCH["default"][1]
             if available
-            else f"Add {TANK_NAME} to Library from Discovery first."
+            else f"Add {TANK_NAME} from the Discover practice catalog first."
         )
         self.rows["default"][0].setToolTip(hint)
         shortcut.setToolTip(hint)

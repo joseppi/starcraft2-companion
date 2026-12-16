@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import zlib
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 
@@ -43,6 +44,17 @@ def schema(db):
         id TEXT PRIMARY KEY, race TEXT NOT NULL, card TEXT NOT NULL, steps BLOB NOT NULL)""")
 
 
+def library_evidence(db):
+    """Revisit locations once, retaining the indexed pairs and all saved edits."""
+    db.execute("""CREATE TABLE replay_sources(
+        origin TEXT NOT NULL, path TEXT NOT NULL, pack TEXT NOT NULL,
+        slot INTEGER NOT NULL, PRIMARY KEY(origin,path))""")
+    db.execute("DELETE FROM inputs")
+    db.execute("""CREATE TABLE opening_evidence(
+        id TEXT PRIMARY KEY REFERENCES saved ON DELETE CASCADE,
+        history BLOB NOT NULL)""")
+
+
 @dataclass(frozen=True)
 class Page:
     rows: list[Card]
@@ -56,7 +68,7 @@ class BrowseStore:
         folder = home / "discover"
         folder.mkdir(parents=True, exist_ok=True)
         self.path = folder / "races.sqlite"
-        migrate(self.path, (schema,), home / "backups")
+        migrate(self.path, (schema, library_evidence), home / "backups")
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
 
@@ -72,7 +84,7 @@ class BrowseStore:
             games = dict(db.execute("SELECT origin,event FROM games WHERE revision=?", (revision,)))
         return files, games
 
-    def publish(self, records, revision, stamp=None):
+    def publish(self, records, revision, stamp=None, *, sources=(), completed=()):
         """One short transaction, outside file I/O and decoding. Never expose half a mirror."""
         with self.connect() as db:
             for origin, event, reason, pair in records:
@@ -82,6 +94,8 @@ class BrowseStore:
                     raise ValueError("Both replay participants are required.")
                 if not reason and pair[0].card.matchup[::-1] != pair[1].card.matchup:
                     raise ValueError("Inconsistent matchups for this replay.")
+                if not reason and pair[0].card.team == pair[1].card.team:
+                    raise ValueError("Both players must be opponents.")
                 db.execute(
                     "INSERT OR REPLACE INTO games VALUES(?,?,?,?)",
                     (origin, event, reason, revision),
@@ -113,8 +127,21 @@ class BrowseStore:
                             ),
                         ),
                     )
+            db.executemany("INSERT OR REPLACE INTO replay_sources VALUES(?,?,?,?)", sources)
             if stamp:
                 db.execute("INSERT OR IGNORE INTO inputs VALUES(?)", (stamp,))
+            db.executemany("INSERT OR IGNORE INTO inputs VALUES(?)", ((s,) for s in completed))
+
+    def verified_origins(self):
+        """Only complete games can qualify independently stored practice recordings."""
+        with self.connect() as db:
+            return {
+                row[0]
+                for row in db.execute(
+                    """SELECT origin FROM sides JOIN games USING(origin)
+                   WHERE reason='' GROUP BY origin HAVING count(*)=2"""
+                )
+            }
 
     def counts(self):
         with self.connect() as db:
@@ -229,8 +256,60 @@ class BrowseStore:
                 )
             ]
 
-    def save(self, key):
+    def summaries(self):
+        """One small row per side, without steps, sources or full-match data."""
         with self.connect() as db:
+            rows = db.execute(
+                """SELECT card,search FROM sides JOIN games USING(origin)
+                   WHERE coalesce(reason,'')='' ORDER BY origin, json_extract(card,'$.pid')"""
+            )
+            return [(Card.model_validate_json(card), search) for card, search in rows]
+
+    def pair(self, origin):
+        with self.connect() as db:
+            rows = db.execute(
+                """SELECT card,steps FROM sides JOIN timings USING(id) JOIN games USING(origin)
+                   WHERE origin=? AND coalesce(reason,'')='' ORDER BY json_extract(card,'$.pid')""",
+                (origin,),
+            )
+            pair = tuple(
+                Recording(card=Card.model_validate_json(card), steps=TIMINGS.validate_json(steps))
+                for card, steps in rows
+            )
+        if len(pair) != 2 or any(r.card.origin != origin for r in pair):
+            raise ValueError("The original pair of openings isn't available.")
+        return pair
+
+    def evidence(self, key):
+        with self.connect() as db:
+            row = db.execute("SELECT history FROM opening_evidence WHERE id=?", (key,)).fetchone()
+        if row:
+            from ..replay_timeline import PlayerTimeline
+
+            try:
+                timeline = PlayerTimeline.from_dict(json.loads(zlib.decompress(row[0])))
+            except (TypeError, KeyError, IndexError, zlib.error, ValueError) as exc:
+                raise ValueError("This saved opening's unit history is unreadable.") from exc
+            if timeline.id != key:
+                raise ValueError("Unit history belongs to another opening.")
+            return timeline
+
+    def save(self, key, *, timeline=None, recording=None):
+        """Save exactly one side, preserving any previous rename and favorite."""
+        if timeline is not None:
+            if timeline.id != key:
+                raise ValueError("Unit history belongs to another opening.")
+            history = zlib.compress(json.dumps(timeline.to_dict(), separators=(",", ":")).encode())
+        with self.connect() as db:
+            if recording is not None:
+                # The archived original may outlive its independent Discovery index.
+                card = recording.card
+                if card.id != key:
+                    raise ValueError("The player does not match the selected opening.")
+                db.execute(
+                    "INSERT OR IGNORE INTO saved VALUES(?,?,?,?)",
+                    (key, card.race, card.model_dump_json(), TIMINGS.dump_json(recording.steps)),
+                )
             db.execute(
                 """INSERT OR IGNORE INTO saved
                 SELECT id,race,card,steps FROM sides JOIN timings USING(id) WHERE id=?""",
@@ -238,6 +317,8 @@ class BrowseStore:
             )
             if not db.execute("SELECT 1 FROM saved WHERE id=?", (key,)).fetchone():
                 raise ValueError("This opening is no longer available.")
+            if timeline is not None:
+                db.execute("INSERT OR REPLACE INTO opening_evidence VALUES(?,?)", (key, history))
 
     def edit(self, key, *, name=None, favorite=None):
         with self.connect() as db:

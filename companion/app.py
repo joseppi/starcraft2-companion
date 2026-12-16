@@ -21,11 +21,11 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QKeySequenceEdit, QMessageBox
 
 from .api import Server, install_token
-from .dialogs import ImportDialog, Preferences, Review
+from .dialogs import Preferences, Review
 from .loading_preview import LoadingPreview
 from .maps import ALL_MAPS, DEFAULT
 from .migrations import preflight
-from .model import BYUN, Build, stamp
+from .model import Build, stamp
 from .replay_store import CATALOG_MIGRATIONS, ReplayStore
 from .service import LIBRARY_MIGRATIONS, Service
 from .session import Poller
@@ -78,8 +78,6 @@ def unsaved(dialog):
             )
         except ValueError:
             return True
-    if isinstance(dialog, ImportDialog):
-        return bool(dialog.url.text() or dialog.file.text() or dialog.text.toPlainText())
     return dialog is not None
 
 
@@ -143,6 +141,12 @@ class ReloadShortcut(QObject):
             view = "discover"
         elif self.window.play_tab.isChecked():
             view = "play"
+        for page in self.window.collections.values():
+            if page.isVisible():
+                view = ("saved-" if page.saved else "discover-") + (
+                    "replays" if page.replays else "openings"
+                )
+                break
         if isinstance(dialog, Review) and dialog.key is not None:
             view = "review"
         ms = getattr(dialog, "preview", self.window.preview).slider.value()
@@ -168,6 +172,8 @@ def resume(window, view, ms):
         window.show_maps()
     elif view == "discover":
         window.show_discover()
+    elif view in {"discover-replays", "discover-openings", "saved-replays", "saved-openings"}:
+        window.show_tickets(view.startswith("saved-"), replays=view.endswith("-replays"))
     elif view == "play":
         window.show_play()
     else:
@@ -240,8 +246,20 @@ def smoke_overlay_timing(window, reference, output):
         hud.reset()
 
 
+def wait_for_tickets(app, page):
+    """Wait for offscreen results, including the debounced first selection, before capture."""
+    deadline = time.monotonic() + 10
+    while not page.ready or page.jobs.tasks or page.debounce.isActive():
+        app.processEvents()
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Replay tickets did not finish loading.")
+        time.sleep(0.01)
+    app.processEvents()
+
+
 def smoke(app, window, api, token, output):
     output.mkdir(exist_ok=True, parents=True)
+    window.scan_replays = False  # Never read a developer's replay collection during smoke.
     # Rendering the desktop can outlast the API's one-second keep-alive on Windows.
     with httpx.Client(
         base_url=f"http://127.0.0.1:{api.port}",
@@ -264,32 +282,16 @@ def smoke(app, window, api, token, output):
         reference = window.service.get(1)
         if os.getenv("SC2_SMOKE_ICONS") == "1":
             assert not window.pack.warning(reference), "Missing reference icons"
-        if os.getenv("SC2_SMOKE_LIVE") == "1":
-
-            def public_build(url):
-                response = client.post("/imports/spawning-tool", json={"url": url}, timeout=30)
-                (candidate,) = response.raise_for_status().json()
-                return Build.model_validate(candidate)
-
-            def signature(build):
-                return [(cue.at, cue.label, cue.supply) for cue in build.visible]
-
-            match = public_build(BYUN)
-            assert match.player == reference.player and signature(match) == signature(reference)
-            url = "https://lotv.spawningtool.com/build/50999/"
-            pig = public_build(url)
-            playable = public_build(url + "playable/")
-            assert pig.creator == "PiG" and len(pig.visible) == 18
-            assert signature(pig) == signature(playable) != signature(reference)
-        b = (
-            client.post("/imports/text", json={"text": "14 0:17 Supply Depot"})
-            .raise_for_status()
-            .json()[0]
-        )
-        key = client.post("/builds", json=b).raise_for_status().json()["id"]
-        client.delete(f"/builds/{key}").raise_for_status()
+        for retired in ("/imports/text", "/imports/spawning-tool"):
+            assert client.post(retired, json={}).status_code == 410
+        # The existing starter remains editable, but its sheet is not a new import.
+        assert client.post("/builds", json=reference.model_dump(mode="json")).status_code == 422
+        match = None
         if os.getenv("SC2_TEST_REPLAY"):
-            data = Path(os.environ["SC2_TEST_REPLAY"]).read_bytes()
+            from .browsing.match_data import import_file
+
+            source = Path(os.environ["SC2_TEST_REPLAY"])
+            data = source.read_bytes()
             r = client.post(
                 "/imports/replay",
                 content=data,
@@ -301,25 +303,11 @@ def smoke(app, window, api, token, output):
             assert replay.player == reference.player and replay.cutoff == 275
             assert [c.label for c in replay.visible] == [c.label for c in reference.visible]
             assert replay.visible[3].at == 1949 / 22.4
-        if app.platformName() == "offscreen":
-            # Qt offscreen owns a private clipboard; never touch the desktop clipboard.
-            dialog = ImportDialog(window)
-            dialog.tabs.setCurrentIndex(2)
-            app.clipboard().setText(
-                "19\t1:26\tReaper, Orbital Command\n21\u00a02:03 Marine, Supply Depot x2\tNote"
-            )
-            dialog.text.paste()
-            dialog.start()
-            deadline = time.monotonic() + 4
-            while not hasattr(dialog, "choices") and time.monotonic() < deadline:
-                app.processEvents()
-                time.sleep(0.01)
-            assert [c.structure for c in dialog.choices[0].visible] == [
-                "Orbital Command",
-                "Supply Depot",
-                "Supply Depot",
-            ]
-            dialog.deleteLater()
+            key = client.post("/builds", json=candidate).raise_for_status().json()["id"]
+            assert window.service.selected == window.service.active == 1
+            client.delete(f"/builds/{key}").raise_for_status()
+            match = import_file(window.browsing.store, source)
+            assert match.origin == replay.origin and len(match.pair) == 2
         window.tick()
         window.show()
         if dataset := os.getenv("SC2_SMOKE_DISCOVER"):
@@ -329,18 +317,14 @@ def smoke(app, window, api, token, output):
             folder.mkdir(exist_ok=True)
             for index in Path(dataset).glob("*.json"):
                 copyfile(index, folder / index.name)
-            window.discover_tab.click()
+            window.show_discover()
             app.processEvents()
             page = window.discover
             assert page.current and page.preview.production.alive
             assert window.grab().save(str(output / "discover.png"))
-            page.add.click()
-            app.processEvents()
-            assert window.library.isVisible() and window.service.active == 1
-            added = window.service.selected
-            assert added != 1 and window.service.get(added).track
-            window.service.delete(added)
-            window.tick()
+            # Legacy single-side JSON can still be inspected. It cannot certify a match.
+            assert len(window.service.builds) == 1 and not window.service.replays.cards()
+            window.show_library()
         # A reproducible full library view for the public screenshots, regardless of desktop size.
         window.resize(1280, 1000)
         app.processEvents()
@@ -401,13 +385,12 @@ def smoke(app, window, api, token, output):
         assert picker.grab().save(str(output / "picker.png"))
         picker.dismiss.click()
         preview_settings.reject()
-        window.library_tab.click()
+        window.show_library()
         assert window.activate.text() == "Using as default"
         window.preview.slider.setValue(123000)
         for widget, name in [
             (window, "library"),
             (Review(window, [window.service.get(1)], 1), "review"),
-            (ImportDialog(window), "import"),
             (Preferences(window), "settings"),
         ]:
             widget.show()
@@ -466,19 +449,24 @@ def smoke(app, window, api, token, output):
             window.control("auto")
             window.show()
             app.processEvents()
-            window.show_discover(find_tank=True)
-            page = window.discover
-            assert page.list.count() == 1 and page.current is None
-            page.list.setCurrentRow(0)
-            assert page.add.text() == "Add to Library" and "find" not in window.guide.done
-            page.add.click()
-            assert window.service.active == 1 and "find" in window.guide.done
-            assert window.guide.shortcuts["default"].isEnabled()
-            window.activate.click()
-            assert "default" in window.guide.done and maps.isVisible()
-            assert window.service.presets.entries(ALL_MAPS, DEFAULT) == [window.service.selected, 1]
-            app.processEvents()
-            maps.finish_transfer()
+            discover = window.show_tickets(False, replays=True, preview=match)
+            wait_for_tickets(app, discover)
+            assert discover.isVisible() and window.import_button.isVisible()
+            if match:
+                assert discover.details.item.key == match.origin
+                assert discover.details.comparison.isVisible()
+            else:
+                assert not discover.side.list.count() and discover.retry.isVisible()
+            assert window.grab().save(str(output / "import.png"))
+            if match:
+                discover.side.openings.click()
+                wait_for_tickets(app, discover)
+                assert discover.side.list.count() == 2 and discover.details.preview.isVisible()
+            saved = window.show_tickets(True, replays=True)
+            wait_for_tickets(app, saved)
+            assert saved.isVisible() and not window.service.replays.cards()
+            assert window.service.selected == window.service.active == 1
+            assert window.service.presets.entries(ALL_MAPS, DEFAULT) == [1]
             # Play loads lazily. The portable app excludes the private bot tooling.
             window.show_play()
             assert window.play.builtin.isChecked()

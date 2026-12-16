@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 )
 
 from companion.browsing.library import summary as card_summary
-from companion.browsing.openings import search_terms
+from companion.browsing.openings import matches_players, search_terms, versus
 from companion.maps_ui import MIME
 from companion.model import stamp
 from companion.planning.catalog import TAGS
@@ -188,7 +188,7 @@ class TicketCard(QStyledItemDelegate):
     def __init__(self, view):
         super().__init__(view)
         self.view = view
-        self.browser = shared.ticket_art.TicketDelegate(view) if shared.ticket_art else None
+        self.browser = shared.ticket_art.TicketDelegate(view)
 
     def sizeHint(self, option, index):
         if self.browser:
@@ -239,7 +239,7 @@ class Choices(QListView):
         self.rows = TicketRows(self)
         self.setModel(self.rows)
         self.setItemDelegate(TicketCard(self))
-        self.setUniformItemSizes(games or not shared.ticket_art)
+        self.setUniformItemSizes(games)
         self.setMouseTracking(True)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -518,6 +518,7 @@ class Tray(QWidget):
         self.list.entries = self.options if self.source.currentIndex() else self.saved
         self.filtered = []
         words = search_terms(self.search.text())
+        names = versus(self.search.text())
         for key, entry in self.list.entries.items():
             if not self.games:
                 if key == self.list.selected:
@@ -531,6 +532,16 @@ class Tray(QWidget):
                     continue
             if words:
                 sides = entry.sides if self.games else (entry,)
+                if names and all(s.card for s in sides):
+                    if self.games:
+                        names_in_game = [s.player.casefold() for s in sides]
+                        if not any(
+                            names[0] in a and names[1] in b
+                            for a, b in (names_in_game, names_in_game[::-1])
+                        ) and not matches_players(sides[0].card, names):
+                            continue
+                    elif not matches_players(entry.card, names):
+                        continue
                 haystack = " ".join(
                     " ".join(
                         (

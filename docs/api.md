@@ -4,16 +4,20 @@ A single embedded FastAPI/Uvicorn server binds to 127.0.0.1 on an ephemeral port
 
 | Method and path | Payload or result |
 | --- | --- |
-| POST /imports/spawning-tool | JSON `{"url":"…"}` |
-| POST /imports/text | JSON `{"text":"14 0:17 Supply Depot"}` |
-| POST /imports/replay | Local bytes as `application/octet-stream` |
-| GET /builds, POST /builds | List builds or save one reviewed import object |
-| GET, PATCH, DELETE /builds/{id} | Read, update fields or remove |
+| POST /imports/replay | Original local replay bytes as `application/octet-stream` |
+| GET /builds, POST /builds | List practice builds or save a verified replay candidate |
+| GET, PATCH, DELETE /builds/{id} | Read, edit or remove a practice build |
 | POST /builds/{id}/activate | Select and arm |
 | GET /session | Current clock, mode and visibility |
 | POST /session/control | JSON action `start`, `toggle`, `reset`, `visibility`, `auto` or `disarm` and optional build `id` for start |
 
-Import routes return a list of candidates and perform no writes. The desktop and API use the same locked service. The overlay renders directly from the monotonic clock and precomputed cue positions.
+`POST /imports/replay` accepts Faster Legacy of the Void 1v1 matches with two opposing players and exactly 12 verified starting workers each. It returns Terran practice candidates with recorded player IDs. The desktop can also show the opponent’s opening, including matches without Terran. The API can cache the replay and map digests. Previewing a replay leaves the practice library and active selection unchanged.
+
+Send one returned candidate to `POST /builds` during the same app session. You can change `name`, `favorite` and `cutoff` before saving. For cue edits, use `PATCH /builds/{id}` after saving. The server keeps fingerprints for the last 64 candidates in memory. An expired or altered candidate returns HTTP 422. Import the original again to refresh it.
+
+Saving through the API creates a practice build and leaves the current selection and Game Plan unchanged. Use **Save replay** in the desktop app to retain the original replay file. Previously saved builds, including old sheets, remain editable. PATCH preserves their source, replay digest, team, recorded history and planner data.
+
+`POST /imports/text` and `POST /imports/spawning-tool` are retired and return HTTP 410.
 
 In `GET /session`, `id` identifies the opening driving the current strip. A [map preset](practice.md#game-plan-and-match-selection) or a loading choice can change it for one match. `active` is the Library fallback when all applicable preset lists are empty. `selected` is the opening being previewed. Disabling automatic practice sets `active` to zero.
 

@@ -11,6 +11,7 @@ from time import monotonic
 from zipfile import BadZipFile, ZipFile
 
 from ..discovery import EVENTS, MAX_ARCHIVE, MAX_REPLAY
+from .archive import checked_original
 from .extract import Ineligible, read_openings, tracker_reader
 from .openings import EVENT_BY_ORIGIN, LOCAL
 
@@ -78,19 +79,80 @@ def file_stamp(path, stat):
     return sha256(repr(info).encode()).hexdigest()
 
 
+def entries(pack):
+    members = [e for e in pack.infolist() if e.filename.casefold().endswith(".sc2replay")]
+    if len(members) > 1000 or sum(e.file_size for e in members) > 500_000_000:
+        raise ValueError("Unexpected tournament archive size.")
+    return members
+
+
 def games(data, archive):
     if not archive:
         yield data
         return
     with ZipFile(BytesIO(data)) as pack:
-        entries = [e for e in pack.infolist() if e.filename.casefold().endswith(".sc2replay")]
-        if len(entries) > 1000 or sum(e.file_size for e in entries) > 500_000_000:
-            raise ValueError("Unexpected tournament archive size.")
-        for entry in entries:
-            if entry.file_size <= MAX_REPLAY:
-                yield pack.read(entry)
-            else:
-                yield None
+        for entry in entries(pack):
+            yield pack.read(entry) if entry.file_size <= MAX_REPLAY else None
+
+
+def read_source(path, origin, pack="", slot=0):
+    """Treat private index locations only as hints. Never trust a stamp as a checksum."""
+    if not path.is_absolute() or path.drive.startswith("\\\\") or path.is_symlink():
+        raise ValueError("Choose a local replay file.")
+    if not path.is_file():
+        raise ValueError("Replay source missing.")
+    size = path.stat().st_size
+    if size > (MAX_ARCHIVE if pack else MAX_REPLAY):
+        raise ValueError("Replay source too large.")
+    if not pack and path.suffix.casefold() != ".sc2replay" and path.name.lower() != origin:
+        raise ValueError("Choose a .SC2Replay file.")
+    with path.open("rb") as stream:
+        data = stream.read(size + 1)
+    if len(data) != size:
+        raise ValueError("Replay source changed while reading.")
+    if pack:
+        if (
+            not any(e.archive and pack in e.files.values() for e in EVENTS.values())
+            or sha256(data).hexdigest() != pack
+        ):
+            raise ValueError("Unverified tournament file.")
+        with ZipFile(BytesIO(data)) as archive:
+            members = entries(archive)
+            if not 0 <= slot < len(members) or members[slot].file_size > MAX_REPLAY:
+                raise ValueError("This replay is not in the tournament file.")
+            # Use the member ordinal, never its potentially ambiguous or unsafe name.
+            data = archive.read(members[slot])
+    return checked_original(data, origin)
+
+
+def original(store, origin, *, path=None) -> bytes:
+    """Resolve one game offline, or verify an explicitly chosen replacement."""
+    if path is not None:
+        return read_source(Path(path).absolute(), origin)
+    with store.connect() as db:
+        hints = db.execute(
+            """SELECT path,pack,slot FROM replay_sources WHERE origin=?
+               ORDER BY pack != '', rowid DESC""",
+            (origin,),
+        ).fetchall()
+    for location, pack, slot in hints:
+        try:
+            return read_source(Path(location), origin, pack, slot)
+        except (OSError, BadZipFile, EOFError, ValueError, RuntimeError, TypeError):
+            continue
+    raise ValueError("Replay source unavailable or changed. Locate the original .SC2Replay.")
+
+
+def source_hint(origin, path):
+    """Recheck a dropped file before publishing its location alongside the two sides."""
+    path = Path(path).absolute()
+    read_source(path, origin)
+    return origin, str(path), "", 0
+
+
+def remember(store, origin, path):
+    """Relink a previously published file without saving either opening or any bytes."""
+    store.publish((), REVISION, sources=[source_hint(origin, path)])
 
 
 def scan(store, home, *, project=None, progress=lambda count: None, cancelled=lambda: False):
@@ -102,8 +164,25 @@ def scan(store, home, *, project=None, progress=lambda count: None, cancelled=la
     stamps, known = store.indexed(REVISION)
     reader = None
     pending = []
-    archives = set()
+    sources = []
+    completed = []
+    archives = {}
     last = monotonic()
+    notified = 0
+
+    def publish():
+        nonlocal last, notified
+        # A transaction per loose file can make a scan of a large local collection
+        # disk-bound. Commit source hints and their completed stamps together.
+        store.publish(pending, REVISION, sources=sources, completed=completed)
+        pending.clear()
+        sources.clear()
+        completed.clear()
+        if notified != report.added:
+            progress(report.added)
+            notified = report.added
+        last = monotonic()
+
     for path in inputs(home, project, report):
         if cancelled():
             report.cancelled = True
@@ -138,11 +217,16 @@ def scan(store, home, *, project=None, progress=lambda count: None, cancelled=la
             if event == LOCAL and not raw_replay:
                 report.skipped["Unverified tournament file"] += 1
                 continue
+            location = str(path.absolute())
             if archive and digest in archives:
                 report.duplicates += 1
-                store.publish((), REVISION, stamp)
+                sources.extend((key, location, digest, i) for key, i in archives[digest])
+                completed.append(stamp)
+                if len(sources) >= 128:
+                    publish()
                 continue
-            for raw in games(data, archive):
+            members = []
+            for slot, raw in enumerate(games(data, archive)):
                 if cancelled():
                     report.cancelled = True
                     break
@@ -150,6 +234,9 @@ def scan(store, home, *, project=None, progress=lambda count: None, cancelled=la
                     report.skipped["Oversized replay"] += 1
                     continue
                 origin = sha256(raw).hexdigest() if archive else digest
+                sources.append((origin, location, digest if archive else "", slot))
+                if archive:
+                    members.append((origin, slot))
                 source = EVENT_BY_ORIGIN.get(origin, LOCAL) if event == LOCAL else event
                 if origin in known:
                     report.duplicates += 1
@@ -172,20 +259,18 @@ def scan(store, home, *, project=None, progress=lambda count: None, cancelled=la
                         report.added += len(pair)
                 known[origin] = source
                 pending.append((origin, source, reason, pair))
-                if len(pending) >= 24 or monotonic() - last > 1:
-                    store.publish(pending, REVISION)
-                    pending.clear()
-                    progress(report.added)
-                    last = monotonic()
+                if archive and (len(pending) >= 24 or monotonic() - last > 1):
+                    publish()
         except (OSError, BadZipFile, EOFError, ValueError, RuntimeError):
             report.skipped["Unreadable file"] += 1
             continue
-        store.publish(pending, REVISION, None if report.cancelled else stamp)
-        if archive:
-            archives.add(digest)
-        pending.clear()
         if report.cancelled:
             break
-    if pending:
-        store.publish(pending, REVISION)
+        completed.append(stamp)
+        if archive:
+            archives[digest] = members
+        if len(pending) >= 24 or len(completed) >= 96 or monotonic() - last > 1:
+            publish()
+    if pending or sources or completed:
+        publish()
     return report

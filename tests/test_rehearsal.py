@@ -1,12 +1,10 @@
-from threading import Event
-
 import pytest
 from PySide6.QtCore import QLockFile, QPoint, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 
 from companion.app import activate_existing, icon_folder, instance_name
-from companion.dialogs import ImportDialog, Review
+from companion.dialogs import Review
 from companion.imports import paste
 from companion.model import Settings, seed
 from companion.session import Clock
@@ -268,28 +266,15 @@ def test_reconnect_pause_and_stall():
     assert c.elapsed(5011.25) == 1
 
 
-def test_worker_cancel_and_empty(studio, app, monkeypatch):
-    dialog = ImportDialog(studio)
-    assert dialog.tabs.currentIndex() == 1
-    dialog.start()
-    assert "replay" in dialog.error.text()
-    dialog.tabs.setCurrentIndex(0)
-    dialog.start()
-    assert "link" in dialog.error.text()
-    entered = Event()
-    release = Event()
+def test_relink_rejects_an_unrelated_file_before_changing_the_index(studio, tmp_path):
+    from companion.browsing.match_data import import_file
 
-    def slow(url):
-        entered.set()
-        release.wait(1)
-        return [seed()]
-
-    monkeypatch.setattr("companion.imports.fetch", slow)
-    dialog.show()
-    dialog.url.setText("https://lotv.spawningtool.com/23543/")
-    dialog.start()
-    assert entered.wait(1)
-    dialog.reject()
-    release.set()
-    QTest.qWait(100)
-    assert not hasattr(dialog, "choices")
+    store = studio.browsing.store
+    path = tmp_path / "wrong.SC2Replay"
+    path.write_bytes(b"MPQ unrelated")
+    with pytest.raises(ValueError, match="different replay"):
+        import_file(store, path, expected="a" * 64)
+    with pytest.raises(ValueError, match="SC2Replay"):
+        import_file(store, path.with_suffix(".html"))
+    assert not store.counts() and not studio.service.replays.cards()
+    assert studio.service.active == studio.service.selected == 1

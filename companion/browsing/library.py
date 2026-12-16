@@ -422,9 +422,7 @@ class Browser(QObject):
             raise ValueError("Choose an opening from this race.")
         self.prioritize_ui()
         existing = self.existing(item)
-        if isinstance(existing, int):
-            if self.window.service.selected != existing:
-                self.window.service.choose(existing)
+        if isinstance(existing, int) and existing == self.window.service.selected:
             self.reference = ""
         else:
             self.store.save(item.id)

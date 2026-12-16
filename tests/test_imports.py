@@ -1,9 +1,8 @@
 from types import SimpleNamespace
 
-import httpx
 import pytest
 
-from companion.imports import copied_table, events, fetch, parse_page, paste, replay
+from companion.imports import copied_table, events, parse_page, paste, replay, replay_builds
 from companion.model import BYUN, DensityError, layout, precise, seed
 
 
@@ -154,42 +153,29 @@ def test_table_isolation():
     )
 
 
-@pytest.mark.parametrize("host", ["lotv.", "www.", ""])
-@pytest.mark.parametrize("path", ["/23543/", "/build/50999", "/build/50999/playable/"])
-def test_valid_urls(host, path):
-    transport = httpx.MockTransport(
-        lambda req: httpx.Response(
-            200,
-            text='<table id="playable-build-order"><tr><td>15</td><td>0:40</td><td>Barracks</td></tr></table>',
-        )
-    )
-    assert fetch("https://" + host + "spawningtool.com" + path, transport)[0].visible[0].at == 40
+@pytest.mark.parametrize("workers", [(12, 8), (8, 12), (11, 12), (12, 13), (12, 0)])
+def test_practice_replay_requires_both_starting_economies(workers):
+    from test_browsing import game
+
+    from companion.browsing.extract import Ineligible
+
+    with pytest.raises(Ineligible):
+        replay_builds(game(workers=workers), b"MPQ synthetic")
 
 
-@pytest.mark.parametrize(
-    "bad",
-    [
-        "http://spawningtool.com/44/",
-        "https://spawningtool.com.evil.com/12/",
-        "https://spawningtool.com@localhost/7/",
-        "https://lotv.spawningtool.com/1/?url=a",
-        "https://spawningtool.com/build/2/../9",
-        "file:///tmp/x",
-    ],
-)
-def test_url_and_redirect(bad):
-    calls = []
+def test_practice_replay_rejects_duplicate_tags_or_teammates():
+    from test_browsing import game
 
-    def handler(request):
-        calls.append(request)
-        return httpx.Response(302, headers={"Location": bad})
+    from companion.browsing.extract import Ineligible
 
-    with pytest.raises(ValueError):
-        fetch(bad, httpx.MockTransport(handler))
-    assert not calls
-    with pytest.raises(ValueError):
-        fetch(BYUN, httpx.MockTransport(handler))
-    assert len(calls) == 1
+    replay = game()
+    replay.tracker_events[0].unit_id = replay.tracker_events[-1].unit_id
+    with pytest.raises(Ineligible):
+        replay_builds(replay, b"MPQ synthetic")
+    replay = game()
+    replay.players[0].team_id = replay.players[1].team_id
+    with pytest.raises(Ineligible):
+        replay_builds(replay, b"MPQ synthetic")
 
 
 def event(name, frame, unit_id=1, **kw):
@@ -298,15 +284,7 @@ def test_seed():
     assert b.cutoff == 275 and b.player == "ByuN"
 
 
-def test_url_fragment_and_mixed_actions():
-    def reply(req):
-        assert str(req.url) == "https://lotv.spawningtool.com/build/123/"
-        return httpx.Response(200, text=table(1, "A", "Terran", "SCV, Supply Depot"))
-
-    b = fetch(" HTTPS://LOTV.SPAWNINGTOOL.COM/build/123/#build-order ", httpx.MockTransport(reply))[
-        0
-    ]
-    assert b.origin == "https://lotv.spawningtool.com/build/123/"
+def test_legacy_mixed_actions():
     b = paste(
         "1:00 Depot    note, Barracks\n1:04 Caduceus Reactor\n1:07 Surveillance Station\n2:00 Marine ×2; Factory_Tech-Lab + 2x Barracks"
     )[0]

@@ -1,23 +1,26 @@
-"""A scrubber for recorded starts, confirmed completions and cumulative production."""
+"""Shared opening detail for Discover, Library and the read-only Play preview."""
 
 from bisect import bisect_right
 
-from PySide6.QtCore import QRect, QSignalBlocker, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QPainter
+from PySide6.QtCore import QSignalBlocker, QSize, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QFrame,
     QHeaderView,
-    QSlider,
+    QSizePolicy,
+    QStackedWidget,
     QTableWidget,
     QTableWidgetItem,
     QWidget,
 )
 
-from ..model import precise, stamp
-from ..opponents.tracker import FPS
+from ..planning.reference import GAME5_DROP, GAME5_HASH
 from ..sidebar import OpeningTitle, PreviewSplit
 from ..widgets import box, button, label, row
-from .openings import FOCUS
+from .benchmarks import benchmark
+from .opening_axis import Track, clock, opening_steps, time_text
+from .opening_history import OpeningHistory, Roster
 
 LANES = (("Build", "#82c3ff"), ("Tech", "#d8adff"), ("Units", "#6ce0c7"))
 
@@ -28,10 +31,6 @@ def lane(step):
     if step.action in {"Morph", "Upgrade"}:
         return 1
     return 0
-
-
-def clock(frame):
-    return stamp(frame / FPS)
 
 
 def description(step):
@@ -48,102 +47,25 @@ def timing(step):
     return "Linked" if step.action == "Attach" else "Done"
 
 
-class Track(QSlider):
-    """Slider values are game loops, including when several events share a frame."""
-
-    def __init__(self):
-        super().__init__(Qt.Horizontal)
-        self.setAccessibleName("Opening timeline in game loops")
-        self.setMinimumHeight(98)
-        self.setMaximumHeight(110)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setMouseTracking(True)
-        self.setSingleStep(round(FPS))
-        self.setPageStep(round(15 * FPS))
-        self.steps = ()
-        self.start = 54
-        self.setRange(0, 0)
-
-    def x_at(self, frame):
-        return self.start + round((self.width() - self.start - 21) * frame / max(1, self.maximum()))
-
-    def frame(self, x):
-        pos = (x - self.start) / max(1, self.width() - self.start - 21)
-        return round(max(0, min(1, pos)) * self.maximum())
-
-    def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            self.setFocus()
-            self.setValue(self.frame(event.position().x()))
-            event.accept()
-
-    def mouseMoveEvent(self, event):
-        frame = self.frame(event.position().x())
-        if event.buttons() & Qt.LeftButton:
-            self.setValue(frame)
-            return
-        y = int(event.position().y() / 23)
-        nearby = [
-            s
-            for s in self.steps
-            if lane(s) == y and abs(self.x_at(s.frame) - event.position().x()) < 6
-        ]
-        self.setToolTip(
-            "\n".join(f"{precise(s.frame / FPS)}  {description(s)}" for s in nearby) or clock(frame)
+def context(recording):
+    card = recording.card
+    if card.origin == GAME5_HASH and card.pid == 1:
+        return (
+            f"Depart  {time_text(GAME5_DROP.depart)}   ·   Unload  {time_text(GAME5_DROP.unload)}"
         )
+    if card.origin == GAME5_HASH and card.pid == 2:
+        hatches = [s for s in recording.steps if s.name == "Hatchery" and s.action == "Build"]
+        if len(hatches) >= 2 and hatches[1].ready:
+            return f"Third Hatchery ready  {time_text(hatches[1].ready)}"
+    return ""
 
-    def paintEvent(self, event):
-        with QPainter(self) as p:
-            font = QFont(self.font())
-            font.setPixelSize(12)
-            p.setFont(font)
-            for i, (name, color) in enumerate(LANES):
-                p.setPen(QColor(color))
-                p.drawText(QRect(0, i * 23, 50, 23), Qt.AlignVCenter | Qt.AlignLeft, name)
-                p.fillRect(
-                    self.start,
-                    5 + i * 23,
-                    self.x_at(self.maximum()) - self.start,
-                    15,
-                    QColor("#0c1724"),
-                )
-            if not self.maximum():
-                return
-            ends = self.x_at(self.maximum())
-            every = 60 if ends - self.start > self.maximum() / FPS * 0.9 else 120
-            if self.maximum() < 90 * FPS:
-                every = 15
-            for at in range(0, self.maximum(), round(every * FPS)):
-                x = self.x_at(at)
-                if ends - x < 43:
-                    continue
-                p.setPen(QColor("#304256"))
-                p.drawLine(x, 2, x, 70)
-                p.setPen(QColor("#99aec4"))
-                p.drawText(QRect(x - 23, 72, 46, 19), Qt.AlignCenter, clock(at))
-            p.setPen(QColor("#99aec4"))
-            p.drawText(QRect(ends - 21, 72, 42, 19), Qt.AlignCenter, clock(self.maximum()))
-            for step in self.steps:
-                i = lane(step)
-                x = self.x_at(step.frame)
-                y = 23 * i + 5
-                color = QColor(LANES[i][1])
-                if step.frame > self.value():
-                    color.setAlpha(133)
-                if step.ready:
-                    width = self.x_at(min(step.ready, self.maximum())) - x
-                    shade = QColor(color)
-                    shade.setAlpha(55)
-                    p.fillRect(x, y + 5, width, 5, shade)
-                p.fillRect(x - 1, y, 3, 15, color)
-            x = self.x_at(self.value())
-            p.fillRect(x - 1, 0, 2, 70, QColor("#f8fcff"))
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor("#f8fcff"))
-            p.drawEllipse(x - 4, 0, 8, 8)
-            if self.hasFocus():
-                p.fillRect(self.start, 94, ends - self.start, 2, QColor("#69e3cb"))
+
+def goal_text(goal):
+    if goal.label in {"Ready", "Group orders"}:
+        force = " + ".join(f"{n} {name}{'s' if n != 1 else ''}" for name, n in goal.counts)
+        return f"{force}   ·   {goal.caption}"
+    force = "   ".join(f"{name} ×{n}" for name, n in goal.counts)
+    return f"{force}   ·   {goal.caption}" if force else goal.caption
 
 
 class Table(QTableWidget):
@@ -165,7 +87,7 @@ class Table(QTableWidget):
         self.setIconSize(QSize(29, 29))
         self.setShowGrid(False)
         self.setAlternatingRowColors(True)
-        self.setMinimumSize(125, 110)
+        self.setMinimumSize(125, 80)
         self.setStyleSheet("""
             QTableWidget {background:#121d2b;alternate-background-color:#152334;selection-background-color:#204743;selection-color:#edfff9;}
             QTableWidget::item {border:0;padding:2px 4px;}
@@ -200,13 +122,14 @@ class ReplayPreview(QWidget):
     def __init__(self, folder, view):
         super().__init__()
         self.recording = None
+        self.timeline = None
         self.art = None
         self.steps = []
         self.show_precision = False
         self.completions = {}
         self.track = Track()
         self.cursor = label("0:00", "clock")
-        self.position = OpeningTitle("hint")
+        self.position = label("", "hint")
         self.units = button(
             "Unit events", self.fill, tip="Include individual army completions in the build order"
         )
@@ -218,7 +141,7 @@ class ReplayPreview(QWidget):
             "≈ marks a nearby supply sample. Missing values are left blank."
         )
         self.order.horizontalHeaderItem(3).setToolTip(
-            "Construction finish or landing. For a morph, research or unit, Time is the completion."
+            "Confirmed completion or landing. Done means only the completion was recorded."
         )
         self.production.horizontalHeaderItem(0).setToolTip(
             "Cumulative production through the cursor, including units later lost or morphed."
@@ -229,57 +152,183 @@ class ReplayPreview(QWidget):
         self.production.horizontalHeaderItem(3).setToolTip(
             "Select this time to go to the last completion up to the cursor."
         )
+        self.production.setColumnHidden(3, True)
         self.split = PreviewSplit(folder, "race-" + view, (62, 38), Qt.Horizontal)
         self.split.addWidget(self.order)
         self.split.addWidget(self.production)
-        layout = box(self, gap=5)
-        head = row(label("TIMELINE", "small"), self.cursor, self.position, self.units)
-        head.setStretch(2, 1)
-        layout.addLayout(head)
-        layout.addWidget(self.track)
-        layout.addWidget(self.split, 1)
+        self.production.hide()
+
+        self.axis_title = label("Opening timeline", "head")
+        self.axis_title.setMinimumWidth(1)
+        self.cursor.setStyleSheet("color:#84eed8;")
+        self.context = OpeningTitle("hint")
+        self.target = button("", lambda: self.track.setValue(self.goal.frame))
+        self.target.setMinimumWidth(65)
+        self.target.setEnabled(False)
+        head = row(self.axis_title, self.cursor, self.position, self.context, self.target)
+        head.setStretch(3, 1)
+        top = QFrame()
+        top.setObjectName("card")
+        inside = box(top, pad=9, gap=5)
+        inside.addLayout(head)
+        inside.addWidget(self.track, 1)
+        top.setMaximumHeight(254)
+
+        self.stack = QStackedWidget()
+        self.tabs = QFrame()
+        self.tabs.setObjectName("card")
+        self.production_tab = button("Production", lambda: self.stack.setCurrentIndex(0))
+        self.order_tab = button("Build order", lambda: self.stack.setCurrentIndex(1))
+        choices = box(self.tabs, pad=6, gap=2, h=True)
+        for tab in (self.production_tab, self.order_tab):
+            tab.setAutoExclusive(True)
+            tab.setCheckable(True)
+            tab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            tab.setStyleSheet("""
+                QPushButton {padding:4px 3px; background:transparent; color:#b5cbe0; border-color:transparent;}
+                QPushButton:checked {color:#8bf1dc; background:#1b403f; border-color:#356262;}
+                QPushButton:hover, QPushButton:focus {border-color:#72b6ba;}
+            """)
+            tab.setMaximumHeight(44)
+            choices.addWidget(tab, 1)
+        self.production_tab.setChecked(True)
+
+        self.roster = Roster()
+        self.stock_label = label("Units alive")
+        self.stock_label.setStyleSheet("font-weight:600;")
+        self.stock_time = label("", "good")
+        self.stock_time.setStyleSheet("font-family:'Consolas';")
+        self.stock = QFrame()
+        self.stock.setObjectName("previewSection")
+        inside = box(self.stock, pad=4, gap=8, h=True)
+        names = box(gap=1)
+        names.addStretch()
+        names.addWidget(self.stock_label)
+        names.addWidget(self.stock_time)
+        names.addStretch()
+        inside.addSpacing(3)
+        inside.addLayout(names)
+        inside.addWidget(self.roster, 1)
+        self.middle = row(self.tabs, self.stock)
+        self.middle.setStretch(0, 3)
+        self.middle.setStretch(1, 1)
+
+        self.history = OpeningHistory()
+        self.expand = button("Expand bases", self.history.toggle_bases, "flat")
+        self.expand.setStyleSheet("color:#68e4ce; padding:3px 5px;")
+        self.history.bases_changed.connect(
+            lambda expanded: self.expand.setText("Collapse bases" if expanded else "Expand bases")
+        )
+        self.history.picked.connect(self.track.setValue)
+        self.reason = OpeningTitle("hint")
+        panel = QFrame()
+        panel.setObjectName("previewSection")
+        inside = box(panel, pad=8, gap=6)
+        heading = row(label("Production history", "head"), self.reason, self.expand)
+        heading.setStretch(1, 1)
+        inside.addLayout(heading)
+        inside.addWidget(self.history, 1)
+        self.stack.addWidget(panel)
+
         self.foot = OpeningTitle("hint")
-        layout.addWidget(self.foot)
+        self.totals = button(
+            "Unit totals", tip="Show totals with first and latest completion times"
+        )
+        self.totals.setCheckable(True)
+        self.totals.setStyleSheet("padding:4px 9px;")
+        self.totals.toggled.connect(self.production.setVisible)
+        self.totals.toggled.connect(self.split.fit)
+        details = QFrame()
+        details.setObjectName("previewSection")
+        inside = box(details, pad=7, gap=5)
+        inside.addWidget(self.split, 1)
+        bottom = row(self.foot, self.units, self.totals)
+        bottom.setStretch(0, 1)
+        inside.addLayout(bottom)
+        self.stack.addWidget(details)
+        layout = box(self, gap=10)
+        layout.addWidget(top, 1)
+        layout.addLayout(self.middle)
+        layout.addWidget(self.stack, 1)
         self.track.valueChanged.connect(self.seek)
         self.order.currentCellChanged.connect(self.choose_step)
         self.production.cellClicked.connect(self.choose_unit)
         self.production.cellActivated.connect(self.choose_unit)
 
-    def load(self, recording, art):
-        if (
+    def load(self, recording, art, timeline=None):
+        card = recording.card
+        same = (
             self.recording
-            and recording.card.id == self.recording.card.id
-            and recording.steps == self.recording.steps
-        ):
-            # A rename or favorite changes only the card. Preserve the cursor,
-            # selected row and scroll position while updating its metadata.
-            self.recording = recording
-            if self.art is not art:
-                self.art = art
-                position = self.order.verticalScrollBar().value()
-                self.fill()
-                self.order.verticalScrollBar().setValue(position)
-            return
+            and self.recording.card.id == card.id
+            and self.recording.card.end == card.end
+            and self.recording.steps == recording.steps
+        )
+        if timeline and (timeline.id != card.id or timeline.end < card.end):
+            timeline = None
+        if same and timeline is None:
+            timeline = self.timeline
         self.recording = recording
-        self.art = art
+        if same and self.art is art and self.timeline is timeline:
+            return
+        position = self.order.verticalScrollBar().value() if same else 0
+        self.art, self.timeline = art, timeline
+        self.goal = benchmark(recording)
+        self.target.setEnabled(bool(card.end))
+        self.cursor.setMinimumWidth(self.cursor.fontMetrics().horizontalAdvance("0:00.00"))
+        self.position.setText("/ " + clock(card.end))
+        self.context.setText(context(recording))
+        self.context.setToolTip(self.context.text())
+        self.context.setStyleSheet("color:#ffa99e;" if card.race == "Zerg" else "color:#89cbff;")
+        self.target.setStyleSheet(
+            "padding:4px 9px; color:#ffc0ba; background:#422630; border-color:#823945;"
+            if card.race == "Zerg"
+            else "padding:4px 9px; color:#ffd377; background:#392e1e; border-color:#6a5632;"
+        )
+        self.stock_label.setText("Units alive" if timeline else "Produced")
+        self.stock_label.setToolTip(
+            "Living units at the cursor. Red marks recent losses to the opponent."
+            if timeline
+            else "Only completed units are available. Survivor counts require replay history."
+        )
+        self.roster.setAccessibleName(self.stock_label.text())
         self.completions = {}
-        for s in recording.steps:
-            if s.action == "Unit":
-                self.completions.setdefault(s.name, []).extend([s.frame] * s.count)
+        self.last_counts = None
+        for step in recording.steps:
+            if step.action in {"Unit", "Overlord"}:
+                self.completions.setdefault(step.name, []).extend(
+                    [step.ready or step.frame] * step.count
+                )
+        for times in self.completions.values():
+            times.sort()
+        self.events = opening_steps(recording)
+        if not same:
+            self.production_tab.click()
+            if self.history.expanded:
+                self.history.toggle_bases()
+        self.history.load(recording, art, timeline)
         with QSignalBlocker(self.track):
-            self.track.steps = recording.steps
-            self.track.setRange(0, recording.card.end)
-            self.track.setValue(min(FOCUS, recording.card.end))
-            self.track.setEnabled(bool(recording.card.end))
-            self.track.update()
-        self.fill(scroll=False)
+            self.track.setRange(0, card.end)
+            self.track.setEnabled(bool(card.end))
+            if not same:
+                self.track.setValue(self.goal.frame)
+            self.track.load(
+                self.events,
+                art,
+                self.goal.frame,
+                timeline.losses if timeline else (),
+                reviewed_orders=(card.origin, card.pid) == (GAME5_HASH, 2),
+            )
+        self.fill(scroll=bool(same))
+        self.order.verticalScrollBar().setValue(position)
 
     def fill(self, *, scroll=True):
         if not self.recording:
             return
         table = self.order
         self.steps = [
-            s for s in self.recording.steps if self.units.isChecked() or s.action != "Unit"
+            s
+            for s in self.events
+            if self.units.isChecked() or s.action != "Unit" or s.name == "Queen"
         ]
         seconds = {(clock(s.frame), s.name) for s in self.steps}
         self.show_precision = self.units.isChecked() or len(seconds) < len(self.steps)
@@ -287,9 +336,9 @@ class ReplayPreview(QWidget):
             table.clearContents()
             table.setRowCount(len(self.steps))
             for i, s in enumerate(self.steps):
-                detail = f"{precise(s.frame / FPS)}  {description(s)}"
+                detail = f"{time_text(s.frame)}  {description(s)}"
                 if s.ready:
-                    detail += f"\n{'Lands' if s.action == 'Relocate' else 'Ready'} at {precise(s.ready / FPS)}"
+                    detail += f"\n{'Lands' if s.action == 'Relocate' else 'Ready'} at {time_text(s.ready)}"
                 else:
                     detail += (
                         "\nRecorded completion"
@@ -299,9 +348,9 @@ class ReplayPreview(QWidget):
                 supply = ""
                 if s.supply is not None:
                     supply = ("≈" if s.sample != s.frame else "") + f"{s.supply:g}"
-                    detail += f"\nSupply {s.supply:g} sampled at {precise(s.sample / FPS)}"
+                    detail += f"\nSupply {s.supply:g} sampled at {time_text(s.sample)}"
                 # Completions a few loops apart can otherwise look like duplicates.
-                time = precise(s.frame / FPS) if self.show_precision else clock(s.frame)
+                time = time_text(s.frame) if self.show_precision else clock(s.frame)
                 table.cell(i, 0, time, tip=detail, color=LANES[lane(s)][1])
                 table.cell(i, 1, supply, tip=detail, color="#a6bad1")
                 table.cell(i, 2, description(s), icon=self.art.icon(s.name), tip=detail)
@@ -321,14 +370,21 @@ class ReplayPreview(QWidget):
     def seek(self, frame, *, scroll=True):
         if not self.recording:
             return
-        self.cursor.setText(clock(frame))
-        self.cursor.setToolTip(f"{precise(frame / FPS)}  ·  loop {frame}")
-        counts = self.recording.production(frame)
-        n = sum(counts.values())
-        self.position.setText(
-            f"of {clock(self.recording.card.end)}   ·   {n} {'unit' if n == 1 else 'units'} produced"
-        )
-        self.position.setToolTip(self.position.text())
+        value = time_text(frame)
+        self.cursor.setText(value if "." in value else value + ".00")
+        self.stock_time.setText(self.cursor.text())
+        self.cursor.setToolTip(f"{time_text(frame)}  ·  loop {frame}")
+        counts = {
+            name: n for name, times in self.completions.items() if (n := bisect_right(times, frame))
+        }
+        if self.timeline:
+            units = tuple((u.kind, u.count, u.lost) for u in self.timeline.at(frame).units)
+        else:
+            units = tuple((name, n, 0) for name, n in counts.items())
+        self.roster.show_units(self.art, units)
+        self.history.seek(frame, units)
+        self.expand.setVisible(self.history.bases > 0)
+        self.history_caption()
         current = bisect_right(self.steps, frame, key=lambda s: s.frame) - 1
         selected = self.order.currentRow()
         if 0 <= selected < len(self.steps) and self.steps[selected].frame == frame:
@@ -343,32 +399,74 @@ class ReplayPreview(QWidget):
                 self.order.clearSelection()
                 self.order.setCurrentCell(-1, -1)
                 self.order.scrollToTop()
+        if self.last_counts == counts:
+            return
+        self.last_counts = counts
         self.production.setRowCount(len(counts))
         for i, (name, n) in enumerate(counts.items()):
             times = self.completions[name]
             marks = sorted({1, 2, 4, 8, 12, 16, 24, 32, n})
-            milestones = "\n".join(
-                f"{k}  ·  {precise(times[k - 1] / FPS)}" for k in marks if k <= n
-            )
-            tip = f"{n} {name} produced by {clock(frame)}\n{milestones}"
+            milestones = "\n".join(f"{k}  ·  {time_text(times[k - 1])}" for k in marks if k <= n)
+            tip = f"{n} {name} completed\n{milestones}"
             self.production.cell(i, 0, name, icon=self.art.icon(name), tip=tip)
             self.production.cell(i, 1, str(n), color="#69e3cb", tip=tip)
             self.production.cell(i, 2, clock(times[0]), color="#b2c4db", tip=tip)
             self.production.cell(
                 i, 3, clock(times[n - 1]) if n > 1 else "—", color="#b2c4db", tip=tip
             )
-        self.foot.setText(
-            "≈ Sampled supply    ·    Counts include lost and morphed units."
-            if self.recording.steps
-            else "No opening events were recorded in this game."
-        )
-        self.foot.setToolTip(self.foot.text())
+
+    def history_caption(self):
+        full = self.history.explanation()
+        text = full
+        if self.width() < 660:
+            if not self.history.evidence:
+                text = "Grouped by unit · No producer IDs"
+            elif self.history.frame > self.history.through:
+                text = f"Grouped after {clock(self.history.through)}"
+            else:
+                text = self.history.evidence
+        self.reason.setText(text)
+        self.reason.setToolTip(full)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit()
 
     def fit(self):
+        compact = self.width() < 660
+        self.axis_title.setText("Timeline" if compact else "Opening timeline")
+        self.axis_title.setVisible(self.width() >= 405)
+        self.position.setVisible(self.width() >= 475)
+        tab_size = max(self.production_tab.sizeHint().width(), self.order_tab.sizeHint().width())
+        self.tabs.setMaximumWidth(min(303, max(tab_size * 2 + 20, 188, round(self.width() * 0.34))))
+        height = 62 if self.height() < 560 else 72
+        self.stock.setFixedHeight(height)
+        self.tabs.setFixedHeight(height)
+        if self.recording:
+            self.target.setText(self.goal.caption)
+            full = goal_text(self.goal)
+            available = (
+                self.width()
+                - 70
+                - sum(
+                    w.sizeHint().width()
+                    for w in (self.axis_title, self.cursor, self.position)
+                    if not w.isHidden()
+                )
+            )
+            if self.target.fontMetrics().horizontalAdvance(full) + 35 < available:
+                self.target.setText(full)
+            self.target.setToolTip(f"{full}\n{self.goal.hint}\nClick to jump to this time.")
+            self.context.setVisible(
+                self.context.fontMetrics().horizontalAdvance(self.context.text())
+                < available - self.target.sizeHint().width()
+            )
+            self.history_caption()
+            note = "≈ Sampled supply    ·    Done marks a recorded completion."
+            if not self.recording.steps:
+                note = "No opening events were recorded in this game."
+            self.foot.setText(note.split("    ·")[0] if compact else note)
+            self.foot.setToolTip(note)
         metrics = self.order.fontMetrics()
         for table, column, text in (
             (self.order, 0, "0:00.00" if self.show_precision else "0:00"),

@@ -21,6 +21,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .browsing.icons import BrowseArt
+from .browsing.library import ERRORS
+from .browsing.plan_card import PlanCard, PlanItem
 from .maps import ALL_MAPS, DEFAULT, GROUPS, LADDER_MAPS
 from .model import MATCHES, stamp
 from .planning.catalog import TAGS, opening
@@ -57,6 +60,7 @@ class PresetList(OpeningList):
         super().__init__()
         self.page = page
         self.group = group
+        self.setItemDelegate(PlanCard(self))
         self.setAccessibleName(group or "Library backlog")
         self.setMinimumSize(125, 92)
         self.setDragEnabled(True)
@@ -205,6 +209,8 @@ class Maps(QWidget):
         self.totals = {}
         self.wide = None
         self.info = {}
+        self.records = {}
+        self.focus_key = self.focus_group = None
         root = box(self, gap=10)
         self.arena = combo([ALL_MAPS, *LADDER_MAPS])
         self.arena.setAccessibleName("Map to configure")
@@ -219,9 +225,10 @@ class Maps(QWidget):
         self.animation.setEasingCurve(QEasingCurve.OutCubic)
         self.animation.finished.connect(self.finish_transfer)
         self.action = button("Enable automatic practice", self.toggle_auto, "primary")
-        root.addLayout(row(label("MAP", "small"), self.arena, None, self.action))
         self.hint = OpeningTitle("hint")
-        root.addWidget(self.hint)
+        toolbar = row(label("MAP", "small"), self.arena, self.hint, self.action)
+        toolbar.setStretch(2, 1)
+        root.addLayout(toolbar)
         self.panel = QGridLayout()
         self.panel.setContentsMargins(0, 0, 0, 0)
         self.panel.setSpacing(10)
@@ -261,9 +268,17 @@ class Maps(QWidget):
         self.arrange()
         self.fallback = OpeningTitle("good")
         self.key = label("", "hint")
-        footer = row(self.fallback, self.key)
+        self.footer, details = card(8, 3)
+        self.target = OpeningTitle("hint")
+        self.target.setStyleSheet("color:#ffca70;")
+        self.open = button("Open in Library", self.open_focused)
+        information = box(gap=1)
+        information.addWidget(self.fallback)
+        information.addWidget(self.target)
+        footer = row(information, self.key, self.open)
         footer.setStretch(0, 1)
-        root.addLayout(footer)
+        details.addLayout(footer)
+        root.addWidget(self.footer)
         self.refresh()
 
     def resizeEvent(self, event):
@@ -290,6 +305,7 @@ class Maps(QWidget):
     def change_map(self, arena):
         self.memory.setValue("maps/arena", arena)
         self.fill_groups()
+        self.highlight(None)
 
     def refresh(self):
         s = self.service
@@ -315,8 +331,22 @@ class Maps(QWidget):
             )
             self.fallback.setText(base)
             self.fallback.setToolTip(base)
+        saved = {}
+        browser = self.host.browsing
+        if (browser.folder / "discover/races.sqlite").is_file():
+            try:
+                saved = {c.id: c for c in browser.store.library("Terran")}
+            except ERRORS:
+                pass
+        self.art = BrowseArt(
+            self.host.pack, "Terran", browser.installed if self.host.pack.folder else None
+        )
+        self.records = {
+            k: PlanItem.from_build(k, b, self.info[k], saved) for k, b in self.builds.items()
+        }
         self.fill_backlog()
         self.fill_groups()
+        self.highlight(self.focus_key, self.focus_group)
 
     def fill_backlog(self, *_):
         keys = []
@@ -353,7 +383,7 @@ class Maps(QWidget):
         cfg = self.service.presets
         arena = self.arena.currentText()
         if arena == ALL_MAPS:
-            text = "Drag builds into a list. SC2 player races select the matchup. Empty or unknown matchups use Default."
+            text = "Drag openings to reorder. The first is used for that matchup. Empty lists use Default."
         else:
             text = "Choose this map manually during loading. Empty lists use All maps."
         self.hint.setText(text)
@@ -422,6 +452,10 @@ class Maps(QWidget):
             view.scrollToItem(view.currentItem())
 
     def open_details(self, key):
+        record = self.records.get(key)
+        if record and record.origin:
+            self.host.show_tickets(True, replays=False, key=record.origin)
+            return
         try:
             self.service.choose(key)
         except KeyError:
@@ -432,6 +466,38 @@ class Maps(QWidget):
         self.host.tick()
         if self.host.list.currentItem():
             self.host.list.scrollToItem(self.host.list.currentItem())
+
+    def highlight(self, key, group=None):
+        self.focus_key, self.focus_group = key, group
+        record = self.records.get(key)
+        self.target.setVisible(bool(record))
+        self.open.setVisible(bool(record))
+        self.key.setVisible(not record and self.width() > 970)
+        if not record:
+            self.fallback.setText(self.fallback.toolTip())
+            return
+        build = self.builds[key]
+        entries = self.service.presets.entries(self.arena.currentText(), group) if group else []
+        choice = "First choice" if entries and entries[0] == key else "Opening"
+        self.fallback.setText(
+            f"{build.name}    ·    {choice} for {group or build.matchup}    ·    {self.arena.currentText()}"
+        )
+        self.target.setText("    ·    ".join(filter(None, (build.map_name, record.target))))
+        self.target.setToolTip(self.target.text())
+        for where in ("", group):
+            if where not in self.lists:
+                continue
+            view = self.lists[where]
+            row = next(
+                (i for i in range(view.count()) if view.item(i).data(Qt.UserRole) == key), -1
+            )
+            if row >= 0:
+                view.setCurrentRow(row)
+                view.scrollToItem(view.item(row))
+
+    def open_focused(self):
+        if self.focus_key in self.builds:
+            self.open_details(self.focus_key)
 
     def toggle_auto(self):
         if self.service.active:

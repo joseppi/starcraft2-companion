@@ -116,9 +116,9 @@ def test_first_launch_distinguishes_selected_and_armed(app, tmp_path):
         assert window.activate.text() == "Use this Build Order"
         window.activate.click()
         assert service.active == 2 and window.maps_tab.isChecked()
-        window.library_tab.click()
+        window.show_library()
         assert window.activate.text() == "Using as default"
-        window.discover_tab.click()
+        window.show_discover()
         app.processEvents()
         assert window.discover.event_picker.currentData() is None
         assert window.discover.rows and not window.discover.fetch.isVisible()

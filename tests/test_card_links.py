@@ -229,7 +229,7 @@ def test_discover_and_library_share_links_and_edits_without_opening_a_browser(ap
         app.processEvents()
         lib_links = window.list.currentItem().data(OpeningCard.links)
         assert {link.platform for link in lib_links} == {"SC2Links", "YouTube", "Twitch"}
-        window.discover_tab.click()
+        window.show_discover()
         app.processEvents()
         page = window.discover
         page.compatible.setChecked(False)

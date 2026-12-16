@@ -6,7 +6,6 @@ from PySide6.QtCore import QSignalBlocker, Qt, QTime, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QButtonGroup,
-    QDialog,
     QFrame,
     QPushButton,
     QSizePolicy,
@@ -15,7 +14,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from companion.browsing.library import SavedPanel
 from companion.map_depot import LADDER
 from companion.model import stamp
 from companion.opponents.tracker import FPS
@@ -371,7 +369,7 @@ class ReplaySide(QFrame):
         set_badge(self.tag, side.tag)
         self.title.setText(side.title)
         self.player.setText(side.player)
-        if shared.benchmarks and side.card:
+        if side.card:
             point = shared.benchmarks.benchmark(side.card, replay=True)
             side = replace(side, army=point.counts, counted_at=point.frame)
             self.production.setText(point.caption)
@@ -394,40 +392,6 @@ class ReplaySide(QFrame):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.layout().setSpacing(2 if self.height() < 310 else 5)
-
-
-class LibraryReplay(QDialog):
-    """Open the two exact records in Library's existing, read-only preview."""
-
-    def __init__(self, window, game, human, art):
-        super().__init__(window.library)
-        self.setAttribute(Qt.WA_DeleteOnClose)
-        self.setWindowTitle(f"Library · {game.title}")
-        self.resize(min(980, window.width() - 48), min(710, window.height() - 68))
-        self.game = game
-        self.art = art
-        self.reference = SavedPanel(window.browsing)
-        self.reference.favorite.hide()
-        self.reference.options.hide()
-        self.players = [button(s.player.replace("&", "&&")) for s in game.sides]
-        self.back = button("Back to Play", self.accept, "primary")
-        self.accepted.connect(window.show_play)
-        body = box(self, 16, 10)
-        body.addLayout(row(label("Library", "head"), segmented(*self.players), None, self.back))
-        body.addWidget(self.reference, 1)
-        for i, player in enumerate(self.players):
-            player.clicked.connect(lambda checked, index=i: self.show_side(index))
-            if game.sides[i].pid == human.pid:
-                player.setChecked(True)
-                self.show_side(i)
-
-    def show_side(self, index):
-        side = self.game.sides[index]
-        preview = self.reference.preview
-        frame = preview.track.value() if preview.recording else None
-        self.reference.load(side.recording, self.art.races[side.race])
-        if frame is not None:
-            preview.track.setValue(frame)
 
 
 class ReplayPane(QWidget):
@@ -483,7 +447,7 @@ class ReplayPane(QWidget):
         self.list.select(game.origin if game else None)
         if not game:
             return
-        self.library.setEnabled(saved or all(side.recording for side in game.sides))
+        self.library.setEnabled(saved or all(side.card or side.recording for side in game.sides))
         self.heading.setText(game.title)
         self.heading.setToolTip(game.title)
         first = game.sides[0]

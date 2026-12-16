@@ -4,7 +4,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 
 from companion.app import ReloadShortcut, reload_command, resume, unsaved
-from companion.dialogs import ImportDialog, Review
+from companion.dialogs import Review
 from companion.window import Window
 
 
@@ -50,9 +50,23 @@ def test_reload_target(tmp_path):
         reload_command(exe, True)
 
 
-@pytest.mark.parametrize("view", ["library", "review", "maps", "discover", "play"])
+@pytest.mark.parametrize(
+    "view",
+    [
+        "library",
+        "review",
+        "maps",
+        "discover",
+        "play",
+        "discover-replays",
+        "discover-openings",
+        "saved-replays",
+        "saved-openings",
+    ],
+)
 def test_reload_during_preview(app, service, view, monkeypatch):
     window = Window(service, False)
+    window.scan_replays = False
     window.show()
     shortcut = ReloadShortcut(window)
     app.installEventFilter(shortcut)
@@ -97,9 +111,10 @@ def test_cancel_reload_keeps_edits(app, service, monkeypatch):
 
     monkeypatch.setattr(QMessageBox, "question", cancel)
     try:
-        for dialog in (Review(window, [service.get(1)], 1), ImportDialog(window)):
-            assert not unsaved(dialog)
-            field = dialog.name if isinstance(dialog, Review) else dialog.url
+        for key in (1, None):
+            dialog = Review(window, [service.get(1)], key)
+            assert unsaved(dialog) == (key is None)
+            field = dialog.name
             field.setText("Unsaved")
             dialog.setModal(True)
             dialog.show()

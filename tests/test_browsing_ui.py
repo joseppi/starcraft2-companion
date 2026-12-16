@@ -129,7 +129,7 @@ def test_discovery_and_library_restore_independent_race_state(app, service, stor
         w.filter.setCurrentText("TvT")
         w.search.setText("edited Terran")
         w.star.click()
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         wait_until(lambda: not d.browse.cancel)
         d.search.setText("River")
@@ -148,7 +148,7 @@ def test_discovery_and_library_restore_independent_race_state(app, service, stor
         d.sort.setCurrentText("Player")
         assert len(d.rows) == 2
         d.add.click()
-        w.discover_tab.click()
+        w.show_discover()
         d.list.setCurrentRow(1)
         protoss = d.current.id
         assert d.summary.text() == "PvZ   ·   Moon vs River   ·   Island"
@@ -169,7 +169,7 @@ def test_discovery_and_library_restore_independent_race_state(app, service, stor
         assert not w.star.isChecked() and not w.search.text()
         assert w.browsing.empty.isVisible() and not w.detail.isVisible()
         assert not any(b.isChecked() for b in w.tag_filters.values())
-        w.discover_tab.click()
+        w.show_discover()
         assert d.browse.active and d.matchup.itemText(1) == "ZvZ"
         d.strategy.setCurrentText("Eco")
         d.search.setText("Moon")
@@ -187,7 +187,7 @@ def test_discovery_and_library_restore_independent_race_state(app, service, stor
             assert w.browsing.race == "Zerg"
             assert w.browsing.reference == zerg and w.search.text() == "Hatchery"
             assert not w.star.isChecked() and w.tag_filters["Eco"].isChecked()
-            w.discover_tab.click()
+            w.show_discover()
             d = w.discover
             wait_until(lambda: not d.browse.cancel)
             assert d.current.id == zerg and d.strategy.currentText() == "Eco"
@@ -206,7 +206,7 @@ def test_discovery_and_library_restore_independent_race_state(app, service, stor
             assert w.detail.isVisible() and w.import_button.isVisible()
             assert w.search.text() == "edited Terran" and w.filter.currentText() == "TvT"
             assert w.star.isChecked() and w.list.currentItem().data(Qt.UserRole) == selected
-            w.discover_tab.click()
+            w.show_discover()
             assert d.current.id == terran and d.search.text() == "River"
             assert d.matchup.currentText() == "TvT" and d.strategy.currentIndex() == 0
             assert practice_state(again) == before
@@ -218,7 +218,7 @@ def test_reference_edit_duplicate_remove_and_timeline(app, service, store, monke
     before = practice_state(service)
     with opened(app, service) as w:
         click_race(w.sidebar, "Protoss")
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         wait_until(lambda: not d.browse.cancel)
         d.matchup.setCurrentText("PvP")
@@ -274,12 +274,12 @@ def test_reference_edit_duplicate_remove_and_timeline(app, service, store, monke
         panel.options.click()
         assert panel.title.text() == "My mirror" and view.track.value() == 1100
         assert w.list.currentItem().data(OpeningCard.details)[0] == "River vs Moon · Island"
-        w.discover_tab.click()
+        w.show_discover()
         d.add.click()
         assert w.list.count() == 1 and w.list.currentItem().data(Qt.UserRole) == chosen
         assert store.load(chosen, saved=True).card.name == "My mirror"
         assert panel.favorite.text() == "★"
-        w.discover_tab.click()
+        w.show_discover()
         d.list.setCurrentRow(0)
         d.add.click()
         assert w.list.count() == 2 and w.browsing.selected != chosen
@@ -306,7 +306,7 @@ def test_terran_mirror_reference_is_separate_from_existing_opposite_team(app, se
     key = service.save(replay)
     before = practice_state(service)
     with opened(app, service) as w:
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         wait_until(lambda: not d.browse.cancel)
         assert d.current.team == 2 and w.browsing.existing(d.current) == key
@@ -348,7 +348,7 @@ def test_real_terran_replay_reference_takes_priority_over_seed_when_available(ap
     with opened(app, service) as w:
         w.search.setText("ByuN vs Dark · WCS 2016")
         assert w.list.count() == 2
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         wait_until(lambda: not d.browse.cancel)
         d.search.setText("WCS ByuN Dark")
@@ -356,7 +356,7 @@ def test_real_terran_replay_reference_takes_priority_over_seed_when_available(ap
         d.add.click()
         assert w.list.currentItem().data(Qt.UserRole) == saved and w.favorite.text() == "★"
         assert not store.library("Terran")
-        w.discover_tab.click()
+        w.show_discover()
         click_race(d.sidebar, "Zerg")
         d.search.setText("WCS ByuN Dark")
         assert d.current.id == dark.card.id and w.browsing.existing(d.current) is None
@@ -371,7 +371,7 @@ def test_real_terran_replay_reference_takes_priority_over_seed_when_available(ap
 def test_reset_video_filter_and_late_art_in_terran_discovery(app, service, store, tmp_path):
     with opened(app, service) as w:
         w.pack = Pack(str(tmp_path))
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         wait_until(lambda: not d.browse.cancel)
         d.browse.video.click()
@@ -407,7 +407,7 @@ def test_index_is_lazy_off_thread_cancellable_and_reusable(app, service, monkeyp
     (service.folder / "replays").mkdir()
     with opened(app, service) as w:
         assert not started.is_set()
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         wait_until(started.is_set)
         assert calls[0] != main
@@ -422,15 +422,15 @@ def test_index_is_lazy_off_thread_cancellable_and_reusable(app, service, monkeyp
         assert d.current.matchup == "PvZ" and d.search.text() == "moon"
         click_race(d.sidebar, "Zerg")
         assert d.current.matchup == "ZvP"
-        w.library_tab.click()
-        w.discover_tab.click()
+        w.show_library()
+        w.show_discover()
         assert len(calls) == 2 and main not in calls
 
 
 def test_search_player_pairs_as_displayed_in_both_views(app, service, store):
     with opened(app, service) as w:
         click_race(w.sidebar, "Protoss")
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         wait_until(lambda: not d.browse.cancel)
         d.search.setText("PvZ · Moon vs River · Island")
@@ -441,7 +441,7 @@ def test_search_player_pairs_as_displayed_in_both_views(app, service, store):
         w.search.setText("Moon vs Someone")
         assert w.list.currentRow() == -1
         click_race(w.sidebar, "Zerg")
-        w.discover_tab.click()
+        w.show_discover()
         d.search.setText("River vs Moon")
         assert len(d.rows) == 2 and d.current.player == "River"
         assert not store.page("Protoss", query="vs").matches
@@ -451,7 +451,7 @@ def test_index_growth_keeps_current_page_and_unlocks_more_pages(app, service, st
     store.publish([pair(i) for i in range(5, 102)], 1)
     with opened(app, service) as w:
         click_race(w.sidebar, "Protoss")
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         wait_until(lambda: not d.browse.cancel)
         assert d.total.text() == "101 / 101" and d.next_page.isEnabled()
@@ -489,7 +489,7 @@ def test_save_and_edit_while_new_results_are_arriving(app, service, monkeypatch)
     before = practice_state(service)
     with opened(app, service) as w:
         click_race(w.sidebar, "Protoss")
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         try:
             wait_until(lambda: d.current)
@@ -526,7 +526,7 @@ def test_scan_yields_to_practice_and_can_resume_or_stop(app, service, store, mon
 
     monkeypatch.setattr(discover, "scan", scan)
     with opened(app, service) as w:
-        w.discover_tab.click()
+        w.show_discover()
         worker = w.discover.browse
         for stop in (False, True):
             if stop:
@@ -565,7 +565,7 @@ def test_legacy_profile_first_browse_preserves_practice_data_and_sort(app, servi
     try:
         with opened(app, reopened) as w:
             assert w.browsing.terran and not (tmp_path / "discover/races.sqlite").exists()
-            w.discover_tab.click()
+            w.show_discover()
             d = w.discover
             assert not d.browse.active and d.sort.currentText() == "Patch" and not d.descending
             d.browse.store.publish([pair(8)], 1)
@@ -595,9 +595,9 @@ def test_corrupt_browse_cache_preserves_practice_library(app, service):
     before = practice_state(service)
     with opened(app, service) as w:
         assert w.browsing.empty.isVisible() and "Could not read" in w.browsing.message.text()
-        w.discover_tab.click()
+        w.show_discover()
         assert w.discover.blank.isVisible() and "Cannot read" in w.discover.blank.text()
-        w.library_tab.click()
+        w.show_library()
         click_race(w.sidebar, "Terran")
         assert w.detail.isVisible() and w.list.count() == 1
         assert practice_state(service) == before and file.read_bytes() == b"Invalid"
@@ -605,11 +605,11 @@ def test_corrupt_browse_cache_preserves_practice_library(app, service):
 
 def test_empty_profile_restart_and_guide_keep_their_own_scope(app, service):
     with opened(app, service) as w:
-        w.discover_tab.click()
+        w.show_discover()
         assert w.discover.event_picker.currentData() == "hsc28"
         assert not w.discover.browse.active
     with opened(app, service) as w:
-        w.discover_tab.click()
+        w.show_discover()
         d = w.discover
         assert d.fetch.isVisible() and not d.rows
         click_race(d.sidebar, "Zerg")

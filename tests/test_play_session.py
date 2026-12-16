@@ -108,6 +108,26 @@ def test_marked_end_is_not_the_troop_count_or_extraction_horizon():
     assert [s.frame for s in first.recording.steps] == [1077, 5074]
 
 
+def test_zero_duration_study_game_does_not_hide_the_other_play_choices(tmp_path):
+    store = BrowseStore(tmp_path)
+    game = example()
+    empty = "7" * 64
+    normal = tuple(s.recording for s in game.sides)
+    records = tuple(
+        Recording(card=s.card.model_copy(update={"origin": empty, "frames": 0, "end": 0}), steps=())
+        for s in game.sides
+    )
+    store.publish([(empty, "local", "", records), (game.origin, "local", "", normal)], 1)
+    store.save(records[0].card.id)
+    archive = replay_archive(game)
+    archive.cards.return_value.insert(0, tuple(r.card for r in records))
+    result = ReadOnlyTickets(store, archive=archive).read()
+    assert not result.issue and not result.saved
+    assert list(result.games) == list(result.saved_games) == [game.origin]
+    assert len(result.openings) == 2
+    assert len(store.summaries()) == 4
+
+
 def test_replay_needs_two_distinct_players_in_same_game():
     a, b = example().sides
     for other in (a, replace(b, origin="b" * 64), replace(b, arena="different")):
@@ -629,8 +649,12 @@ def test_legacy_replay_requires_independent_evidence_for_both_sides(service):
     assert not Roster().merged({1: legacy}, {}, old, {}, False)[0]
 
 
-def test_legacy_library_preview_without_saving_or_changing_roles(play, app, service, monkeypatch):
-    monkeypatch.setattr(play.host, "show_tickets", None, raising=False)
+def test_library_comparison_without_saving_or_changing_roles(play, app, service, monkeypatch):
+    from test_browsing import game
+
+    from companion.browsing.match_data import Match as Preview
+    from companion.replay_timeline import build_timelines
+
     browser = play.host.browsing
     initial = service.selected, service.active, service.revision, browser.reference, browser.race
     click_replay(play)
@@ -639,17 +663,27 @@ def test_legacy_library_preview_without_saving_or_changing_roles(play, app, serv
     play.duration_changed(179)
     finished(app, play)
     match = replace(play.state.replay)
+    play.roster.saved_games.clear()
+    service.replays.cards.return_value = []
+    data = game()
+    local = example()
+    view = Preview(
+        tuple(s.recording for s in local.sides),
+        build_timelines(data.tracker_events, origin=local.origin, players=(2, 5), end=data.frames),
+    )
+    monkeypatch.setattr(play.originals, "preview", lambda *_: view)
     play.replay.library.click()
-    app.processEvents()
-    dialog = play.host.findChild(screen.LibraryReplay)
-    assert dialog.isVisible() and play.host.library_tab.isChecked() and play.isHidden()
-    preview = dialog.reference.preview
-    assert preview.recording.card.id == match.human.identity
-    assert not dialog.reference.favorite.isVisible() and not dialog.reference.options.isVisible()
-    preview.track.setValue(1243)
-    dialog.players[0].click()
-    assert preview.recording.card.id == match.bot.identity and preview.track.value() == 1243
-    dialog.back.click()
+    wait_for(
+        app,
+        lambda: True in play.host.collections and play.host.collections[True].details.isVisible(),
+    )
+    library = play.host.collections[True]
+    assert play.host.library_tab.isChecked() and play.isHidden()
+    assert library.details.comparison.match is view
+    assert library.details.command.text() == "Save replay" and not library.side.list.count()
+    assert not library.details.more.isVisible() and not library.members
+    library.details.comparison.axis.setValue(11000)
+    play.host.play_tab.click()
     finished(app, play)
     assert play.isVisible() and play.replay.isVisible() and play.state.replay == match
     assert not play.roster.saved and play.match_spec().human == "Zerg"

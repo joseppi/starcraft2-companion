@@ -1,7 +1,9 @@
 """Read-only boundary between practice sessions and the shared ticket browser."""
 
-from companion.browsing import index
+from companion.browsing import benchmarks, index, ticket_art
+from companion.browsing.opening_axis import opening_steps, paint_icon
 from companion.browsing.openings import RACES
+from companion.browsing.tickets import Deck, ticket
 from companion.vods import card_links
 
 __all__ = (
@@ -15,25 +17,10 @@ __all__ = (
     "ticket_art",
 )
 
-try:
-    from companion.browsing.tickets import Deck, ticket
-except ModuleNotFoundError as exc:
-    if exc.name != "companion.browsing.tickets":
-        raise
-    # The single-opening browser has no replay deck or reviewed benchmarks.
-    Deck = ticket = benchmarks = ticket_art = paint_icon = None
-
-    def opening_steps(recording):
-        return recording.steps
-
-else:
-    from companion.browsing import benchmarks, ticket_art
-    from companion.browsing.opening_axis import opening_steps, paint_icon
-
 
 def indexed(store):
     """Reuse the browser's pair validation and full search text without reading steps."""
-    if Deck is not None and hasattr(store, "summaries"):
+    if hasattr(store, "summaries"):
         deck = Deck.read(store, None, {}, saved=False)
         for choice in deck.openings:
             yield choice.card, choice.text
@@ -51,7 +38,7 @@ def indexed(store):
 
 def listing(sides):
     """Use the same display record for selected files and for indexed replays."""
-    if ticket and all(side.card for side in sides):
+    if all(side.card for side in sides):
         return ticket(tuple(side.card for side in sides), card_links(sides[0].origin))
     return None
 
@@ -75,10 +62,9 @@ def preview(local):
 
 def original(store, origin):
     """Only read source hints. Locating a replacement in Play is session-local."""
-    resolve = getattr(index, "original", None)
-    if store is not None and resolve:
+    if store is not None:
         try:
-            return resolve(store, origin)
+            return index.original(store, origin)
         except ValueError:
             # There can still be a verified original in the opponent catalogue.
             pass
