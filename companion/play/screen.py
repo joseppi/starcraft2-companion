@@ -26,7 +26,7 @@ from companion.sidebar import OpeningTitle
 from companion.timeline import Timeline
 from companion.widgets import Toggle, box, button, card, label, row
 
-from . import profiles, queenbot, replay_match
+from . import profiles, queenbot, replay_match, shared
 from .choices import CYCLONE_NOTE, adaptive_card, describe, summary, timing_warning
 from .client import SUPPORTED_BUILD, MatchSpec, documents, ensure_idle, locate, map_bytes
 from .hud import PracticeHud, show_game
@@ -94,6 +94,7 @@ class Practice(QWidget):
         self.revision = None
         self.index_job = Latest(self)
         self.prepare_job = Latest(self)
+        self.library_job = Latest(self)
         self.preview_job = Latest(self)
         self.shorter = None
         self.missing = None
@@ -399,7 +400,7 @@ class Practice(QWidget):
         browser = self.host.browsing
         if self.host.pack.folder and self.host.native and browser.installed is None:
             browser.load_icons()
-        self.art = PlayArt(self.host.pack, browser.installed)
+        self.art = PlayArt(self.host.pack, browser.installed, paint_icon=shared.paint_icon)
         if self._selected:
             self.load_icons()
         self.bind_lists()
@@ -580,13 +581,46 @@ class Practice(QWidget):
             self.state.play_as(index)
             self.configure()
 
+    def saved_replay_link(self):
+        game = self.state.game
+        return bool(
+            game
+            and game.origin in self.roster.saved_games
+            and getattr(self.host, "show_tickets", None)
+        )
+
     def open_in_library(self):
         game = self.state.game
-        if self.busy or not game or not all(side.recording for side in game.sides):
+        if self.busy or not game or self.library_job.active:
             return
-        self.host.show_library()
-        dialog = LibraryReplay(self.host, game, self.state.replay.human, self.art)
-        dialog.open()
+        if self.saved_replay_link():
+            # The archive already has everything it needs, even while the bot compiles.
+            self.host.show_tickets(True, replays=True, key=game.origin)
+        elif not all(side.recording for side in game.sides):
+            return
+        elif getattr(self.host, "show_tickets", None):
+            self.replay.library.setEnabled(False)
+            self.library_job.start(
+                partial(self.originals.preview, game.sides[0], self.provider),
+                self.library_preview,
+            )
+        else:
+            self.host.show_library()
+            dialog = LibraryReplay(self.host, game, self.state.replay.human, self.art)
+            dialog.open()
+
+    def library_preview(self, match, error):
+        self.replay.library.setEnabled(True)
+        if self.busy or not self.replay.isVisible():
+            return
+        if error:
+            self.problem_notice(error, missing=self.state.game.sides[0])
+        elif match.origin == self.state.game.origin:
+            self.host.show_tickets(True, replays=True, key=match.origin, preview=match)
+
+    def hideEvent(self, event):
+        self.library_job.cancel()
+        super().hideEvent(event)
 
     def customize(self):
         if self.busy or not self.state.game:
@@ -723,6 +757,7 @@ class Practice(QWidget):
         self._selected = human
 
     def invalidate(self):
+        self.library_job.cancel()
         self.prepare_job.cancel()
         self.map_mode.setEnabled(True)
         self.preview_job.cancel()
@@ -834,7 +869,9 @@ class Practice(QWidget):
         self.enemies.map_changed(self.state.custom.map_id)
         view = adaptive_card(ticket) if self.adaptive else ticket
         if self.state.from_replay:
-            self.replay.bind(self.state, self.art)
+            self.replay.bind(self.state, self.art, saved=self.saved_replay_link())
+            if self.library_job.active:
+                self.replay.library.setEnabled(False)
         else:
             self.custom.bind(
                 self.state,
@@ -1351,7 +1388,7 @@ class Practice(QWidget):
             self.host.timer.setInterval(interval)
 
     def shutdown(self):
-        for job in (self.index_job, self.preview_job, self.prepare_job):
+        for job in (self.index_job, self.preview_job, self.prepare_job, self.library_job):
             job.shutdown()
         self.map_mode.work.shutdown()
         self.map_mode.scan.shutdown()

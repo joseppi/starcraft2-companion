@@ -8,7 +8,7 @@ from companion.opponents.tickets import Ticket
 from companion.opponents.tracker import FPS, LIMIT
 from companion.planning.catalog import opening
 
-from . import queenbot
+from . import queenbot, shared
 from .client import MatchSpec
 
 PRESET = "dark-preset"
@@ -37,6 +37,9 @@ class Opening:
     build: Build | None = None
     ticket: Ticket | None = None
     saved: bool = False
+    archived: bool = False
+    search: str = ""
+    count_label: str = ""
 
     @property
     def duration(self):
@@ -65,13 +68,21 @@ class Opening:
         )
 
     @classmethod
-    def shared(cls, card, *, saved=False, endpoint=None):
+    def shared(cls, card, *, saved=False, archived=False, endpoint=None, search=""):
         # Card.end describes how far extraction went. It isn't an opening marker.
         horizon = card.frames if card.frames is not None else card.end
         maximum = min(MAX_SECONDS, int(horizon / FPS))
         if maximum < 1:
             raise ValueError("This replay has no opening to practice.")
-        name = card.name.removesuffix(f" · {card.player}")
+        caption = ""
+        if shared.benchmarks:
+            name = shared.benchmarks.short_title(card)
+            point = shared.benchmarks.benchmark(card)
+            army, frame = point.counts, point.frame
+            caption = shared.ticket_art.compact_time(point)
+        else:
+            name = card.name.removesuffix(f" · {card.player}")
+            army, frame = card.army, min(FOCUS, card.end)
         return cls(
             card.id,
             card.player,
@@ -79,8 +90,8 @@ class Opening:
             name,
             card.map_name,
             card.tag,
-            card.army,
-            min(FOCUS, card.end),
+            army,
+            frame,
             endpoint,
             maximum,
             card.origin,
@@ -88,6 +99,9 @@ class Opening:
             card.event,
             card=card,
             saved=saved,
+            archived=archived,
+            search=search,
+            count_label=caption,
         )
 
     @classmethod

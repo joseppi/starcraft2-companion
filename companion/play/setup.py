@@ -1,5 +1,7 @@
 """The two setup layouts. Both report choices to the same practice controller."""
 
+from dataclasses import replace
+
 from PySide6.QtCore import QSignalBlocker, Qt, QTime, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
@@ -20,6 +22,7 @@ from companion.opponents.tracker import FPS
 from companion.sidebar import OpeningTitle
 from companion.widgets import box, button, card, combo, label, row, set_badge
 
+from . import shared
 from .choices import Slot, Tray, tooltip
 from .client import LEVELS, RACES, MatchSpec
 from .map_mode import MapMode
@@ -368,9 +371,16 @@ class ReplaySide(QFrame):
         set_badge(self.tag, side.tag)
         self.title.setText(side.title)
         self.player.setText(side.player)
-        self.production.setText(
-            "Produced by " + stamp(side.counted_at / FPS) if by_time(side) else ""
-        )
+        if shared.benchmarks and side.card:
+            point = shared.benchmarks.benchmark(side.card, replay=True)
+            side = replace(side, army=point.counts, counted_at=point.frame)
+            self.production.setText(point.caption)
+            self.production.setToolTip(point.hint)
+        else:
+            self.production.setText(
+                "Produced by " + stamp(side.counted_at / FPS) if by_time(side) else ""
+            )
+            self.production.setToolTip("")
         self.production.setStyleSheet(f"font:600 12px 'Segoe UI';color:{light};")
         self.clock.setVisible(bool(side.counted_at))
         self.clock.setPixmap(symbol("clock", light).pixmap(13, 13))
@@ -430,7 +440,7 @@ class ReplayPane(QWidget):
         browse = box(gap=8)
         browse.addWidget(self.list, 1)
         browse.addWidget(self.open_file)
-        body.addLayout(browse, 30)
+        body.addLayout(browse, 34)
         line = QFrame()
         line.setFixedWidth(1)
         line.setStyleSheet("background:#30445a;")
@@ -466,19 +476,19 @@ class ReplayPane(QWidget):
         body.addWidget(self.detail, 69)
         self.detail.hide()
 
-    def bind(self, state, art):
+    def bind(self, state, art, *, saved=False):
         game = state.game
         self.detail.setVisible(bool(game))
         self.empty.setVisible(not game)
         self.list.select(game.origin if game else None)
         if not game:
             return
-        self.library.setEnabled(all(side.recording for side in game.sides))
+        self.library.setEnabled(saved or all(side.recording for side in game.sides))
         self.heading.setText(game.title)
         self.heading.setToolTip(game.title)
         first = game.sides[0]
         self.subtitle.setText(
-            "  ·  ".join(
+            " · ".join(
                 filter(
                     None,
                     [
@@ -490,6 +500,7 @@ class ReplayPane(QWidget):
                 )
             )
         )
+        self.subtitle.setToolTip(self.subtitle.text())
         match = state.replay
         for widget, side in zip(self.sides, game.sides, strict=True):
             widget.bind(side, art, match.human.pid == side.pid)

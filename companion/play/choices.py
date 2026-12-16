@@ -20,9 +20,11 @@ from companion.browsing.openings import search_terms
 from companion.maps_ui import MIME
 from companion.model import stamp
 from companion.planning.catalog import TAGS
+from companion.replay_store import PAGE_SIZE
 from companion.sidebar import OpeningTitle
 from companion.widgets import box, button, combo, label, row, set_badge
 
+from . import shared
 from .session import Replay
 from .ticket_art import COLORS, ArmyStrip, compact, panel, replay_ticket, symbol
 
@@ -174,6 +176,8 @@ class TicketRows(QAbstractListModel):
         if role in (Qt.DisplayRole, Qt.AccessibleTextRole):
             return entry.title if isinstance(entry, Replay) else f"{entry.player} · {entry.title}"
         if role in (Qt.ToolTipRole, Qt.AccessibleDescriptionRole):
+            if item := shared.listing(entry.sides if self.view.replays else (entry,)):
+                return item.description
             if isinstance(entry, Replay):
                 return "\n\n".join(tooltip(side) for side in entry.sides)
             return tooltip(entry, self.view.adapted(entry))
@@ -184,8 +188,13 @@ class TicketCard(QStyledItemDelegate):
     def __init__(self, view):
         super().__init__(view)
         self.view = view
+        self.browser = shared.ticket_art.TicketDelegate(view) if shared.ticket_art else None
 
     def sizeHint(self, option, index):
+        if self.browser:
+            entry = self.view.entries.get(index.data(Qt.UserRole))
+            if self.view.replays or (entry and entry.card):
+                return self.browser.sizeHint(option, index)
         return QSize(1, self.view.item_height)
 
     def paint(self, painter, option, index):
@@ -195,6 +204,11 @@ class TicketCard(QStyledItemDelegate):
             self.view.hasFocus() and option.state & QStyle.State_Selected
         )
         hover = bool(option.state & QStyle.State_MouseOver)
+        if ticket := shared.listing(item.sides if self.view.replays else (item,)):
+            shared.ticket_art.draw_ticket(
+                painter, rect, ticket, self.view.art.races, selected, hover, self.view.scale
+            )
+            return
         painter.save()
         painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         if isinstance(item, Replay):
@@ -214,6 +228,7 @@ class Choices(QListView):
     def __init__(self, mime, name, *, games=False):
         super().__init__()
         self.mime = mime
+        self.replays = games
         self.setAccessibleName(name)
         self.art = None
         self.selected = None
@@ -224,7 +239,7 @@ class Choices(QListView):
         self.rows = TicketRows(self)
         self.setModel(self.rows)
         self.setItemDelegate(TicketCard(self))
-        self.setUniformItemSizes(True)
+        self.setUniformItemSizes(games or not shared.ticket_art)
         self.setMouseTracking(True)
         self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -406,7 +421,7 @@ class Slot(QFrame):
 
 
 class Tray(QWidget):
-    """Each opening list scrolls under its fixed selection and filters."""
+    """Scroll independently under fixed selections. Page large replay lists like Library."""
 
     def __init__(self, opponent=False, *, games=False):
         super().__init__()
@@ -416,7 +431,6 @@ class Tray(QWidget):
         self.saved = {}
         self.filtered = []
         self.page = 0
-        self.per_page = 1
         self.setMinimumWidth(177)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         layout = box(self, gap=8)
@@ -470,33 +484,30 @@ class Tray(QWidget):
         self.filter(reset=False)
 
     def select(self, key):
-        if self.list.selected != key:
-            self.list.selected = key
+        if self.list.selected == key:
+            return
+        self.list.selected = key
+        if self.games and key in self.filtered:
+            self.page = self.filtered.index(key) // PAGE_SIZE
+            self.fill(focus=True)
+        else:
             self.filter(reset=False)
 
     def turn(self, amount):
         self.page += amount
-        self.fill()
+        self.fill(reset=True)
 
     def resize_list(self):
-        scale = min(1.35, max(1, self.font().pixelSize() / 14))
+        scale = min(1.2, max(0.9, getattr(self.window(), "text_percent", 100) / 100))
         height = max(1, self.list.viewport().height())
-        minimum = round((159 if self.games else 90) * scale)
-        per = max(1, height // minimum)
-        if self.games and per > 2:
-            per = max(2, height // round(198 * scale))
-        item = max(minimum, min(round((255 if self.games else 112) * scale), height // per))
-        if not self.games:
-            if (item, scale) != (self.list.item_height, self.list.scale):
-                self.list.item_height, self.list.scale = item, scale
-                self.list.doItemsLayout()
-            return
-        if (per, item, scale) != (self.per_page, self.list.item_height, self.list.scale):
-            self.page = self.page * self.per_page // per
-            self.per_page = per
-            self.list.item_height = item
-            self.list.scale = scale
-            self.fill()
+        # Shared tickets take their height from the browser delegate. Only older
+        # practice builds and compiled opponents need a compact fallback row.
+        per = max(1, height // round(90 * scale))
+        item = round(232 * scale) if self.games else min(round(112 * scale), height // per)
+        item = max(round(90 * scale), item)
+        if (item, scale) != (self.list.item_height, self.list.scale):
+            self.list.item_height, self.list.scale = item, scale
+            self.list.doItemsLayout()
 
     def map_changed(self, digest):
         self.list.map_id = digest
@@ -528,7 +539,9 @@ class Tray(QWidget):
                             s.race,
                             s.arena,
                             s.tag,
-                            s.card.search if s.card else tooltip(s, self.list.adapted(s)),
+                            s.search or s.card.search
+                            if s.card
+                            else tooltip(s, self.list.adapted(s)),
                         )
                     )
                     for s in sides
@@ -544,29 +557,33 @@ class Tray(QWidget):
             )
         self.fill(reset=reset)
 
-    def fill(self, *, reset=False):
+    def fill(self, *, reset=False, focus=False):
         total = len(self.filtered)
         noun = "replay" if self.games else "opening"
+        scroll = self.list.verticalScrollBar()
+        position = 0 if reset else scroll.value()
+        keys = self.filtered
         if self.games:
-            self.page = min(max(0, self.page), max(0, (total - 1) // self.per_page))
-            start = self.page * self.per_page
-            stop = min(total, start + self.per_page)
-            keys = self.filtered[start:stop]
-            self.list.rows.replace(keys)
-            if self.list.selected in keys:
-                self.list.setCurrentIndex(self.list.rows.index(keys.index(self.list.selected)))
+            self.page = min(max(0, self.page), max(0, (total - 1) // PAGE_SIZE))
+            start = self.page * PAGE_SIZE
+            stop = min(total, start + PAGE_SIZE)
+            keys = keys[start:stop]
+            self.prev.setVisible(total > PAGE_SIZE)
+            self.next.setVisible(total > PAGE_SIZE)
             self.prev.setEnabled(start > 0)
             self.next.setEnabled(stop < total)
-            self.count.setText(
-                f"{start + 1 if total else 0}–{stop} of {total} replay{'s' if total != 1 else ''}"
-            )
-        else:
-            scroll = self.list.verticalScrollBar()
-            position = 0 if reset else scroll.value()
-            self.list.rows.replace(self.filtered)
-            self.list.doItemsLayout()
+            prefix = f"{start + 1}–{stop} of " if total > PAGE_SIZE else ""
+            self.count.setText(f"{prefix}{total} replay{'s' if total != 1 else ''}")
+        self.list.rows.replace(keys)
+        self.list.doItemsLayout()
+        if self.games and self.list.selected in keys:
+            index = self.list.rows.index(keys.index(self.list.selected))
+            self.list.setCurrentIndex(index)
+            if focus:
+                self.list.scrollTo(index)
+        if not focus:
             scroll.setValue(position)
-            self.list.setAccessibleDescription(f"{total} matching openings")
+        self.list.setAccessibleDescription(f"{total} matching {noun}s")
         if not total:
             if self.search.text() or self.list.entries:
                 blank = f"No other matching {noun}s"

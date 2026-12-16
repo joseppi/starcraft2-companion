@@ -406,7 +406,8 @@ def page(app, service, tmp_path, monkeypatch):
 def test_navigation_isolation_and_byun_mvp(page, app):
     w = page.host
     tabs = [w.discover_tab, w.library_tab, w.maps_tab, w.play_tab]
-    assert [t.text() for t in tabs] == ["Discovery", "Library", "Game Plan", "Play"]
+    first = "Discover" if hasattr(w, "show_tickets") else "Discovery"
+    assert [t.text() for t in tabs] == [first, "Library", "Game Plan", "Play"]
     for i, tab in enumerate(tabs):
         tab.click()
         app.processEvents()

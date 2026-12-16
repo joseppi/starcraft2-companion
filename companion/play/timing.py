@@ -9,6 +9,8 @@ from companion.planning.benchmarks import observed
 from companion.planning.reference import ROWS, is_game5
 from companion.planning.spec import LOOPS
 
+from . import shared
+
 HOME_BASE = {"Terran": "Command Center", "Zerg": "Hatchery", "Protoss": "Nexus"}
 
 
@@ -52,7 +54,7 @@ def coaching_build(side):
     if not recording:
         raise ValueError("This opening needs its replay timing data.")
     cues = []
-    for step in recording.steps:
+    for step in shared.opening_steps(recording):
         if step.frame >= side.duration * LOOPS:
             break
         # A tracker reports morph and research completions. Never compare those

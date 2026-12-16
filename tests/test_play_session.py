@@ -67,6 +67,14 @@ def example():
     )
 
 
+def replay_archive(game):
+    archive = Mock(spec=["cards", "load", "original"])
+    archive.cards.return_value = [tuple(s.card for s in game.sides)]
+    archive.load.return_value = tuple(s.recording for s in game.sides)
+    archive.original.return_value = None
+    return archive
+
+
 def test_roles_change_without_reordering_or_saving():
     game = example()
     state = PlaySession(from_replay=True)
@@ -107,7 +115,7 @@ def test_replay_needs_two_distinct_players_in_same_game():
             Replay((a, other))
 
 
-def test_library_and_replay_membership_are_independent(tmp_path, monkeypatch):
+def test_library_and_replay_membership_are_independent(tmp_path):
     store = BrowseStore(tmp_path)
     game = example()
     store.publish([(game.origin, "local", "", tuple(s.recording for s in game.sides))], 1)
@@ -115,9 +123,15 @@ def test_library_and_replay_membership_are_independent(tmp_path, monkeypatch):
     roster = provider.read()
     assert len(roster.openings) == 2 and list(roster.games) == [game.origin]
     assert not roster.saved_games and not roster.saved
-    monkeypatch.setattr(provider, "saved_replays", lambda: (game,))
+    archive = replay_archive(game)
+    provider = ReadOnlyTickets(store, archive=archive)
     roster = provider.read()
-    assert roster.saved_games[game.origin] == game and not roster.saved
+    pair = roster.saved_games[game.origin].sides
+    assert not roster.saved and all(s.archived and not s.saved for s in pair)
+    archive.load.assert_not_called()
+    archive.original.assert_not_called()
+    assert [provider.detail(s).recording for s in pair] == [s.recording for s in game.sides]
+    archive.load.assert_called_once_with(game.origin)
     store.save(game.sides[1].key)
     store.edit(game.sides[1].key, name="My opening")
     isolated = provider.read()
@@ -183,6 +197,7 @@ def finished(app, page):
                     page.index_job,
                     page.prepare_job,
                     page.preview_job,
+                    page.library_job,
                     page.map_mode.work,
                     page.map_mode.scan,
                 )
@@ -191,7 +206,7 @@ def finished(app, page):
     )
 
 
-def compiled(side, seconds, map_file=None):
+def compiled(side, seconds, map_file=None, tickets=None):
     return Ticket(
         key=str(side.pid) * 64,
         race=side.race,
@@ -214,8 +229,7 @@ def compiled(side, seconds, map_file=None):
 @pytest.fixture
 def play(app, service, monkeypatch, tmp_path):
     game = example()
-    provider = ReadOnlyTickets(saved_replays=lambda: (game,))
-    monkeypatch.setattr(ReadOnlyTickets, "from_browser", lambda _: provider)
+    monkeypatch.setattr(service, "replays", replay_archive(game), raising=False)
     monkeypatch.setattr(map_mode, "editions", lambda *_: ())
     monkeypatch.setattr(screen.Catalog, "list", lambda _: ([], []))
     monkeypatch.setattr(
@@ -562,7 +576,7 @@ def test_invalid_map_file_is_not_accepted_and_cannot_switch_the_replay_map(
 ):
     seen = []
 
-    def with_map(side, seconds, map_file):
+    def with_map(side, seconds, map_file, tickets):
         seen.append(map_file)
         if not map_file:
             raise ValueError("Exact map unavailable. Select the original .SC2Map or .s2ma file.")
@@ -615,7 +629,8 @@ def test_legacy_replay_requires_independent_evidence_for_both_sides(service):
     assert not Roster().merged({1: legacy}, {}, old, {}, False)[0]
 
 
-def test_library_link_opens_exact_replay_without_saving_or_changing_roles(play, app, service):
+def test_legacy_library_preview_without_saving_or_changing_roles(play, app, service, monkeypatch):
+    monkeypatch.setattr(play.host, "show_tickets", None, raising=False)
     browser = play.host.browsing
     initial = service.selected, service.active, service.revision, browser.reference, browser.race
     click_replay(play)
@@ -687,7 +702,7 @@ def test_openings_scroll_independently_while_both_slots_stay_fixed(play, app):
 
 def test_partial_or_unavailable_browse_index_does_not_replace_direct_replay_sources():
     game = example()
-    store = Mock()
+    store = Mock(spec=["library", "page"])
     store.library.return_value = [game.sides[0].card]
     store.page.side_effect = ValueError("An index migration is in progress")
     roster = ReadOnlyTickets(store).read()
@@ -730,3 +745,184 @@ def test_a_map_change_cannot_bypass_missing_human_timing_data(play, app):
     play.configure()
     finished(app, play)
     assert play.ready and play.match_spec().human == "Terran"
+
+
+def test_saved_original_is_loaded_lazily_and_reused_for_both_sides(monkeypatch):
+    game = example()
+    archive = replay_archive(game)
+    archive.original.return_value = b"archived replay"
+    provider = ReadOnlyTickets(archive=archive)
+    replay = provider.read().saved_games[game.origin]
+    archive.original.assert_not_called()
+    originals = Originals(Mock())
+    loaded = SimpleNamespace(digest=game.origin)
+    inspect = Mock(return_value=loaded)
+    monkeypatch.setattr("companion.play.roster.sources.inspect", inspect)
+    monkeypatch.setattr("companion.play.roster.recorded_game", lambda *args: game)
+    for side in replay.sides:
+        assert originals.for_side(side, provider).loaded is loaded
+    archive.original.assert_called_once_with(game.origin)
+    inspect.assert_called_once_with(b"archived replay")
+    assert not originals.files
+
+
+def test_indexed_original_is_verified_and_a_bad_match_is_never_cached(monkeypatch):
+    from companion.play import shared
+
+    game = example()
+    store = Mock()
+    provider = ReadOnlyTickets(store, archive=replay_archive(game))
+    resolver = Mock(return_value=b"other replay")
+    monkeypatch.setattr(shared.index, "original", resolver, raising=False)
+    monkeypatch.setattr(
+        "companion.play.roster.sources.inspect", lambda data: SimpleNamespace(digest="0" * 64)
+    )
+    originals = Originals(Mock())
+    with pytest.raises(MissingReplay, match="different replay"):
+        originals.for_side(game.sides[1], provider)
+    resolver.assert_called_once_with(store, game.origin)
+    assert not originals.files and not originals.cache
+    store.publish.assert_not_called()
+    store.save.assert_not_called()
+
+
+def test_index_failure_preserves_a_saved_replay_without_individual_openings():
+    game = example()
+    store = Mock(spec=["library"])
+    store.library.side_effect = ValueError("unreadable index")
+    provider = ReadOnlyTickets(store, archive=replay_archive(game))
+    roster = provider.read()
+    assert roster.issue and not roster.saved
+    assert list(roster.saved_games) == [game.origin]
+    assert set(roster.openings) == {s.identity for s in game.sides}
+    assert [provider.detail(s).recording for s in roster.games[game.origin].sides] == [
+        s.recording for s in game.sides
+    ]
+
+
+def test_open_in_library_requests_the_saved_hash_without_saving_openings(play, app, monkeypatch):
+    show = Mock()
+    monkeypatch.setattr(play.host, "show_tickets", show, raising=False)
+    click_replay(play)
+    finished(app, play)
+    play.replay.sides[1].play.click()
+    finished(app, play)
+    before = replace(play.state.replay)
+    play.replay.library.click()
+    show.assert_called_once_with(True, replays=True, key=example().origin)
+    assert not play.roster.saved and play.state.replay == before
+
+
+def test_unsaved_preview_is_local_and_late_results_do_not_navigate(play, app, monkeypatch):
+    show = Mock()
+    monkeypatch.setattr(play.host, "show_tickets", show, raising=False)
+    click_replay(play)
+    finished(app, play)
+    play.roster.saved_games.clear()
+    book = SimpleNamespace(origin=play.state.game.origin)
+    started, release = Gate(), Gate()
+
+    def preview(side, tickets):
+        assert side.identity == example().sides[0].identity
+        started.set()
+        assert release.wait(5)
+        return book
+
+    monkeypatch.setattr(play.originals, "preview", preview)
+    play.replay.library.click()
+    try:
+        wait_for(app, started.is_set)
+        assert not play.replay.library.isEnabled()
+        play.replay.sides[1].play.click()
+    finally:
+        release.set()
+    finished(app, play)
+    show.assert_not_called()
+    assert play.replay.library.isEnabled()
+    play.replay.library.click()
+    finished(app, play)
+    show.assert_called_once_with(True, replays=True, key=book.origin, preview=book)
+    assert play.match_spec().human == "Zerg"
+    assert not play.roster.saved_games and not play.roster.saved
+
+
+def test_replay_search_and_scroll_keep_selection_on_the_correct_page(play, app):
+    from companion.replay_store import PAGE_SIZE
+
+    tray = play.replay.list
+    pair = {}
+    for i in range(PAGE_SIZE + 2):
+        origin = f"{i:064x}"
+        pair[origin] = Replay(
+            (
+                side(1, f"Blue{i:03}", "Terran", "Zerg", origin=origin),
+                side(2, f"Red{i:03}", "Zerg", "Terran", origin=origin),
+            )
+        )
+    tray.bind(pair, pair, play.art)
+    app.processEvents()
+    assert tray.list.rows.rowCount() == PAGE_SIZE
+    assert tray.list.verticalScrollBar().maximum() > 0
+    tray.list.verticalScrollBar().setValue(147)
+    tray.select(next(reversed(pair)))
+    app.processEvents()
+    assert tray.page == 1 and tray.list.rows.rowCount() == 2
+    assert tray.list.currentIndex().data(Qt.UserRole) == next(reversed(pair))
+    assert tray.prev.isEnabled() and not tray.next.isEnabled()
+    tray.prev.click()
+    assert tray.page == 0 and tray.list.verticalScrollBar().value() == 0
+    tray.search.setText("red002 vs blue002")
+    assert tray.list.rows.rowCount() == 1
+    assert tray.list.rows.index(0).data(Qt.UserRole) == f"{2:064x}"
+    assert not tray.prev.isVisible() and not tray.next.isVisible()
+
+
+def test_saved_replay_can_open_before_the_opponent_finishes_preparing(play, app, monkeypatch):
+    show = Mock()
+    monkeypatch.setattr(play.host, "show_tickets", show, raising=False)
+    started, release = Gate(), Gate()
+    load = play.provider.archive.load
+
+    def slow_load(origin):
+        started.set()
+        assert release.wait(5)
+        return load.return_value
+
+    load.side_effect = slow_load
+    try:
+        click_replay(play)
+        wait_for(app, started.is_set)
+        assert not play.ready and not play.start_button.isEnabled()
+        assert all(not side.recording for side in play.state.game.sides)
+        assert play.replay.library.isEnabled()
+        play.replay.library.click()
+        show.assert_called_once_with(True, replays=True, key=example().origin)
+    finally:
+        release.set()
+    finished(app, play)
+    assert play.ready and play.state.match.human.pid == 2
+
+
+def test_partial_index_does_not_make_an_unpaired_participant_playable():
+    store = Mock(spec=["library", "page"])
+    store.library.return_value = []
+    first = example().sides[0]
+
+    def page(race, *, offset):
+        rows = [first.card] if race == first.race else []
+        return SimpleNamespace(rows=rows, matches=len(rows))
+
+    store.page.side_effect = page
+    roster = ReadOnlyTickets(store).read()
+    assert not roster.games and not roster.openings and not roster.saved
+    assert roster.merged({}, {}, {}, {}, False) == ({}, {}, {}, {})
+
+
+@pytest.mark.parametrize("pid,workers", [(2, 8), (2, 11), (2, 13), (2, None), (5, 12)])
+def test_old_practice_import_cannot_contradict_verified_race_or_start(pid, workers):
+    game = example()
+    roster = Roster(openings={s.identity: s for s in game.sides})
+    track = SimpleNamespace(pid=pid, units={} if workers is None else {"SCV": ([0] * workers, [])})
+    legacy = SimpleNamespace(source="Replay", track=track, origin=game.origin)
+    saved, players, _, _ = roster.merged({1: legacy}, {}, {}, {}, False)
+    assert not saved and set(players) == {s.identity for s in game.sides}

@@ -12,6 +12,7 @@ from companion.opponents.tickets import Catalog as Opponents
 from companion.opponents.tickets import Ticket
 from companion.opponents.transfer import retain
 
+from . import shared
 from .session import Opening, Replay, dark_preset
 
 
@@ -56,13 +57,19 @@ class Roster:
             games[replay.origin] = replay
             for side in replay.sides:
                 all_sides[side.identity] = side
-        verified = {(s.origin, s.pid) for s in all_sides.values()}
-        verified.update(identities[t.key] for t in tickets.values() if t.key in identities)
+        verified = {(s.origin, s.pid) for s in all_sides.values() if s.race == "Terran"}
+        verified.update(
+            identities[t.key]
+            for t in tickets.values()
+            if t.race == "Terran" and t.key in identities
+        )
         for key, build in builds.items():
-            # Classic imports record only the human economy. Wait for a verified
-            # pair in Discover, a direct replay or the validated opponent cache.
+            # The legacy Build format only records Terran practice. Require the
+            # same participant in a verified pair and a consistent starting economy.
             if build.source == "Replay" and (
-                not build.track or (build.origin, build.track.pid) not in verified
+                not build.track
+                or (build.origin, build.track.pid) not in verified
+                or build.track.units.get("SCV", ((), ()))[0].count(0) != 12
             ):
                 continue
             side = Opening.library(key, build)
@@ -94,11 +101,15 @@ class Roster:
             bots[special.key] = special
         return saved, humans, bots, games
 
-    def include(self, game, *, saved=False):
-        self.games[game.origin] = game
-        if saved:
-            self.saved_games[game.origin] = game
-        for side in game.sides:
+    def include_archive(self, cards):
+        sides = []
+        for card in cards:
+            indexed = self.openings.get(card.id)
+            terms = indexed.search if indexed else ""
+            sides.append(Opening.shared(card, archived=True, search=terms))
+        game = Replay(tuple(sides))
+        self.games[game.origin] = self.saved_games[game.origin] = game
+        for side in sides:
             self.openings[side.identity] = side
 
 
@@ -107,33 +118,38 @@ class ReadOnlyTickets:
 
     unavailable = "Could not read Library replay data. You can still open a local .SC2Replay."
 
-    def __init__(self, store=None, *, saved_replays=None, issue=""):
+    def __init__(self, store=None, *, archive=None, issue=""):
         self.store = store
         self.issue = issue
-        # A saved replay is independent of either participant's Library membership.
-        self.saved_replays = saved_replays
+        self.archive = archive
+        self._pair = {}
 
     @classmethod
     def from_browser(cls, browser):
+        # Older profiles can use the opening index before the replay archive ships.
+        archive = getattr(browser.window.service, "replays", None)
         # Do not initialize a new index on a profile that has never used Discover.
         if not (browser.folder / "discover/races.sqlite").is_file():
-            return cls()
+            return cls(archive=archive)
         try:
-            return cls(browser.store)
+            return cls(browser.store, archive=archive)
         except BROWSE_ERRORS:
-            return cls(issue=cls.unavailable)
+            return cls(archive=archive, issue=cls.unavailable)
 
     def read(self):
         result = Roster(issue=self.issue)
-        try:
-            if self.store is not None:
+        if self.store is not None:
+            try:
                 self.openings(result)
-            if self.saved_replays:
-                for game in self.saved_replays():
-                    result.include(game, saved=True)
-        except BROWSE_ERRORS:
-            # Never mix part of a failed snapshot with the latest successful scan.
-            return Roster(issue=self.unavailable)
+            except BROWSE_ERRORS:
+                # The disposable index and saved replays are independent.
+                result = Roster(issue=self.unavailable)
+        if self.archive is not None:
+            try:
+                for cards in self.archive.cards():
+                    result.include_archive(cards)
+            except BROWSE_ERRORS:
+                result.issue = self.unavailable
         return result
 
     def openings(self, result):
@@ -143,25 +159,37 @@ class ReadOnlyTickets:
                 side = Opening.shared(card, saved=True)
                 result.saved[side.identity] = side
                 result.openings[side.identity] = side
-            offset = 0
-            while True:
-                page = self.store.page(race, offset=offset)
-                for card in page.rows:
-                    side = Opening.shared(card)
-                    pairs[card.origin][card.pid] = side
-                    result.openings[card.id] = side
-                offset += len(page.rows)
-                if not page.rows or offset >= page.matches:
-                    break
+        for card, text in shared.indexed(self.store):
+            side = Opening.shared(card, search=text)
+            pairs[card.origin][card.pid] = side
         for pair in pairs.values():
+            # A partial scan must not qualify a lone participant for either role.
             if len(pair) == 2:
                 game = Replay(tuple(pair[k] for k in sorted(pair)))
                 result.games[game.origin] = game
+                for side in game.sides:
+                    result.openings[side.identity] = side
 
     def detail(self, side):
-        if not side.card or side.recording or self.store is None:
+        if not side.card or side.recording:
+            return side
+        if side.archived and self.archive is not None:
+            # Fetch the two recordings together, on selection, never while listing.
+            if side.identity not in self._pair:
+                self._pair = {r.card.id: r for r in self.archive.load(side.origin)}
+            if side.identity not in self._pair:
+                raise ValueError("This saved replay does not contain the selected participant.")
+            return side.recorded(self._pair[side.identity])
+        if self.store is None:
             return side
         return side.recorded(self.store.load(side.identity, saved=side.saved))
+
+    def original(self, origin):
+        if self.archive is not None:
+            raw = self.archive.original(origin)
+            if raw is not None:
+                return raw
+        return shared.original(self.store, origin)
 
 
 def recorded_game(loaded, event):
@@ -207,9 +235,12 @@ class Originals:
         if isinstance(source, Path):
             self.files[origin] = source
 
-    def locate(self, origin, event):
-        if path := self.files.get(origin):
+    def locate(self, origin, event, tickets):
+        if (path := self.files.get(origin)) and path.is_file():
             return path
+        raw = tickets.original(origin)
+        if raw is not None:
+            return raw
         if self.available is None:
             self.available = {s.origin: s for s in sources.sources(self.catalog)}
         if origin in self.available:
@@ -219,7 +250,11 @@ class Originals:
         raise ValueError("Locate the original .SC2Replay for this opening.")
 
     def open(self, source, expected="", event=""):
-        loaded = sources.open_replay(self.catalog, source)
+        loaded = (
+            sources.inspect(source)
+            if isinstance(source, bytes)
+            else sources.open_replay(self.catalog, source)
+        )
         if expected and loaded.digest != expected:
             raise ValueError("This file is a different replay. Locate the original .SC2Replay.")
         event = event or getattr(source, "event", "local")
@@ -229,14 +264,15 @@ class Originals:
         self.cache.pop(game.origin, None)
         return retain(self.cache, game.origin, lambda: local, 2)
 
-    def for_side(self, side):
+    def for_side(self, side, tickets):
         if not side.origin or not side.pid:
             raise ValueError("Select an opening with a recorded replay participant.")
         local = self.cache.get(side.origin)
         if not local:
             try:
-                local = self.open(self.locate(side.origin, side.event), side.origin, side.event)
-            except (OSError, ValueError) as exc:
+                source = self.locate(side.origin, side.event, tickets)
+                local = self.open(source, side.origin, side.event)
+            except BROWSE_ERRORS as exc:
                 self.available = None
                 raise MissingReplay(side, exc) from exc
         if not any(
@@ -245,6 +281,15 @@ class Originals:
         ):
             raise ValueError("The original replay does not contain this participant.")
         return local
+
+    def preview(self, side, tickets):
+        local = self.cache.get(side.origin)
+        if not local:
+            # A preview can overlap a new selection. Only preparation owns the LRU.
+            reader = Originals(self.catalog)
+            reader.files = self.files.copy()
+            local = reader.for_side(side, tickets)
+        return shared.preview(local)
 
     def detail(self, side, tickets):
         if not side or side.build or side.recording:
@@ -256,16 +301,16 @@ class Originals:
                 detail = None
             if detail and detail.recording:
                 return detail
-        local = self.for_side(side)
+        local = self.for_side(side, tickets)
         recorded = next(s for s in local.game.sides if s.identity == side.identity)
         if side.card:
             return side.recorded(recorded.recording)
         return replace(recorded, key=side.key, endpoint=side.endpoint, ticket=side.ticket)
 
-    def opponent(self, side, seconds, map_file=None):
+    def opponent(self, side, seconds, map_file, tickets):
         if side.ticket and seconds == side.ticket.duration and not map_file:
             return side.ticket
-        local = self.for_side(side)
+        local = self.for_side(side, tickets)
         return sources.prepare(self.catalog, local.loaded, side.pid, seconds, map_file)
 
     def prepare(self, human, bot, seconds, provider, map_file, *, paired):
@@ -276,7 +321,7 @@ class Originals:
                 return Preparation(human, bot)
             if bot.card or paired:
                 bot = self.detail(bot, provider)
-            ticket = self.opponent(bot, seconds, map_file)
+            ticket = self.opponent(bot, seconds, map_file, provider)
             return Preparation(human, bot, ticket)
         except MissingReplay as exc:
             return Preparation(human, bot, error=str(exc), missing=exc.side)

@@ -56,6 +56,8 @@ def map_name(name):
 
 
 def by_time(side):
+    if side.count_label:
+        return side.count_label
     return f"By {stamp(side.counted_at / FPS)}" if side.counted_at else ""
 
 
@@ -85,8 +87,9 @@ def replay_time(game):
 class PlayArt:
     """No mutation of the profile pack or of the race selected in Library."""
 
-    def __init__(self, base, installed=None):
+    def __init__(self, base, installed=None, *, paint_icon=None):
         self.base = base
+        self.paint_icon = paint_icon
         self.races = {r: BrowseArt(base, r, installed if base.folder else None) for r in COLORS}
 
     def image(self, race, name):
@@ -164,15 +167,18 @@ def army(p, bounds, side, art, *, names=False, scale=1):
         icon = QRect(
             cx - size // 2, bounds.y() + (bounds.height() - caption - size) // 2, size, size
         )
-        image_at(p, icon, art.image(side.race, name))
-        digits = QPainterPath()
-        digits.addText(0, 0, font(max(12, min(22, round(size * 0.40))), True), str(n))
-        area = digits.boundingRect()
-        digits.translate(cx - area.center().x(), icon.bottom() - area.bottom() - 1)
-        p.setPen(QPen(QColor("#091526"), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-        p.setBrush(QColor(INK))
-        p.drawPath(digits)
-        p.fillPath(digits, QColor(INK))
+        if side.card and art.paint_icon:
+            art.paint_icon(p, art.races[side.race], icon, name, n)
+        else:
+            image_at(p, icon, art.image(side.race, name))
+            digits = QPainterPath()
+            digits.addText(0, 0, font(max(12, min(22, round(size * 0.40))), True), str(n))
+            area = digits.boundingRect()
+            digits.translate(cx - area.center().x(), icon.bottom() - area.bottom() - 1)
+            p.setPen(QPen(QColor("#091526"), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setBrush(QColor(INK))
+            p.drawPath(digits)
+            p.fillPath(digits, QColor(INK))
         if names:
             word = name if n == 1 or name.endswith("s") else name + "s"
             if n > 1 and name == "Phoenix":
