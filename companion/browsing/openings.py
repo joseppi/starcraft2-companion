@@ -17,8 +17,15 @@ from ..research import COMPLETIONS
 RACES = ("Terran", "Protoss", "Zerg")
 LOCAL = "local"
 LOCAL_EVENTS = {"wcs16": "WCS Global Finals · 2016", LOCAL: "Local replays"}
-# The existing reviewed recording and broadcast both identify this exact game.
-EVENT_BY_ORIGIN = {GAME5_HASH: "wcs16"}
+# Only individual replay digests identify a renamed or dropped file. An
+# archive's digest describes the pack, not a particular game in it.
+EVENT_BY_ORIGIN = {
+    digest: key
+    for key, event in EVENTS.items()
+    if not event.archive
+    for digest in event.files.values()
+}
+EVENT_BY_ORIGIN[GAME5_HASH] = "wcs16"
 REVIEW = {
     (origin, pid): CATALOG[key]
     for key, (origin, pid, _) in PROFILES.items()

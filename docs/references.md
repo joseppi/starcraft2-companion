@@ -34,7 +34,7 @@ The local collection lives in `replays/reference/`. Its `index.json` lists the S
 | `2e5e67ec` | Older recording with valid aggregate counts and missing producer IDs |
 | `e7433d75` | Proxy opening and early worker loss |
 | `2104ffaf` | Site Delta, EWC 2024. Cure cancels a base and Maru loses a completed Barracks |
-| `ac66bde3` | Rainfall, HomeStory Cup XXIX. HeroMarine loses a completed Command Center |
+| `ac66bde3` | Rainfall, HomeStory Cup XXIX. This eight-worker game must be rejected for both players. |
 
 The importer tests compare production with the checked-in records, including completed units and individual deaths where attribution exists. Older aggregate records omit MULEs. The tests compare MULEs where they are recorded. These checks cover replay extraction and rendering. Keep the game evidence separate from decisions about which opening to teach.
 
@@ -56,7 +56,7 @@ The gallery uses fresh temporary profiles and bundled artwork. It renders multip
 uv run --locked python -m tools.visual_references capture
 ```
 
-Open the printed `index.html` in `previews/reference/<id>/`. The ID identifies the exact rendered pixels. Capture uses the collection's HomeStory Cup games for Discover. The gallery includes Discover, Library, expanded bases with the sidebar closed, a recorded loss, Recall, Setup, Import, Review, Settings and both placement previews. It renders each at 1920 × 1080, 2560 × 1440 and 3840 × 2160 at 100%, plus 3840 × 2160 at 150%.
+Open the printed `index.html` in `previews/reference/<id>/`. The ID identifies the exact rendered pixels. Discover uses the collection's HomeStory Cup games with verified 12-worker starts for both players. The gallery includes Discover, Library, expanded bases with the sidebar closed, a recorded loss, Recall, Setup, Import, Review, Settings and both placement previews. It renders each at 1920 × 1080, 2560 × 1440 and 3840 × 2160 at 100%, plus 3840 × 2160 at 150%.
 
 To repeat a comparison before approving anything, replace `<id>` with the gallery's 16-character ID.
 

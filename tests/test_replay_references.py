@@ -35,6 +35,21 @@ def test_collect_rejects_unknown_games_and_preserves_existing_files(tmp_path, mo
     assert target.read_bytes() == b"changed"
 
 
+def test_visual_reference_seed_keeps_only_verified_home_story_cup_pairs(tmp_path):
+    if not refs.FOLDER.exists() and "SC2_REFERENCE_REPLAYS" not in os.environ:
+        pytest.skip("Optional local games. See docs/references.md.")
+    from companion.browsing.store import BrowseStore
+    from tools.visual_references import seed_catalog
+
+    seed_catalog(tmp_path)
+    store = BrowseStore(tmp_path)
+    games = store.verified_origins()
+    assert games and refs.RAINFALL not in games
+    for digest in games:
+        pair = store.pair(digest)
+        assert len(pair) == 2 and pair[0].card.event in {"hsc28", "hsc29"}
+
+
 @pytest.mark.parametrize("digest", refs.PLAYERS, ids=lambda digest: digest[:10])
 def test_local_reference_game(digest):
     if not refs.FOLDER.exists() and "SC2_REFERENCE_REPLAYS" not in os.environ:

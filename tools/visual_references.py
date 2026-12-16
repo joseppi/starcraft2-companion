@@ -35,18 +35,20 @@ SCENES = (
 
 
 def seed_catalog(folder):
-    from companion.discovery import EVENTS, candidates
-    from companion.replay_store import ReplayStore
+    """Use the same two-player verification and index as the live ticket list."""
+    from companion.browsing.extract import Ineligible
+    from companion.browsing.match_data import import_file
+    from companion.browsing.store import BrowseStore
+    from companion.discovery import EVENTS
 
-    store = ReplayStore(folder / "discover")
+    store = BrowseStore(folder)
     for event_id in ("hsc28", "hsc29"):
-        event = EVENTS[event_id]
-        rows = [
-            build
-            for digest in sorted(set(event.files.values()) & refs.PLAYERS.keys())
-            for build in candidates(refs.checked(digest).read_bytes(), event)
-        ]
-        store.replace(event_id, event.name, rows)
+        for digest in sorted(set(EVENTS[event_id].files.values()) & refs.PLAYERS.keys()):
+            try:
+                import_file(store, refs.checked(digest), expected=digest)
+            except Ineligible:
+                # The reference set also contains a rejected eight-worker game.
+                continue
 
 
 def render(display, dest):
@@ -137,9 +139,9 @@ def render_window(folder, dest, width, height):
 
     try:
         settle()
-        window.show_discover()
-        settle()
-        if not window.discover.current:
+        page = window.show_tickets(False, replays=True)
+        wait_for_tickets(app, page)
+        if not page.selected or page.stack.currentWidget() != page.details:
             raise ValueError("No matching tournament game")
         grab("discover")
         window.show_library()
