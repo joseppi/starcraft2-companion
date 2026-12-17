@@ -7,9 +7,11 @@ from PySide6.QtCore import QEvent, QPropertyAnimation, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QDialog, QGraphicsOpacityEffect, QWidget
 
+from ..model import stamp
 from ..opponents.tracker import FPS
 from ..play.battle_camera import scheme
 from ..widgets import box
+from .battle_reports import BattleReports
 from .battlefield import ReplayCamera, prepare
 from .replay_controls import Transport
 from .replay_panels import ReplaySplit
@@ -23,8 +25,14 @@ class ReplayMap(QWidget):
         self.stage = QWidget()
         box(self).addWidget(self.stage)
         self.camera = ReplayCamera()
-        self.split = ReplaySplit(view.service.folder, self.camera)
+        self.reports = BattleReports(self.stage, self.camera)
+        self.split = ReplaySplit(view.service.folder, self.camera, self.reports)
         box(self.stage).addWidget(self.split)
+        self.reports.raise_()
+        self.reports.rows.replay_requested.connect(self.replay_battle)
+        self.reports.history_opened.connect(self.pause)
+        self.reports.back.clicked.connect(self.return_to_replay)
+        self.return_frame = self.stop_at = None
         self.controls = c = Transport(self.stage, self.camera)
         self.timer = QTimer(self, interval=33, timerType=Qt.PreciseTimer)
         self.timer.timeout.connect(self.tick)
@@ -78,11 +86,13 @@ class ReplayMap(QWidget):
         self.colors = scheme(sides)
         for panel, side, color in zip(self.split.rosters, sides, self.colors, strict=True):
             panel.bind(side, color, art[side.race])
+        self.reports.rows.viewport().update()
 
     def ready(self, result):
-        self.match, terrain = result
+        self.match, terrain, index = result
         self.view.remember(self.match)
         self.camera.bind(self.match, terrain, self.art)
+        self.reports.bind(index)
         self.controls.drawing.setEnabled(bool(self.camera.bounds))
         self.split.fit()
         self.seek(self.axis.value())
@@ -93,6 +103,8 @@ class ReplayMap(QWidget):
 
     def clear(self):
         self.pause()
+        self.cancel_review()
+        self.reports.clear()
         if self.full:
             self.full.reject()
         self.view.jobs.cancel("battlefield")
@@ -100,32 +112,66 @@ class ReplayMap(QWidget):
         self.controls.drawing.reset()
         self.controls.drawing.setEnabled(False)
         self.camera.clear()
+        self.split.place_reports()
 
     def seek(self, frame):
         if self.match is None:
             return
         self.controls.seek(frame)
         self.camera.seek(frame)
+        self.reports.seek(frame, self.timer.isActive())
         for panel, track in zip(self.split.rosters, self.match.timelines, strict=True):
             panel.seek(track.at(frame))
 
     def scrub(self, frame):
         self.pause()
+        self.cancel_review()
         self.axis.setValue(frame)
+
+    def replay_battle(self, battle):
+        self.pause()
+        focused = self.camera.focused == battle.number
+        if self.camera.focused and not focused:
+            self.camera.reset()
+        if self.return_frame is None:
+            self.return_frame = self.axis.value()
+        self.stop_at = battle.closed
+        self.reports.history.setChecked(False)
+        self.reports.set_return(stamp(self.return_frame / FPS))
+        self.axis.setValue(max(0, battle.start - round(2 * FPS)))
+        if focused:
+            self.camera.focus_battle(battle)
+        self.start()
+
+    def cancel_review(self):
+        if self.return_frame is not None:
+            self.stop_at = self.return_frame = None
+            self.reports.set_return()
+
+    def return_to_replay(self):
+        if self.return_frame is not None:
+            self.scrub(self.return_frame)
 
     def toggle(self):
         if self.timer.isActive():
             self.pause()
             return
+        if self.stop_at is None:
+            self.cancel_review()
         if self.axis.value() == self.axis.maximum():
             self.axis.setValue(0)
         self.start()
 
     def final_minute(self):
+        self.pause()
+        self.cancel_review()
         self.axis.setValue(max(0, self.axis.maximum() - round(60 * FPS)))
         self.start()
 
     def start(self):
+        if self.reports.history.isChecked():
+            self.reports.history.setChecked(False)
+            self.reports.refresh()
         self.start_frame = self.axis.value()
         self.started = monotonic()
         self.rate = self.controls.speed.currentData()
@@ -142,8 +188,10 @@ class ReplayMap(QWidget):
     def tick(self):
         elapsed = monotonic() - self.started
         frame = self.start_frame + int(elapsed * self.rate * FPS)
-        self.axis.setValue(frame)
-        if frame >= self.axis.maximum():
+        limit = self.stop_at if self.stop_at is not None else self.axis.maximum()
+        self.axis.setValue(min(frame, limit))
+        if frame >= limit:
+            self.stop_at = None
             self.pause()
 
     def pause(self):
@@ -157,6 +205,7 @@ class ReplayMap(QWidget):
 
     def hideEvent(self, event):
         self.pause()
+        self.cancel_review()
         if self.full:
             self.full.reject()
         super().hideEvent(event)

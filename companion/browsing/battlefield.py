@@ -2,17 +2,18 @@
 
 from collections import Counter, defaultdict
 from functools import lru_cache
-from itertools import chain
+from itertools import chain, product
 from math import cos, hypot, pi, sin, tau
 
-from PySide6.QtCore import QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QPen, QPolygonF
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainterPath, QPen
 
 from .. import map_depot, map_preview
 from ..model import stamp
 from ..opponents.tracker import FPS
 from ..play.battle_camera import BattleCamera, scheme
 from ..play.ticket_art import line
+from ..replay_battles import battles
 from ..replay_workers import MAP_WORKERS
 from .army_groups import ICON, Symbol
 from .match_data import with_battlefield
@@ -40,20 +41,7 @@ def prepare(folder, match, archive, store=None):
         terrain = local_terrain(folder, match.map_hash)
     except Exception:  # noqa: BLE001 - malformed MPQs raise parser-specific exceptions.
         terrain = None
-    return match, terrain
-
-
-def clusters(losses):
-    """Combine losses at the same fight, keeping simultaneous distant fights separate."""
-    groups = []
-    for mark in losses:
-        for group in groups:
-            if hypot(mark.x - group[0].x, mark.y - group[0].y) <= 10:
-                group.append(mark)
-                break
-        else:
-            groups.append([mark])
-    return sorted(groups, key=len, reverse=True)
+    return match, terrain, battles(match.battlefield.losses, match.end)
 
 
 def marker_pixels(mark, pixels_per_tile):
@@ -102,6 +90,9 @@ def repair_symbol(crew, center, markers, viewport):
 
 
 class ReplayCamera(BattleCamera):
+    report_clicked = Signal(int)
+    fitted = Signal()
+
     def __init__(self):
         super().__init__()
         self.setMinimumSize(120, 110)
@@ -116,6 +107,8 @@ class ReplayCamera(BattleCamera):
         self.bounds = self.tile = self.field = self.scene = self.drag = None
         self.motion = None
         self.mobile = ()
+        self.reports = ()
+        self.report_hits = []
         self.labels = []
         self.hits.clear()
         self.icon_tile.cache_clear()
@@ -148,8 +141,43 @@ class ReplayCamera(BattleCamera):
                     if m.name not in MAP_WORKERS
                 )
             )
-            self.groups = clusters(self.scene.losses)
             self.update()
+
+    def reset(self):
+        focused = getattr(self, "focused", None)
+        self.focused = None
+        super().reset()
+        if focused is not None:
+            self.fitted.emit()
+
+    def focus_battle(self, battle):
+        if not self.bounds:
+            return
+        self.focused = battle.number
+        x0, y0, x1, y1 = self.bounds
+        xs = [m.x for m in battle.losses]
+        ys = [m.y for m in battle.losses]
+        x = (min(xs) + max(xs)) / 2
+        y = (min(ys) + max(ys)) / 2
+        self.center = QPointF((x - x0) / (x1 - x0), (y1 - y) / (y1 - y0))
+        fit = min(self.width() / (x1 - x0), self.height() / (y1 - y0))
+        scale = min(
+            self.width() / (max(xs) - min(xs) + 24),
+            self.height() / (max(ys) - min(ys) + 24),
+        )
+        self.zoom = max(1.0, min(4.0, scale / fit))
+        self.drag = None
+        self.limit()
+        self.update()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            for rect, number in self.report_hits:
+                if rect.contains(event.position().toPoint()):
+                    self.report_clicked.emit(number)
+                    event.accept()
+                    return
+        super().mousePressEvent(event)
 
     def icon_pack(self, index):
         return self.art[self.sides[index].race]
@@ -164,6 +192,7 @@ class ReplayCamera(BattleCamera):
 
     def paint_markers(self, p, locate, scale, clip):
         self.labels.clear()
+        self.report_hits.clear()
         if self.scene is None:
             return
         ratio = self.devicePixelRatioF()
@@ -203,6 +232,19 @@ class ReplayCamera(BattleCamera):
             center = locate(crew[0])
             if self.rect().contains(center.toPoint()):
                 markers.append(repair_symbol(crew, center, bases, self.rect()))
+        if self.reports:
+            # Keep the text beside the action and draw the lines underneath the icons.
+            occupied = [symbol.bounds for symbol in chain(bases, markers)]
+            fights = []
+            for battle in self.reports:
+                first = battle.losses[0]
+                x, y = battle.center
+                center = locate(first) + QPointF(x - first.x, first.y - y) * scale
+                if self.rect().contains(center.toPoint()):
+                    fights.append((center, battle))
+                    occupied.append(QRectF(center.x() - 8, center.y() - 8, 16, 16))
+            for center, battle in fights:
+                self.annotate(p, center, battle, occupied)
         counts = []
         for symbol in markers:
             mark, q = symbol.members[0], symbol.center
@@ -231,10 +273,6 @@ class ReplayCamera(BattleCamera):
             p.drawRoundedRect(badge, 6, 6)
             line(p, badge, str(count), 16, "#ffffff", True, Qt.AlignCenter)
             self.labels.append((badge, tip))
-        for group in self.groups:
-            center = sum((locate(m) for m in group), QPointF()) / len(group)
-            if self.rect().contains(center.toPoint()):
-                self.annotate(p, center, group)
         if self.tile is None:
             rect = QRect(6, 6, min(self.width() - 12, 208), 26)
             p.setPen(Qt.NoPen)
@@ -264,21 +302,33 @@ class ReplayCamera(BattleCamera):
         p.drawImage(target, image)
         return r
 
-    def annotate(self, p, center, group):
-        n = len(group)
-        title = f"{n} loss" if n == 1 else f"{n} losses"
-        width = 94 if self.width() > 270 else 44
-        if width == 44:
-            title = f"×{n}"
-        color = QColor("#ff9d8e")
+    def annotate(self, p, center, battle, occupied):
+        live = battle.closed is None
+        focused = battle.number == self.focused
+        counts = [battle.counts(s.pid) for s in self.sides]
+        width = max(36, 12 * len(battle.label) + 10)
+        if live and self.width() > 210:
+            width += sum(20 + 8 * len(str(c.total())) for c in counts)
+        color = QColor("#ffcf74" if live else "#71e5ce")
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(color, 2 if focused else 1.4, Qt.DashLine))
+        p.drawEllipse(center, 20 if focused else 11, 20 if focused else 11)
         # Prefer an empty callout beside the fight, trying the opposite side near edges.
         x, y = round(center.x()), round(center.y())
-        for dy in (44, -44, 80, -80):
+        # A mixed army can fill several columns. Try beyond it before hiding the loss total.
+        for offset, dy in product((49, 105, 161), (44, -44, 80, -80, 116, -116)):
             for sign in (-1, 1):
-                left = x + 49 if sign > 0 else x - 49 - width
+                left = x + offset if sign > 0 else x - offset - width
                 rect = QRect(left, y + dy - 15, width, 30)
-                if self.rect().contains(rect) and all(
-                    not r.intersects(rect) for r, _ in self.labels
+                padded = QRectF(rect.adjusted(-4, -4, 4, 4))
+                if not self.rect().contains(rect) or any(o.intersects(padded) for o in occupied):
+                    continue
+                edge = rect.left() if sign > 0 else rect.right()
+                path = QPainterPath(center)
+                path.lineTo(edge - sign * 14, y + dy)
+                path.lineTo(edge, y + dy)
+                if not any(
+                    path.intersects(QRectF(r.adjusted(-3, -3, 3, 3))) for r, _ in self.labels
                 ):
                     break
             else:
@@ -290,20 +340,32 @@ class ReplayCamera(BattleCamera):
             p.drawEllipse(center, 7, 7)
             rect = QRect(x - 8, y - 8, 16, 16)
         if rect.width() == width:
-            edge = rect.left() if sign > 0 else rect.right()
-            path = QPolygonF([center, QPointF(edge - sign * 14, y + dy), QPointF(edge, y + dy)])
+            occupied.append(path)
+            p.setBrush(Qt.NoBrush)
             for shade, weight in ((QColor("#141726"), 4), (color, 1.6)):
                 p.setPen(QPen(shade, weight))
-                p.drawPolyline(path)
+                p.drawPath(path)
             p.setPen(QPen(color, 1))
-            p.setBrush(QColor("#371e29"))
+            p.setBrush(QColor("#183f43" if focused else "#0a1927"))
             p.drawRoundedRect(rect, 7, 7)
-            line(p, rect, title, 14, "#ffb3a9", True, Qt.AlignCenter)
-        details = ["Losses in the last 10 seconds"]
-        for side in self.sides:
-            counts = Counter(m.name for m in group if m.owner == side.pid)
-            if counts:
+            name = QRect(rect)
+            if live and self.width() > 210:
+                name.setWidth(max(36, 12 * len(battle.label) + 10))
+                left = name.right()
+                for i, losses in enumerate(counts):
+                    n = losses.total()
+                    box = QRect(left, rect.y(), 20 + 8 * len(str(n)), rect.height())
+                    line(p, box, f"−{n}" if n else "0", 14, self.colors[i], True, Qt.AlignCenter)
+                    left += box.width()
+            line(p, name, battle.label, 14, color, True, Qt.AlignCenter)
+        self.report_hits.append((rect, battle.number))
+        occupied.append(QRectF(rect))
+        status = "In progress" if live else "Battle report"
+        details = [f"{battle.label} · {status} · {stamp(battle.start / FPS)}"]
+        for side, losses in zip(self.sides, counts, strict=True):
+            if losses:
                 details.append(
-                    side.player + " · " + ", ".join(f"{n} × {k}" for k, n in counts.items())
+                    side.player + " · " + ", ".join(f"{n} × {k}" for k, n in losses.items())
                 )
+        details.append("Click to fit the map" if focused else "Click to focus")
         self.labels.append((rect, "\n".join(details)))

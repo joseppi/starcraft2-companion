@@ -16,10 +16,11 @@ from test_browsing_ui import opened
 from test_ticket_browser import selected, until
 
 from companion.browsing import extract, match_data, replay_map
-from companion.browsing.battlefield import ReplayCamera, clusters
+from companion.browsing.battlefield import ReplayCamera
 from companion.browsing.replay_panels import ReplaySplit
 from companion.opponents.tracker import FPS
 from companion.planning.reference import GAME5_HASH
+from companion.replay_battles import QUIET, battles
 from companion.replay_field import Battlefield, FieldRecorder, Mark
 from companion.replay_timeline import LOSS_WINDOW, build_timelines
 
@@ -64,12 +65,12 @@ def test_recorded_sites_lift_recycle_and_expiry_are_reversible():
     assert [(m.owner, m.name, m.x) for m in field.at(29).sightings] == [(5, "Ravager", 12)]
     assert field.at(399).sightings == field.at(29).sightings
     assert not field.at(400).sightings
-    assert len(field.at(18 + LOSS_WINDOW).losses) == 1
-    assert not field.at(19 + LOSS_WINDOW).losses
+    (fight,) = battles(field.losses, 800)
+    assert fight.at(18) is None and fight.at(19).closed is None
+    assert fight.at(19 + QUIET) == fight
     assert [(m.frame, m.owner) for m in field.losses] == [(19, 2)]
     assert first.losses == (19,) and not second.losses
     assert field.at(16).sightings[0].name == "Marine"
-    assert not field.at(16).losses
 
 
 @pytest.fixture
@@ -119,10 +120,28 @@ def test_reference_end_fight_and_result():
     assert len(scene.sightings) == 66
     assert len(scene.births) == 108
     assert len({m.tag for m in (*scene.sightings, *scene.births)}) == 174
-    assert [len(g) for g in clusters(scene.losses)] == [11]
+    groups = battles(field.losses, match.end)
+    assert Counter(m for g in groups for m in g.losses) == Counter(field.losses)
+    # At 21:30 the army splits across a wide area. The fight to the south is independent.
+    center, south = (g.at(28916) for g in groups if g.start <= 28916 < g.closed)
+    assert (center.counts(1).total(), center.counts(2).total()) == (10, 33)
+    assert south.counts(1) == {"Marine": 4, "Widow Mine": 1}
+    assert south.counts(2) == {"Ultralisk": 1}
+    # At 22:30 the Overview's last ten seconds would miss 51 units in one long battle.
+    (fight,) = (g.at(at) for g in groups if g.start <= at < g.closed)
+    assert fight.closed is None and len(fight.losses) == 62
+    assert fight.counts(1).total() == 22 and fight.counts(2).total() == 40
     for track, n in zip(match.timelines, (3, 8), strict=True):
         assert sum(u.lost for u in track.at(at).units) == n
-        assert sum(m.owner == track.pid for m in scene.losses) == n
+        assert sum(m.owner == track.pid and m.frame > at - LOSS_WINDOW for m in fight.losses) == n
+    # At 11:00, two simultaneous fights have just finished and a third is underway.
+    then = round(660 * FPS)
+    (raid,) = (g for g in groups if g.attacker == "Liberator" and g.start < then <= g.closed + FPS)
+    assert raid.closed < then and raid.counts(2) == {"Drone": 8, "Zergling": 1}
+    (battle,) = (g for g in groups if g.start < raid.start < g.last and g != raid)
+    assert battle.closed < then
+    assert (battle.counts(1).total(), battle.counts(2).total()) == (26, 42)
+    assert any(g.start < then < g.closed for g in groups)
     assert field.at(match.end) != scene
     assert field.at(at) == scene
     assert (
@@ -226,8 +245,9 @@ def test_map_playback_uses_comparison_clock_and_survives_archival(
         now[0] = 1
         r.tick()
         assert r.axis.value() == 400 + int(8 * FPS)
-        assert len(r.camera.scene.losses) == 1 and not r.camera.scene.sightings
-        assert r.split.rosters[0].lost.count() == 1
+        assert not r.camera.scene.sightings
+        assert len(r.reports.completed) == 1 and not r.reports.cards
+        assert r.reports.completed[0].counts(2) == {"Marine": 1}
         c.speed.setCurrentIndex(0)
         now[0] += 1
         r.tick()
@@ -283,7 +303,7 @@ def test_switch_clears_previous_map_and_discards_late_task(
         if match.origin == origin:
             started.set()
             resume.wait(5)
-            return match, None
+            return match, None, ()
         raise ValueError("Missing original")
 
     monkeypatch.setattr(replay_map, "prepare", prepare)

@@ -51,6 +51,9 @@ UNIT_ORDER = (
     "Corruptor", "Viper", "Brood Lord", "Overlord", "Overseer", "Transport Overlord",
 )
 # fmt: on
+# Workers and ordinary Overlords have positions, but do not form army groups.
+ARMY = frozenset(UNIT_ORDER) - WORKERS - {"Overlord"}
+
 # Ignore temporary summons, cocoons and spell effects. Mode changes keep one physical tag.
 NAMES = {
     **{n.replace(" ", ""): n for n in FACILITY_ORDER + UNIT_ORDER},
@@ -359,7 +362,10 @@ def build_timelines(events, *, origin, players, end, recorder=None):
             if killer in sides and killer != unit.owner:
                 side.lost(frame, name)
                 if recorder is not None:
-                    recorder.loss(e, unit)
+                    source = getattr(e, "killing_unit_id", None)
+                    actor = entities.get(source) if type(source) is int and source > 0 else None
+                    known = actor and actor.ready and actor.owner == killer
+                    recorder.loss(e, unit, actor.kind if known else "")
             continue
         if recorder is not None:
             recorder.change(e, unit)

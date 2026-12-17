@@ -1,11 +1,10 @@
 """Spatial evidence recorded alongside the two production timelines, in game loops."""
 
-from bisect import bisect_right
 from dataclasses import dataclass
 from math import isfinite
-from operator import attrgetter
 
-from .replay_timeline import BASES, FACILITY_ORDER, FAMILY, LOSS_WINDOW, UNIT_ORDER
+from .replay_battles import Loss
+from .replay_timeline import BASES, FACILITY_ORDER, FAMILY, UNIT_ORDER
 
 
 def map_kind(raw, kind):
@@ -44,21 +43,14 @@ class Mark:
 class Scene:
     structures: tuple[Mark, ...]
     sightings: tuple[Mark, ...]
-    losses: tuple[Mark, ...]
     births: tuple[Mark, ...] = ()
-
-
-def recent_losses(events, frame):
-    key = attrgetter("frame")
-    start = bisect_right(events, frame - LOSS_WINDOW, key=key)
-    return events[start : bisect_right(events, frame, lo=start, key=key)]
 
 
 @dataclass(frozen=True, slots=True)
 class Battlefield:
     structures: tuple[Mark, ...]
     sightings: tuple[Mark, ...]
-    losses: tuple[Mark, ...]
+    losses: tuple[Loss, ...]
     births: tuple[Mark, ...] = ()
 
     @property
@@ -76,7 +68,6 @@ class Battlefield:
         return Scene(
             tuple(site for site in self.structures if site.visible(frame)),
             tuple(m for m in self.sightings if m.visible(frame)),
-            recent_losses(self.losses, frame),
             tuple(m for m in self.births if m.visible(frame)),
         )
 
@@ -168,9 +159,10 @@ class FieldRecorder:
                 where = (old.x, old.y)
             self.observe(event.frame, tag, unit, where)
 
-    def loss(self, event, unit):
+    def loss(self, event, unit, killer):
         if unit.kind in UNIT_ORDER and (xy := point(getattr(event, "location", None))):
-            self.losses.append(Mark(event.frame, unit.owner, unit.kind, *xy, "loss"))
+            tag = getattr(event, "killing_unit_id", None) if killer else None
+            self.losses.append(Loss(event.frame, unit.owner, unit.kind, *xy, tag, killer))
 
     def finish(self):
         return Battlefield(

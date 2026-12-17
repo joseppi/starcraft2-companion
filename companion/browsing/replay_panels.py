@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from ..play.ticket_art import line
 from ..sidebar import Divider
+from ..widgets import box
 from .opening_axis import paint_icon
 
 
@@ -38,24 +39,22 @@ class UnitIcon(QStyledItemDelegate):
             painter.setPen(QPen(QColor("#74e4d1"), 2))
             painter.drawRoundedRect(tile, 7, 7)
         paint_icon(painter, grid.art, tile.adjusted(2, 5, -2, -1), name)
-        text = f"−{n}" if grid.losses else str(n)
+        text = str(n)
         font_size = min(20, max(12, size // 5))
         width = min(size, round(font_size * (0.65 * len(text) + 0.9)))
         badge = QRect(tile.right() - width + 1, tile.top(), width, font_size + 8)
-        painter.setPen(QColor("#964e56" if grid.losses else "#496077"))
-        painter.setBrush(QColor("#f5311c27" if grid.losses else "#f20a141f"))
+        painter.setPen(QColor("#496077"))
+        painter.setBrush(QColor("#f20a141f"))
         painter.drawRoundedRect(badge, 6, 6)
-        color = "#ffa39a" if grid.losses else "#f3f9ff"
-        line(painter, badge, text, font_size, color, True, Qt.AlignCenter)
+        line(painter, badge, text, font_size, "#f3f9ff", True, Qt.AlignCenter)
         painter.restore()
 
 
 class IconGrid(QListWidget):
     """Native item navigation, tooltips, scroll and accessible text behind icon-only cells."""
 
-    def __init__(self, parent, losses):
+    def __init__(self, parent):
         super().__init__(parent)
-        self.losses = losses
         self.setItemDelegate(UnitIcon(self))
         self.setViewMode(QListView.IconMode)
         self.setResizeMode(QListView.Adjust)
@@ -72,8 +71,7 @@ class IconGrid(QListWidget):
         self.reflow()
 
     def reflow(self):
-        # Reserve the scrollbar even when hidden so appearing and disappearing
-        # losses cannot alternate between two different numbers of columns.
+        # Reserve scrollbar space to keep the column count stable.
         w = self.width() - self.verticalScrollBar().sizeHint().width()
         h = self.viewport().height()
         columns = max(1, w // 80, 2 if w >= 96 else 1)
@@ -85,18 +83,16 @@ class IconGrid(QListWidget):
             self.setGridSize(QSize(cell, step))
 
     def display(self, entries):
-        values = [(u.kind, u.lost if self.losses else u.count) for u in entries]
         count = 0
-        for kind, n in values:
+        for entry in entries:
+            kind, n = entry.kind, entry.count
             if not n:
                 continue
             item = self.item(count)
             if item is None:
                 item = QListWidgetItem(self)
             if item.data(Qt.UserRole) != (kind, n):
-                description = f"{kind} · {n} " + (
-                    "lost in the last 10 seconds" if self.losses else "alive"
-                )
+                description = f"{kind} · {n} alive"
                 item.setData(Qt.UserRole, (kind, n))
                 item.setText(description)
                 item.setToolTip(description)
@@ -125,21 +121,17 @@ class Roster(QWidget):
         super().__init__()
         self.setMinimumWidth(82)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.alive = IconGrid(self, False)
-        self.lost = IconGrid(self, True)
+        self.alive = IconGrid(self)
         self.side = self.snapshot = None
         self.footer = 88
+        self.reserved = 0
 
     def bind(self, side, color, art):
         self.side, self.color = side, color
         self.snapshot = None
-        for grid, title in (
-            (self.alive, "Units alive"),
-            (self.lost, "Losses in the last 10 seconds"),
-        ):
-            grid.art = art
-            grid.setAccessibleName(f"{side.player} · {title}")
-            grid.clear()
+        self.alive.art = art
+        self.alive.setAccessibleName(f"{side.player} · Units alive")
+        self.alive.clear()
         self.update()
 
     def seek(self, snapshot):
@@ -147,7 +139,6 @@ class Roster(QWidget):
             return
         self.snapshot = snapshot
         self.alive.display(snapshot.units)
-        self.lost.display(snapshot.units)
         self.update()
 
     def resizeEvent(self, event):
@@ -160,11 +151,9 @@ class Roster(QWidget):
         self.pad = 7 if compact else 14
         self.head = 40 if compact else 68
         self.start = self.head + (25 if compact else 44)
-        self.divider = end - min(195, max(61, round(end * 0.27)))
         gridw = w - 2 * self.pad
-        self.alive.setGeometry(self.pad, self.start, gridw, max(12, self.divider - self.start - 3))
-        y = self.divider + (24 if compact else 42)
-        self.lost.setGeometry(self.pad, y, gridw, max(12, end - y))
+        height = max(12, end - self.reserved - self.start - 4)
+        self.alive.setGeometry(self.pad, self.start, gridw, height)
 
     def paintEvent(self, event):
         if not self.side:
@@ -175,8 +164,7 @@ class Roster(QWidget):
             p.setPen(QColor("#26384b"))
             p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 11, 11)
             x, w = self.pad, self.width() - 2 * self.pad
-            for y in (self.head, self.divider):
-                p.drawLine(x, y, x + w, y)
+            p.drawLine(x, self.head, x + w, self.head)
             title = QRect(x, 0, w, self.head)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(self.color))
@@ -200,30 +188,34 @@ class Roster(QWidget):
                 "#edf3fc",
                 True,
             )
-            losses = QRect(x, self.divider, w, self.lost.y() - self.divider)
-            line(p, losses, "Losses", size, "#edf3fc", True)
-            if w >= 143:
-                line(p, losses, "Last 10 s", 13, "#afc3d9", False, Qt.AlignRight)
-            for grid in self.alive, self.lost:
-                if not grid.count():
-                    line(p, grid.geometry(), "None", 13, "#9eb1c5", False, Qt.AlignCenter)
+            if not self.alive.count():
+                line(p, self.alive.geometry(), "None", 13, "#9eb1c5", False, Qt.AlignCenter)
 
 
 class ReplaySplit(QSplitter):
     """Remember side widths, reserving any additional usable space for the map."""
 
     key = "replayMap/sideWidths"
+    roster_min, roster_ideal, roster_max = 124, 140, 230
+    report_min, report_max = 284, 336
 
-    def __init__(self, folder, camera):
+    def __init__(self, folder, camera, reports=None):
         super().__init__(Qt.Horizontal)
         self.settings = QSettings(str(folder / "windows.ini"), QSettings.IniFormat)
         self.preferred = None
         self.edges = None
         self.camera = camera
+        self.reports = reports
+        self.map_slot = QWidget()
+        self.map_slot.setMinimumSize(camera.minimumSize())
+        self.map_layout = box(self.map_slot, gap=0)
+        self.map_layout.addWidget(camera)
+        if reports is not None:
+            reports.resized.connect(self.place_reports)
         self.rosters = Roster(), Roster()
         self.setChildrenCollapsible(False)
         self.setHandleWidth(10)
-        for widget in self.rosters[0], camera, self.rosters[1]:
+        for widget in self.rosters[0], self.map_slot, self.rosters[1]:
             self.addWidget(widget)
         for index, name in ((1, "left player and map"), (2, "map and right player")):
             handle = self.handle(index)
@@ -287,10 +279,45 @@ class ReplaySplit(QSplitter):
             if self.camera.bounds:
                 x, y, x1, y1 = self.camera.bounds
                 ratio = (x1 - x) / (y1 - y)
-            # Retain a readable icon column when the full map is width-limited.
-            left = right = min(230, max(124, round((total - self.height() * ratio) / 2)))
+            spare = int(total - self.height() * ratio)
+            # Share the unused width with reports before growing the rosters.
+            if (
+                self.reports
+                and self.reports.index
+                and spare >= 2 * self.roster_min + self.report_min
+            ):
+                spare -= min(self.report_max, max(self.report_min, spare - 2 * self.roster_ideal))
+            left = right = min(self.roster_max, max(self.roster_min, spare // 2))
         if left + right > room:
             left = max(minimum, min(room - minimum, round(room * left / (left + right))))
             right = room - left
         self.setSizes([left, total - left - right, right])
         self.edges = left, right
+        self.place_reports()
+
+    def place_reports(self):
+        """Pool the two map margins when possible. Never shrink the fitted terrain."""
+        feed = self.reports
+        if feed is None:
+            return
+        right = self.rosters[1]
+        extra = 0
+        if feed.index and self.camera.bounds:
+            x, y, x1, y1 = self.camera.bounds
+            extra = self.map_slot.width() - self.height() * (x1 - x) / (y1 - y)
+        margin = min(self.report_max, int(extra)) if extra >= self.report_min else 0
+        self.map_layout.setContentsMargins(0, 0, margin, 0)
+        end = max(40, self.height() - right.footer)
+        reserved = 0
+        if margin:
+            feed.setGeometry(self.map_slot.geometry().right() - margin + 9, 4, margin - 16, end - 4)
+        elif feed.index:
+            # Compact reports share the right roster's former losses area.
+            reserved = 40 if feed.back.isHidden() else 70
+            if feed.cards:
+                reserved = max(reserved, min(430, round(end * 0.46)))
+            feed.setGeometry(right.x() + 5, max(0, end - reserved), right.width() - 10, reserved)
+        if right.reserved != reserved:
+            right.reserved = reserved
+            right.arrange()
+            right.update()

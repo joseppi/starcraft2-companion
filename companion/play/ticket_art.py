@@ -154,6 +154,18 @@ def image_at(p, bounds, image):
     p.drawImage(target, image)
 
 
+def unit_label(name, count):
+    if count == 1:
+        return name
+    irregular = {
+        "Colossus": "Colossi",
+        "Phoenix": "Phoenixes",
+        "Roach": "Roaches",
+        "Sentry": "Sentries",
+    }
+    return irregular.get(name, name if name.endswith("s") else name + "s")
+
+
 def army(p, bounds, side, art, *, names=False, scale=1):
     if not side.army:
         return
