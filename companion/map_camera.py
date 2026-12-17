@@ -1,0 +1,124 @@
+"""Aspect-preserving map projection for static terrain and battlefields."""
+
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import QSizePolicy, QWidget
+
+
+class MapCamera(QWidget):
+    """The full map rectangle can extend outside the widget while zoomed."""
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumSize(200, 165)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setCursor(Qt.OpenHandCursor)
+        self.drag = None
+        self.bounds = self.tile = None
+        self.reset()
+
+    def reset(self):
+        self.zoom = 1.0
+        self.center = QPointF(0.5, 0.5)
+        self.update()
+
+    def viewport(self):
+        if not self.bounds:
+            return QRectF()
+        x0, y0, x1, y1 = self.bounds
+        factor = min(self.width() / (x1 - x0), self.height() / (y1 - y0)) * self.zoom
+        w, h = (x1 - x0) * factor, (y1 - y0) * factor
+        return QRectF(
+            self.width() / 2 - self.center.x() * w, self.height() / 2 - self.center.y() * h, w, h
+        )
+
+    def limit(self):
+        r = self.viewport()
+        if not r.isValid():
+            return
+        dx, dy = (
+            min(0.5, self.width() / (2 * r.width())),
+            min(0.5, self.height() / (2 * r.height())),
+        )
+        self.center = QPointF(
+            max(dx, min(1 - dx, self.center.x())), max(dy, min(1 - dy, self.center.y()))
+        )
+        self.update()
+
+    def resizeEvent(self, event):
+        self.limit()
+
+    def magnify(self, factor, cursor=None):
+        area = self.viewport()
+        if not area.isValid():
+            return
+        old = self.zoom
+        self.zoom = min(12, max(1, self.zoom * factor))
+        if cursor is not None:
+            delta = cursor - QPointF(self.width() / 2, self.height() / 2)
+            self.center += QPointF(delta.x() / area.width(), delta.y() / area.height()) * (
+                1 - old / self.zoom
+            )
+        self.limit()
+
+    def pan(self, delta):
+        area = self.viewport()
+        if area.isValid():
+            self.center -= QPointF(delta.x() / area.width(), delta.y() / area.height())
+            self.limit()
+
+    def wheelEvent(self, event):
+        self.magnify(1.25 ** (event.angleDelta().y() / 120), event.position())
+        event.accept()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.drag = event.position()
+            self.setCursor(Qt.ClosedHandCursor)
+
+    def mouseReleaseEvent(self, event):
+        self.drag = None
+        self.setCursor(Qt.OpenHandCursor)
+
+    def mouseMoveEvent(self, event):
+        if self.drag is not None and event.buttons() & Qt.LeftButton:
+            self.pan(event.position() - self.drag)
+            self.drag = event.position()
+
+    def mouseDoubleClickEvent(self, event):
+        self.magnify(2, event.position())
+
+    def keyPressEvent(self, event):
+        direction = {
+            Qt.Key_Left: (80, 0),
+            Qt.Key_Right: (-80, 0),
+            Qt.Key_Up: (0, 80),
+            Qt.Key_Down: (0, -80),
+        }
+        if event.key() in direction:
+            self.pan(QPointF(*direction[event.key()]))
+        elif event.key() in (Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus):
+            self.magnify(0.8 if event.key() == Qt.Key_Minus else 1.25)
+        elif event.key() in (Qt.Key_Space, Qt.Key_Home):
+            self.reset()
+        else:
+            super().keyPressEvent(event)
+
+    def paint_terrain(self, painter):
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.fillRect(self.rect(), QColor("#0a121f"))
+        area = self.viewport()
+        if area.isValid():
+            if self.tile is not None:
+                painter.drawImage(area, self.tile)
+                painter.fillRect(area, QColor(3, 14, 32, 115))
+            else:
+                painter.fillRect(area, QColor("#162639"))
+        return area
+
+    def paintEvent(self, event):
+        with QPainter(self) as painter:
+            self.paint_terrain(painter)

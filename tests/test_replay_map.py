@@ -1,0 +1,266 @@
+"""Spatial evidence, playback and resizing in the real selected-match viewer."""
+
+import os
+from hashlib import sha256
+from pathlib import Path
+from threading import Event
+
+import pytest
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtTest import QTest
+from test_browsing import event, game
+from test_browsing_ui import opened
+from test_ticket_browser import selected, until
+
+from companion.browsing import extract, match_data, replay_map
+from companion.browsing.battlefield import ReplayCamera, clusters
+from companion.browsing.replay_panels import ReplaySplit
+from companion.opponents.tracker import FPS
+from companion.planning.reference import GAME5_HASH
+from companion.replay_field import FieldRecorder
+from companion.replay_timeline import LOSS_WINDOW, build_timelines
+
+
+def positions(frame, *samples):
+    return event("UnitPositionsEvent", frame, positions=list(samples))
+
+
+def test_recorded_sites_lift_recycle_and_expiry_are_reversible():
+    # A tag changes its high-level identity when its raw index is reused.
+    old, new, factory = (7 << 18) + 1, (7 << 18) + 2, 9 << 18
+    events = [
+        event("UnitInitEvent", 1, factory, 2, "Factory", location=(3, 5)),
+        event("UnitDoneEvent", 10, factory),
+        event("UnitBornEvent", 14, old, 2, "Marine", location=(4, 6)),
+        positions(16, (7, (8, 8)), (70, (1, 1)), (7, None), (7, (1, float("nan")))),
+        event("UnitTypeChangeEvent", 17, factory, 2, "FactoryFlying"),
+        positions(18, (9, (50, 50))),
+        event("UnitDiedEvent", 19, old, killer_pid=5, location=(8, 9)),
+        positions(20, (7, (100, 100))),
+        event("UnitBornEvent", 21, new, 2, "Roach", upkeep_pid=5),
+        positions(22, (7, (2, 3))),
+        event("UnitTypeChangeEvent", 24, factory, 2, "Factory"),
+        event("UnitTypeChangeEvent", 26, new, 5, "Ravager"),
+        positions(28, (9, (20, 20)), (7, (8, 8))),
+        positions(29, (7, (12, 12))),
+        event("UnitDiedEvent", 400, new, killer_pid=5, location=(12, 12)),
+    ]
+    recorder = FieldRecorder()
+    first, second = build_timelines(
+        events, origin="a" * 64, players=(2, 5), end=800, recorder=recorder
+    )
+    field = recorder.finish()
+    assert not field.at(1).structures[0].ready
+    assert field.at(10).structures[0].ready
+    assert not field.at(14).sightings
+    assert not field.at(18).structures and not field.at(24).structures
+    assert not field.at(20).sightings and not field.at(26).sightings
+    assert field.at(28).structures[0].x == 20
+    assert [(m.owner, m.name, m.x) for m in field.at(29).sightings] == [(5, "Ravager", 12)]
+    assert not field.at(29 + LOSS_WINDOW).sightings
+    assert len(field.at(18 + LOSS_WINDOW).losses) == 1
+    assert not field.at(19 + LOSS_WINDOW).losses
+    assert [(m.frame, m.owner) for m in field.losses] == [(19, 2)]
+    assert first.losses == (19,) and not second.losses
+    assert field.at(16).sightings[0].name == "Marine"
+    assert not field.at(16).losses
+
+
+@pytest.mark.skipif(not os.getenv("SC2_TEST_REPLAY"), reason="Optional ByuN vs Dark game 5")
+def test_reference_end_fight_and_result():
+    raw = Path(os.environ["SC2_TEST_REPLAY"]).read_bytes()
+    match = match_data.decode(raw, expected=GAME5_HASH)
+    assert [r.card.player for r in match.pair if r.card.pid == match.winner] == ["Dark"]
+    field = match.battlefield
+    at = round((22 * 60 + 30) * FPS)
+    assert not field.at(0).sightings
+    assert len(field.at(0).structures) == 2
+    assert len(field.losses) == sum(len(t.losses) for t in match.timelines)
+    scene = field.at(at)
+    assert len(scene.sightings) == 40
+    assert [len(g) for g in clusters(scene.losses)] == [11]
+    for track, n in zip(match.timelines, (3, 8), strict=True):
+        assert sum(u.lost for u in track.at(at).units) == n
+        assert sum(m.owner == track.pid for m in scene.losses) == n
+    assert field.at(match.end) != scene
+    assert field.at(at) == scene
+
+
+def test_map_priority_independent_edges_and_layout_persistence(app, tmp_path):
+    camera = ReplayCamera()
+    camera.bounds = (10, 8, 158, 156)
+    splitter = ReplaySplit(tmp_path, camera)
+    splitter.resize(1336, 856)
+    splitter.show()
+    app.processEvents()
+    try:
+        assert splitter.sizes() == [230, 856, 230]
+        splitter.resize(1736, 1156)
+        assert splitter.sizes() == [230, 1256, 230]
+        assert camera.viewport().height() == camera.viewport().width() == 1156
+        camera.magnify(2)
+        camera.pan(QPointF(64, 80))
+        center = camera.center
+        QTest.keyClick(splitter.handle(1), Qt.Key_Right)
+        assert splitter.sizes() == [246, 1240, 230]
+        QTest.keyClick(splitter.handle(2), Qt.Key_Right)
+        assert splitter.sizes() == [246, 1256, 214] and camera.center == center
+        camera.reset()
+        splitter.resize(460, 412)
+        assert splitter.sizes()[1] == camera.minimumWidth()
+        assert splitter.preferred == (246, 214)
+        splitter.resize(1736, 1156)
+        assert splitter.sizes() == [246, 1256, 214]
+        other = ReplaySplit(tmp_path, ReplayCamera())
+        other.resize(1336, 856)
+        other.show()
+        app.processEvents()
+        assert other.sizes() == [246, 856, 214]
+        other.close()
+        splitter.moveSplitter(1650, 1)
+        assert splitter.sizes()[1:] == [120, 214]
+        QTest.mouseDClick(splitter.handle(2), Qt.LeftButton)
+        assert splitter.sizes() == [230, 1256, 230] and not splitter.preferred
+        for w, h in ((90, 180), (180, 90)):
+            camera.bounds = (0, 0, w, h)
+            splitter.fit()
+            area = camera.viewport()
+            assert area.width() / area.height() == pytest.approx(w / h)
+            assert area.width() <= camera.width() and area.height() <= camera.height()
+    finally:
+        splitter.close()
+
+
+@pytest.fixture
+def local_replays(tmp_path, monkeypatch):
+    replay = game(
+        "Terran",
+        "Terran",
+        events=[
+            event("UnitBornEvent", 100, 55 << 18, 2, "Marine"),
+            positions(390, (55, (12, 8))),
+            event("UnitDiedEvent", 405, 55 << 18, killer_pid=5, location=(13, 9)),
+        ],
+    )
+    monkeypatch.setattr(match_data, "decode_replay", lambda *a, **k: replay)
+    monkeypatch.setattr(extract, "decode_replay", lambda *a, **k: replay)
+    paths = []
+    for name in ("one", "two"):
+        path = tmp_path / (name + ".SC2Replay")
+        raw = name.encode()
+        path.write_bytes(raw)
+        paths.append((path, sha256(raw).hexdigest()))
+    return paths
+
+
+def test_map_playback_uses_comparison_clock_and_survives_archival(
+    app, service, local_replays, monkeypatch
+):
+    (path, origin), _ = local_replays
+    now = [0.0]
+    monkeypatch.setattr(replay_map, "monotonic", lambda: now[0])
+    with opened(app, service) as w:
+        w.scan_replays = False
+        w.import_build(str(path))
+        page = selected(app, w, False, origin)
+        d = page.details
+        r = d.replay_map
+        c = r.controls
+        assert d.badge.text() == "Result unavailable"
+        assert not r.isVisible() and not service.replays.cards()
+        d.comparison.set_zoom(2)
+        r.axis.setValue(400)
+        d.map_button.click()
+        until(app, lambda: r.camera.scene is not None)
+        assert r.colors[0] != r.colors[1] and r.camera.tile is None
+        assert len(r.camera.scene.sightings) == 1 and c.track.value() == 400
+        assert (
+            c.geometry().bottom() == r.stage.rect().bottom()
+            and r.camera.height() == r.stage.height()
+        )
+        c.play.click()
+        now[0] = 1
+        r.tick()
+        assert r.axis.value() == 400 + int(8 * FPS)
+        assert len(r.camera.scene.losses) == 1 and not r.camera.scene.sightings
+        assert r.split.rosters[0].lost.count() == 1
+        c.speed.setCurrentIndex(0)
+        now[0] += 1
+        r.tick()
+        assert r.axis.value() == 400 + int(8 * FPS) + int(FPS)
+        d.overview_button.click()
+        assert not r.timer.isActive() and r.axis.minutes == 2
+        assert all(side.frame == r.axis.value() for side in d.comparison.live)
+        d.map_button.click()
+        c.speed.setCurrentIndex(3)
+        c.last.click()
+        assert r.axis.value() == r.match.end - round(60 * FPS)
+        now[0] += 7.5
+        r.tick()
+        assert r.axis.value() == r.match.end and not r.timer.isActive()
+        c.play.click()
+        assert r.axis.value() == 0 and r.timer.isActive()
+        QTest.mouseClick(c.track, Qt.LeftButton, pos=c.track.rect().center())
+        assert not r.timer.isActive() and r.camera.drag is None
+        c.track.setValue(400)
+        assert len(r.camera.scene.sightings) == 1 and r.axis.value() == 400
+        c.more.click()
+        assert r.camera.zoom > 1
+        c.expand.click()
+        until(app, lambda: r.full and r.full.isVisible())
+        QTest.keyClick(r.full, Qt.Key_Escape)
+        until(app, lambda: not r.full and r.stage.parent() == r)
+        assert r.camera.zoom > 1 and r.axis.value() == 400
+        c.fit.click()
+        assert r.camera.zoom == 1
+        d.command.click()
+        saved = selected(app, w, True, origin)
+        assert saved.details.map_button.isChecked()
+        assert saved.details.replay_map.axis.value() == 400
+    path.unlink()
+    with opened(app, service) as w:
+        w.show_tickets(True, replays=True, key=origin)
+        page = selected(app, w, True, origin)
+        d = page.details
+        assert d.data.match.battlefield is None
+        d.map_button.click()
+        until(app, lambda: d.replay_map.camera.field is not None)
+        assert page.cache[origin].battlefield is not None
+        assert len(d.replay_map.camera.field.at(400).sightings) == 1
+
+
+def test_switch_clears_previous_map_and_discards_late_task(
+    app, service, local_replays, monkeypatch
+):
+    (first, origin), (second, other) = local_replays
+    started, resume = Event(), Event()
+
+    def prepare(folder, match, archive):
+        if match.origin == origin:
+            started.set()
+            resume.wait(5)
+            return match, None
+        raise ValueError("Missing original")
+
+    monkeypatch.setattr(replay_map, "prepare", prepare)
+    with opened(app, service) as w:
+        w.scan_replays = False
+        w.import_build(str(first))
+        page = selected(app, w, False, origin)
+        d = page.details
+        r = d.replay_map
+        d.map_button.click()
+        until(app, started.is_set)
+        r.controls.play.click()
+        w.import_build(str(second))
+        try:
+            assert not r.timer.isActive() and r.camera.field is None
+            selected(app, w, False, other)
+            until(app, lambda: "battlefield" not in page.jobs.tasks)
+        finally:
+            resume.set()
+        QTest.qWait(50)
+        assert r.match.origin == other and r.camera.field is None
+        assert "unavailable" in r.camera.empty_message
+        d.overview_button.click()
+        assert d.comparison.isVisible() and d.comparison.match.origin == other

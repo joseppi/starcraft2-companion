@@ -113,6 +113,7 @@ class Collection(QWidget):
             self.render(self.details.data)
 
     def shutdown(self):
+        self.details.replay_map.clear()
         self.side.remember()
         self.stop_scan.set()
         self.debounce.stop()
@@ -135,6 +136,7 @@ class Collection(QWidget):
         self.side.note.setVisible(bool(text))
 
     def empty(self, message, caption="", action=None):
+        self.details.replay_map.clear()
         self.stack.setCurrentWidget(self.blank)
         self.side.plan.hide()
         self.message.setText(message)

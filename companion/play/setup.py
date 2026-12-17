@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTime, Signal
+from PySide6.QtCore import QRect, QSignalBlocker, Qt, QTime, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from companion.map_depot import LADDER
+from companion.map_hover import MapButton
 from companion.model import stamp
 from companion.opponents.tracker import FPS
 from companion.sidebar import OpeningTitle
@@ -151,23 +152,35 @@ class MapFacts(OpeningTitle):
         return self.font(), body
 
 
-class Terrain(QWidget):
+class Terrain(MapButton):
     def __init__(self):
         super().__init__()
         self.image = None
         self.guide = None
         self.setMinimumSize(85, 65)
+        self.feedback = box(self, gap=0)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setStyleSheet("background:transparent;")
 
+    def map_rect(self):
+        if self.image is None or self.image.isNull() or self.feedback.count():
+            return QRect()
+        rect = self.rect()
+        rect.setSize(self.image.size().scaled(self.size(), Qt.KeepAspectRatio))
+        rect.moveCenter(self.rect().center())
+        return rect
+
+    def open_map(self):
+        if not self.map_rect().isEmpty():
+            from companion.map_board import open_board
+
+            open_board(self, self.accessibleName() or "Map", self.image, guide=self.guide)
+
     def paintEvent(self, event):
-        if self.image:
+        rect = self.map_rect()
+        if not rect.isEmpty():
             with QPainter(self) as painter:
                 painter.setRenderHint(QPainter.SmoothPixmapTransform)
-                size = self.image.size().scaled(self.size(), Qt.KeepAspectRatio)
-                rect = self.rect()
-                rect.setSize(size)
-                rect.moveCenter(self.rect().center())
                 painter.drawImage(rect, self.image)
                 if self.guide:
                     self.guide.paint_routes(painter, rect)

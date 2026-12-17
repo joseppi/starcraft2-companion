@@ -25,6 +25,14 @@ class Preview:
     spawns: int
     towers: int
     air: str
+    # Older annotated PNGs lack the origin needed to project replay coordinates.
+    left: int | None = None
+    bottom: int | None = None
+
+    @property
+    def bounds(self):
+        if self.left is not None and self.bottom is not None:
+            return self.left, self.bottom, self.left + self.width, self.bottom + self.height
 
     @property
     def size(self):
@@ -123,7 +131,16 @@ def terrain(info, minimap, objects):
             p.setBrush(Qt.white)
             p.setPen(Qt.NoPen)
             p.drawEllipse(center, 5, 5)
-    return Preview(image, width, height, len(starts), len(towers), air_distance(starts))
+    return Preview(
+        image,
+        width,
+        height,
+        len(starts),
+        len(towers),
+        air_distance(starts),
+        info.camera_left,
+        info.camera_bottom,
+    )
 
 
 def render(data):
@@ -165,6 +182,10 @@ def cached_preview(path):
             and 0 <= result.towers <= 512
             and isinstance(result.air, str)
             and len(result.air) <= 12
+            and all(
+                v is None or (type(v) is int and 0 <= v <= 1024)
+                for v in (result.left, result.bottom)
+            )
         ):
             return result
     except (ValueError, TypeError):

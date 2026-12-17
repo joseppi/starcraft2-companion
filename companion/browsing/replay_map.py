@@ -1,0 +1,226 @@
+"""Playback for the selected match, sharing the comparison's exact game-loop cursor."""
+
+from functools import partial
+from time import monotonic
+
+from PySide6.QtCore import QEvent, QPropertyAnimation, Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QApplication, QDialog, QGraphicsOpacityEffect, QWidget
+
+from ..opponents.tracker import FPS
+from ..play.battle_camera import scheme
+from ..widgets import box
+from .battlefield import ReplayCamera, prepare
+from .replay_controls import Transport
+from .replay_panels import ReplaySplit
+
+
+class ReplayMap(QWidget):
+    def __init__(self, view, axis):
+        super().__init__()
+        self.view, self.axis = view, axis
+        self.match = self.full = None
+        self.stage = QWidget()
+        box(self).addWidget(self.stage)
+        self.camera = ReplayCamera()
+        self.split = ReplaySplit(view.service.folder, self.camera)
+        box(self.stage).addWidget(self.split)
+        self.controls = c = Transport(self.stage, self.camera)
+        self.timer = QTimer(self, interval=33, timerType=Qt.PreciseTimer)
+        self.timer.timeout.connect(self.tick)
+        self.idle = QTimer(self, singleShot=True, interval=2300)
+        self.idle.timeout.connect(self.fade_controls)
+        self.opacity = QGraphicsOpacityEffect(c)
+        self.opacity.setOpacity(1)
+        c.setGraphicsEffect(self.opacity)
+        self.fade = QPropertyAnimation(self.opacity, b"opacity", self, duration=220)
+        self.fade.setEndValue(0.0)
+        self.fade.finished.connect(c.hide)
+        c.play.clicked.connect(self.toggle)
+        c.track.sliderPressed.connect(self.pause)
+        c.track.valueChanged.connect(self.scrub)
+        c.last.clicked.connect(self.final_minute)
+        c.speed.currentIndexChanged.connect(self.change_speed)
+        c.more.clicked.connect(lambda: self.camera.magnify(1.4))
+        c.less.clicked.connect(lambda: self.camera.magnify(1 / 1.4))
+        c.fit.clicked.connect(self.camera.reset)
+        c.expand.clicked.connect(self.fullscreen)
+        self.axis.valueChanged.connect(self.seek)
+        QApplication.instance().applicationStateChanged.connect(self.activation)
+        for child in (self.stage, *self.stage.findChildren(QWidget)):
+            child.setMouseTracking(True)
+            child.installEventFilter(self)
+        shortcut = QShortcut(QKeySequence(Qt.Key_F11), self.stage)
+        shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+        shortcut.activated.connect(self.fullscreen)
+
+    def bind(self, match, art):
+        if self.match is not None and self.match.origin == match.origin:
+            if self.art is not art:
+                self.bind_art(art)
+                self.seek(self.axis.value())
+            return
+        self.clear()
+        self.match = match
+        self.bind_art(art)
+        self.controls.bind(match, self.colors)
+        self.seek(self.axis.value())
+        self.view.jobs.submit(
+            "battlefield",
+            partial(prepare, self.view.service.folder, match, self.view.archive),
+            self.ready,
+            self.failed,
+        )
+
+    def bind_art(self, art):
+        self.art = self.camera.art = art
+        sides = tuple(r.card for r in self.match.pair)
+        self.colors = scheme(sides)
+        for panel, side, color in zip(self.split.rosters, sides, self.colors, strict=True):
+            panel.bind(side, color, art[side.race])
+
+    def ready(self, result):
+        self.match, terrain = result
+        self.view.remember(self.match)
+        self.camera.bind(self.match, terrain, self.art)
+        self.controls.drawing.setEnabled(bool(self.camera.bounds))
+        self.split.fit()
+        self.seek(self.axis.value())
+
+    def failed(self, error):
+        self.camera.clear("Recorded positions unavailable.")
+        self.camera.setToolTip(str(error))
+
+    def clear(self):
+        self.pause()
+        if self.full:
+            self.full.reject()
+        self.view.jobs.cancel("battlefield")
+        self.match = self.controls.track.match = None
+        self.controls.drawing.reset()
+        self.controls.drawing.setEnabled(False)
+        self.camera.clear()
+
+    def seek(self, frame):
+        if self.match is None:
+            return
+        self.controls.seek(frame)
+        self.camera.seek(frame)
+        for panel, track in zip(self.split.rosters, self.match.timelines, strict=True):
+            panel.seek(track.at(frame))
+
+    def scrub(self, frame):
+        self.pause()
+        self.axis.setValue(frame)
+
+    def toggle(self):
+        if self.timer.isActive():
+            self.pause()
+            return
+        if self.axis.value() == self.axis.maximum():
+            self.axis.setValue(0)
+        self.start()
+
+    def final_minute(self):
+        self.axis.setValue(max(0, self.axis.maximum() - round(60 * FPS)))
+        self.start()
+
+    def start(self):
+        self.start_frame = self.axis.value()
+        self.started = monotonic()
+        self.rate = self.controls.speed.currentData()
+        self.timer.start()
+        self.controls.playing(True)
+        self.reveal()
+
+    def change_speed(self):
+        if self.timer.isActive():
+            self.tick()
+            if self.timer.isActive():
+                self.start()
+
+    def tick(self):
+        elapsed = monotonic() - self.started
+        frame = self.start_frame + int(elapsed * self.rate * FPS)
+        self.axis.setValue(frame)
+        if frame >= self.axis.maximum():
+            self.pause()
+
+    def pause(self):
+        self.timer.stop()
+        self.controls.playing(False)
+        self.reveal()
+
+    def activation(self, state):
+        if state != Qt.ApplicationActive and self.timer.isActive():
+            self.pause()
+
+    def hideEvent(self, event):
+        self.pause()
+        if self.full:
+            self.full.reject()
+        super().hideEvent(event)
+
+    def fullscreen(self):
+        if self.full:
+            self.full.reject()
+            return
+        self.full = QDialog(self, Qt.Dialog | Qt.FramelessWindowHint)
+        self.full.setWindowModality(Qt.WindowModal)
+        self.full.setWindowTitle("Replay map")
+        box(self.full).addWidget(self.stage)
+        self.full.finished.connect(self.restore)
+        self.controls.fullscreen(True)
+        self.full.showFullScreen()
+        self.camera.setFocus()
+        self.reveal()
+
+    def restore(self):
+        dialog, self.full = self.full, None
+        self.layout().addWidget(self.stage)
+        self.stage.show()
+        self.camera.setFocus()
+        self.controls.fullscreen(False)
+        self.reveal()
+        dialog.deleteLater()
+
+    def fade_controls(self):
+        c = self.controls
+        if (
+            QApplication.mouseButtons()
+            or c.track.dragging
+            or c.speed.view().isVisible()
+            or c.drawing.draw.isChecked()
+            or c.drawing.draw.menu().isVisible()
+            or c.isAncestorOf(QApplication.focusWidget())
+        ):
+            self.idle.start()
+        else:
+            self.fade.start()
+
+    def reveal(self):
+        self.fade.stop()
+        self.opacity.setOpacity(1)
+        if self.controls.isHidden():
+            self.controls.show()
+        if self.timer.isActive():
+            self.idle.start()
+        else:
+            self.idle.stop()
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if obj is self.stage and kind == QEvent.Resize:
+            c = self.controls
+            c.setGeometry(0, self.stage.height() - c.height(), self.stage.width(), c.height())
+            c.raise_()
+            self.reveal()
+        elif kind in (
+            QEvent.MouseMove,
+            QEvent.MouseButtonPress,
+            QEvent.Wheel,
+            QEvent.KeyPress,
+            QEvent.FocusIn,
+        ):
+            self.reveal()
+        return False

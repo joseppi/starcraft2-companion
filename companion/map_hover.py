@@ -1,22 +1,40 @@
-"""A single, non-interactive map preview per browse pane."""
+"""Clickable map images and the single hover preview per browse pane."""
 
 from threading import Thread
 from time import monotonic
 
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QAbstractButton, QApplication
 
 from . import map_depot, map_preview
 
 
-class MapHover(QWidget):
+class MapButton(QAbstractButton):
+    """Keep normal button activation, limited to the painted map target."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMouseTracking(True)
+        self.clicked.connect(self.open_map)
+
+    def hitButton(self, pos):
+        return self.map_rect().contains(pos)
+
+    def mouseMoveEvent(self, event):
+        active = self.hitButton(event.position().toPoint())
+        self.setCursor(Qt.PointingHandCursor if active else Qt.ArrowCursor)
+        super().mouseMoveEvent(event)
+
+
+class MapHover(MapButton):
     loaded = Signal(object, object, bool)
 
     def __init__(self, parent, folder):
-        super().__init__(parent, Qt.ToolTip | Qt.WindowDoesNotAcceptFocus | Qt.FramelessWindowHint)
+        super().__init__(parent)
+        self.setWindowFlags(Qt.ToolTip | Qt.WindowDoesNotAcceptFocus | Qt.FramelessWindowHint)
+        self.setFocusPolicy(Qt.NoFocus)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAccessibleName("Map preview")
         self.folder = folder
@@ -27,8 +45,34 @@ class MapHover(QWidget):
         self.delay = QTimer(self)
         self.delay.setSingleShot(True)
         self.delay.timeout.connect(self.present)
+        self.expire = QTimer(self, singleShot=True, interval=220)
+        self.expire.timeout.connect(self.dismiss)
 
-    def dismiss(self):
+    def map_rect(self):
+        return self.picture if self.card and self.result else QRect()
+
+    def open_map(self):
+        if self.card and self.result:
+            from .map_board import open_board
+
+            title, image = self.card.title, self.result.image
+            self.dismiss()
+            open_board(self.parentWidget(), title, image)
+
+    def enterEvent(self, event):
+        self.expire.stop()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.dismiss()
+        super().leaveEvent(event)
+
+    def dismiss(self, *, crossing=False):
+        # Allow a diagonal path across another row and the gap beside the scrollbar.
+        if crossing and self.isVisible() and self.result:
+            self.expire.start()
+            return
+        self.expire.stop()
         self.card = None
         self.delay.stop()
         self.hide()
@@ -37,7 +81,7 @@ class MapHover(QWidget):
         self.dismiss()
         self.card = card
         self.anchor = rect
-        self.cursor = cursor
+        self.anchor_cursor = cursor
         self.result = None
         self.hint = "Loading map…"
         if self.last and self.last[0] == card and self.last[3] > monotonic():
@@ -86,7 +130,7 @@ class MapHover(QWidget):
     def present(self):
         if not self.card or not self.parentWidget().isVisible():
             return
-        screen = QApplication.screenAt(self.cursor) or self.parentWidget().screen()
+        screen = QApplication.screenAt(self.anchor_cursor) or self.parentWidget().screen()
         bounds = screen.availableGeometry().adjusted(8, 8, -8, -8)
         width = min(max(348, bounds.width() // 6), 454, bounds.width())
         self.picture = QRect()
@@ -100,9 +144,9 @@ class MapHover(QWidget):
         if x + width > bounds.right():
             x = self.anchor.left() - width - 10
         if x < bounds.left():
-            x = self.cursor.x() + 18
+            x = self.anchor_cursor.x() + 18
             if x + width > bounds.right():
-                x = self.cursor.x() - width - 18
+                x = self.anchor_cursor.x() - width - 18
         x = max(bounds.left(), min(x, bounds.right() - width + 1))
         y = max(bounds.top(), min(self.anchor.top(), bounds.bottom() - height + 1))
         self.setGeometry(x, y, width, height)

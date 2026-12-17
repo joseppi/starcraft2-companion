@@ -577,9 +577,9 @@ class OpeningList(QListWidget):
         self.verticalScrollBar().valueChanged.connect(self.cancel_summary)
         self.model().modelAboutToBeReset.connect(self.cancel_summary)
 
-    def cancel_summary(self, *_):
+    def cancel_summary(self, *_, crossing=False):
         if self.map_hover:
-            self.map_hover.dismiss()
+            self.map_hover.dismiss(crossing=crossing)
         if self.hover_row >= 0:
             self.hover_row = -1
             self.hover.stop()
@@ -624,13 +624,13 @@ class OpeningList(QListWidget):
             QEvent.DragEnter,
             QEvent.WindowDeactivate,
         ):
-            self.cancel_summary()
+            self.cancel_summary(crossing=kind == QEvent.Leave)
         elif kind == QEvent.MouseMove and not event.buttons():
             pos = event.position().toPoint()
             idx = self.indexAt(pos).row()
             target = self.link_at(pos)
             if idx != self.hover_row or target != self.itemDelegate().hovered:
-                self.cancel_summary()
+                self.cancel_summary(crossing=not target)
                 if target:
                     self.itemDelegate().hovered = target
                     self.viewport().setCursor(Qt.PointingHandCursor)

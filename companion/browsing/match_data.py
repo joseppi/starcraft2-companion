@@ -1,12 +1,13 @@
 """One checked match, two opening recordings and seekable full-game evidence."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from pathlib import Path
 
 from ..imports import MAX_REPLAY, decode_replay
 from ..map_depot import remember_map
 from ..producer_replay import ProducerReplay
+from ..replay_field import Battlefield, FieldRecorder
 from ..replay_timeline import PlayerTimeline, build_timelines
 from . import index
 from .extract import extract
@@ -23,6 +24,7 @@ class Match:
     # Temporary Play previews carry their local source only in memory.
     source: Path | None = field(default=None, repr=False, compare=False)
     map_hash: str = ""
+    battlefield: Battlefield | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if len(self.pair) != 2 or len(self.timelines) != 2:
@@ -69,8 +71,13 @@ def decode(raw, *, expected="", event=LOCAL):
         raise ValueError("This is a different replay. Locate the original .SC2Replay.")
     game = decode_replay(raw, tracker=ProducerReplay)
     pair = tuple(sorted(extract(game, digest, event), key=lambda r: r.card.pid))
+    field = FieldRecorder()
     timelines = build_timelines(
-        game.tracker_events, origin=digest, players=tuple(r.card.pid for r in pair), end=game.frames
+        game.tracker_events,
+        origin=digest,
+        players=tuple(r.card.pid for r in pair),
+        end=game.frames,
+        recorder=field,
     )
     winners = [p.pid for p in game.players if getattr(p, "result", None) == "Win"]
     return Match(
@@ -78,7 +85,23 @@ def decode(raw, *, expected="", event=LOCAL):
         timelines,
         winners[0] if len(winners) == 1 else None,
         map_hash=getattr(game, "map_hash", ""),
+        battlefield=field.finish(),
     )
+
+
+def with_battlefield(match, archive):
+    """Rebuild the optional spatial index lazily from a checked archived original."""
+    if match.battlefield is not None:
+        return match
+    raw = archive.original(match.origin)
+    if raw is None:
+        raise ValueError("Original replay unavailable.")
+    fresh = decode(raw, expected=match.origin, event=match.pair[0].card.event)
+    if fresh.end != match.end or {r.card.pid for r in fresh.pair} != {
+        r.card.pid for r in match.pair
+    }:
+        raise ValueError("Archived replay participants or duration changed.")
+    return replace(match, map_hash=fresh.map_hash, battlefield=fresh.battlefield)
 
 
 def import_file(store, path, *, expected=""):

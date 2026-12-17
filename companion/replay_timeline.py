@@ -270,7 +270,7 @@ def _kind(raw):
     return NAMES.get(name, "")
 
 
-def build_timelines(events, *, origin, players, end):
+def build_timelines(events, *, origin, players, end, recorder=None):
     """Build both sides in one pass over an already verified 1v1 replay.
 
     Pass the digest and slots from the paired index. This function consumes
@@ -291,6 +291,9 @@ def build_timelines(events, *, origin, players, end):
         if frame < previous:
             raise ValueError("Tracker events must be in game-loop order")
         previous = frame
+        if recorder is not None and e.name == "UnitPositionsEvent":
+            recorder.positions(e, entities)
+            continue
         tag = getattr(e, "unit_id", None)
         if tag is None:
             continue
@@ -343,6 +346,8 @@ def build_timelines(events, *, origin, players, end):
             unit.kind = current
         elif e.name == "UnitDiedEvent":
             del entities[tag]
+            if recorder is not None:
+                recorder.change(e, unit)
             if not unit.ready:
                 if unit.reserves_drone:
                     side.changes[frame].stock["Drone"] += 1
@@ -353,6 +358,11 @@ def build_timelines(events, *, origin, players, end):
             killer = getattr(e, "killing_player_id", getattr(e, "killer_pid", None))
             if killer in sides and killer != unit.owner:
                 side.lost(frame, name)
+                if recorder is not None:
+                    recorder.loss(e, unit)
+            continue
+        if recorder is not None:
+            recorder.change(e, unit)
 
     return tuple(
         PlayerTimeline(

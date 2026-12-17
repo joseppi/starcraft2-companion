@@ -8,6 +8,22 @@ Drag in an original `.SC2Replay` up to 16 MiB or choose **Import replay**. A gam
 
 **Save replay** stores the original bytes and the comparison locally. The saved match can reopen after the source moves. **Save opening** stores only that participant's recording and available production history. Save either side, both or neither. Removing a saved match leaves the source file, saved openings and practice builds intact. If an unsaved original moves, use **Locate replay** to verify its replacement by checksum.
 
+### Replay map
+
+Open a whole match and choose **Replay map**. The header shows the recorded winner or **Result unavailable**. Switch back to **Overview** at the same instant to inspect production. Opening another match pauses the first one.
+
+Use **Last 60 s** to watch the finish in 7.5 seconds at the default 8× speed. Drag the bottom timeline to pause and seek. Its bars show each player's unit losses. The side panels show living units and losses over the last ten seconds. Hover over an icon or a group of losses for details.
+
+The map uses recorded events offline. Bases stay visible at confirmed locations. Dots show recent sightings and fade after ten seconds. The recording can leave long gaps between sightings, especially early on. If the exact terrain is missing, a schematic shows the recorded positions.
+
+Drag either divider to resize the players and map. Companion remembers your widths. Double-click a divider or focus it and press Home to restore automatic sizing. Scroll to zoom, drag to pan and use **Fit** to reset the camera. Press Escape to leave fullscreen.
+
+### Drawing during a review
+
+Select **Draw** on the replay map. Drag to draw a line or click to place a dot. The arrow beside **Draw** offers yellow, white and violet. Turn **Draw** off to pan. **Undo** or **Ctrl+Z** removes the last mark. **Clear** removes them all.
+
+Marks stay on the terrain as you play, seek, zoom or switch to **Overview** and back. They disappear when you change recordings. You can also click a map image in Play or a browsing preview to draw on an enlarged map. **Done** or **Esc** closes it and discards the marks. Companion never saves or sends your drawings.
+
 ### Practice catalog
 
 **Practice catalog** opens the earlier Terran training view. Existing personal builds and edits remain available in **Library → Practice builds**. Paired replay verification and the reviewed examples determine which recordings are eligible. The bundled search index alone cannot establish both players' starts. The Getting Started shortcut uses the reviewed One-Base Tank Drop. **Add and select build** changes the practice selection and keeps the existing default.
