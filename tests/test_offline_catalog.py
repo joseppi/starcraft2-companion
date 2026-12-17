@@ -55,6 +55,9 @@ def test_new_profile_saves_only_byun_and_discovers_the_historical_tank_drop(tmp_
         assert store.events() == set(discovery.EVENTS) | {REVIEWED}
         assert store.page(clean=False, compatible=False).matches == 1169
         with closing(store.connect()) as db:
+            latest = dict(db.execute("SELECT event, max(played) FROM openings GROUP BY event"))
+            dates = [latest[key] for key in discovery.EVENTS]
+            assert dates == sorted(dates, reverse=True)
             assert db.execute("SELECT count(DISTINCT origin) FROM openings").fetchone() == (1005,)
             assert db.execute(
                 "SELECT count(*) FROM timelines WHERE json_array_length(payload,'$.track.producers')>0"

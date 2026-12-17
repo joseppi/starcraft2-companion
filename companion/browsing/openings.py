@@ -64,6 +64,12 @@ def tournament(key):
     return EVENTS[key].name if key in EVENTS else LOCAL_EVENTS.get(key, "Local replays")
 
 
+def ordered_events(available):
+    """Keep the catalog's newest-first order even when only early rounds are saved."""
+    order = (*EVENTS, *LOCAL_EVENTS)
+    return [key for key in order if key in available] + sorted(available.difference(order))
+
+
 def search_terms(query):
     """Allow a pasted matchup line as well as a space-separated list of names."""
     words = query.casefold().split()

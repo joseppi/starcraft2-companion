@@ -124,6 +124,32 @@ def test_malformed_desktop_preferences_reset_just_the_tab(value):
     assert Filters.read(f.dump()) == f
 
 
+def test_event_filter_lists_available_tournaments_newest_first_on_both_tabs(app, service):
+    games = []
+    for i, key in enumerate(("local", "ewc24", "hangzhou26", "wcs16", "hsc28", "hsc26", "ewc24")):
+        origin, _, _, sides = pair(i, "TvP")
+        # A partial collection may have no match dates for an event.
+        records = []
+        for side in sides:
+            card = side.card.model_copy(update={"event": key, "played": ""})
+            records.append(side.model_copy(update={"card": card}))
+        games.append((origin, key, "", records))
+    BrowseStore(service.folder).publish(games, index.REVISION)
+    with opened(app, service) as w:
+        page = w.show_tickets(False, replays=True)
+        until(app, lambda: page.ready)
+        picker = page.side.event
+        expected = ["", "hsc28", "hangzhou26", "hsc26", "ewc24", "wcs16", "local"]
+        assert [picker.itemData(i) for i in range(picker.count())] == expected
+        picker.setCurrentIndex(picker.findData("ewc24"))
+        assert page.side.list.count() == 2
+        page.side.openings.click()
+        assert [picker.itemData(i) for i in range(picker.count())] == expected
+        assert picker.currentText() == "All events"
+        page.side.matches.click()
+        assert picker.currentData() == "ewc24"
+
+
 def test_discover_tabs_keep_distinct_filters_and_follow_player_ids(app, service, local_game):
     path, origin = local_game
     store = BrowseStore(service.folder)

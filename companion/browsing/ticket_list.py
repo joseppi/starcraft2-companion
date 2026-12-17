@@ -18,7 +18,7 @@ from ..play.ticket_art import symbol
 from ..replay_store import PAGE_SIZE
 from ..sidebar import OpeningCard, OpeningList, OpeningTitle
 from ..widgets import box, button, card, combo, label, row
-from .openings import RACES, tournament
+from .openings import RACES, ordered_events, tournament
 from .ticket_art import TicketDelegate
 from .tickets import Filters
 
@@ -192,7 +192,7 @@ class TicketList(QWidget):
             self.event.clear()
             self.event.addItem("All events", "")
             events = {t.card.event for t in self.view.deck.items(games)}
-            for event in sorted(events, key=tournament):
+            for event in ordered_events(events):
                 self.event.addItem(tournament(event), event)
             self.event.setCurrentIndex(max(0, self.event.findData(f.event)))
             if self.view.ready and self.event.currentIndex() == 0:
