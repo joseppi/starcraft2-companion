@@ -62,8 +62,9 @@ def test_play_uses_the_fitted_map_and_preserves_route_guide(app, preview, replay
 
 
 @pytest.mark.parametrize("left", [False, True])
-def test_hover_crosses_rows_and_scrollbar_to_open_only_the_picture(
-    app, tmp_path, monkeypatch, preview, left
+@pytest.mark.parametrize("cross_gap", [False, True])
+def test_hover_opens_only_the_picture_by_direct_or_diagonal_moves(
+    app, tmp_path, monkeypatch, preview, left, cross_gap
 ):
     monkeypatch.setattr(MapHover, "load", lambda self, card: self.finish(card, preview, False))
     cards = OpeningList(tmp_path)
@@ -73,6 +74,7 @@ def test_hover_crosses_rows_and_scrollbar_to_open_only_the_picture(
     for i in range(6):
         cards.add_opening(None, "Game", "", "TvZ", "", (), map_card=MapCard(f"Map {i}", ""))
     cards.show()
+    cards.activateWindow()
     try:
         app.processEvents()
         cards.setCurrentRow(1)
@@ -81,10 +83,11 @@ def test_hover_crosses_rows_and_scrollbar_to_open_only_the_picture(
         cards.show_summary()
         popup = cards.map_hover
         assert popup and popup.isVisible()
-        QTest.mouseMove(vp, QPoint(120, 115))
-        edge = popup.anchor.topLeft() if left else popup.anchor.topRight()
-        QCursor.setPos(edge + QPoint(-5 if left else 5, 65))
-        app.processEvents()
+        if cross_gap:
+            QTest.mouseMove(vp, QPoint(120, 115))
+            edge = popup.anchor.topLeft() if left else popup.anchor.topRight()
+            QCursor.setPos(edge + QPoint(-5 if left else 5, 65))
+            app.processEvents()
         center = popup.picture.center()
         QTest.mouseMove(popup, center)
         QTest.qWait(260)
@@ -96,6 +99,12 @@ def test_hover_crosses_rows_and_scrollbar_to_open_only_the_picture(
         assert board.window() is cards and board.camera.tile == preview.image
         assert board.accessibleName() == "Map 0 drawing board"
         assert not popup.isVisible()
+        app.processEvents()
+        camera = board.camera
+        QTest.mouseClick(camera, Qt.LeftButton, pos=camera.rect().center())
+        assert board.drawing.undo.isEnabled()
+        QTest.keyClick(camera, Qt.Key_Z, Qt.ControlModifier)
+        assert not board.drawing.undo.isEnabled()
         board.done.click()
         assert cards.currentRow() == 1 and cards.verticalScrollBar().value() == 0
     finally:

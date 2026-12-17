@@ -4,7 +4,7 @@ from threading import Thread
 from time import monotonic
 
 from PySide6.QtCore import QPoint, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QApplication
 
 from . import map_depot, map_preview
@@ -46,7 +46,14 @@ class MapHover(MapButton):
         self.delay.setSingleShot(True)
         self.delay.timeout.connect(self.present)
         self.expire = QTimer(self, singleShot=True, interval=220)
-        self.expire.timeout.connect(self.dismiss)
+        self.expire.timeout.connect(self.finish_crossing)
+
+    def finish_crossing(self):
+        # A jump from the card straight into the popup can skip its Enter event.
+        if self.geometry().contains(QCursor.pos()):
+            self.expire.start()
+        else:
+            self.dismiss()
 
     def map_rect(self):
         return self.picture if self.card and self.result else QRect()
