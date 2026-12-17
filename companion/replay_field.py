@@ -8,6 +8,19 @@ from operator import attrgetter
 from .replay_timeline import BASES, FACILITY_ORDER, FAMILY, LOSS_WINDOW, UNIT_ORDER
 
 
+def map_kind(raw, kind):
+    """Use the tracker's unit identity without adding temporary workers to production."""
+    if raw.endswith("Flying"):
+        return None
+    if kind in FACILITY_ORDER:
+        return kind, "base" if FAMILY.get(kind, kind) in BASES else "structure"
+    if kind in UNIT_ORDER:
+        return kind, "army"
+    if raw == "MULE":
+        return raw, "army"
+    return None
+
+
 @dataclass(slots=True)
 class Mark:
     frame: int
@@ -19,6 +32,9 @@ class Mark:
     ready: bool = True
     # Closed by the recorder when a tag dies, changes form or gets a newer fix.
     until: int | None = None
+    tag: int | None = None
+    estimated: bool = False
+    repair_order: bool = False
 
     def visible(self, frame):
         return self.frame <= frame and (self.until is None or frame < self.until)
@@ -29,9 +45,10 @@ class Scene:
     structures: tuple[Mark, ...]
     sightings: tuple[Mark, ...]
     losses: tuple[Mark, ...]
+    births: tuple[Mark, ...] = ()
 
 
-def recent(events, frame):
+def recent_losses(events, frame):
     key = attrgetter("frame")
     start = bisect_right(events, frame - LOSS_WINDOW, key=key)
     return events[start : bisect_right(events, frame, lo=start, key=key)]
@@ -42,14 +59,25 @@ class Battlefield:
     structures: tuple[Mark, ...]
     sightings: tuple[Mark, ...]
     losses: tuple[Mark, ...]
-    bounds: tuple[float, float, float, float] | None
+    births: tuple[Mark, ...] = ()
+
+    @property
+    def bounds(self):
+        """Fit the entire recording, when terrain is missing."""
+        events = self.structures + self.sightings + self.births + self.losses
+        if not events:
+            return None
+        x = [e.x for e in events]
+        y = [e.y for e in events]
+        return min(x) - 12, min(y) - 12, max(x) + 12, max(y) + 12
 
     def at(self, frame):
         """Seeking in either direction uses only observations up to the requested loop."""
         return Scene(
             tuple(site for site in self.structures if site.visible(frame)),
-            tuple(m for m in recent(self.sightings, frame) if m.visible(frame)),
-            recent(self.losses, frame),
+            tuple(m for m in self.sightings if m.visible(frame)),
+            recent_losses(self.losses, frame),
+            tuple(m for m in self.births if m.visible(frame)),
         )
 
 
@@ -68,9 +96,11 @@ class FieldRecorder:
     def __init__(self):
         self.by_index = {}
         self.current = {}
-        self.flying = set()
+        self.kinds = {}
+        self.pending = {}
         self.structures = []
         self.sightings = []
+        self.births = []
         self.losses = []
 
     def forget(self, tag, frame):
@@ -79,19 +109,18 @@ class FieldRecorder:
             old.until = frame
         return old
 
-    def observe(self, frame, tag, unit, where):
-        if not where or tag in self.flying:
+    def observe(self, frame, tag, unit, where, *, birth=False):
+        if not where or tag not in self.kinds:
             return
-        if unit.kind in FACILITY_ORDER:
-            role = "base" if FAMILY.get(unit.kind, unit.kind) in BASES else "structure"
-            events = self.structures
-        elif unit.ready and unit.kind in UNIT_ORDER:
-            role = "army"
-            events = self.sightings
-        else:
-            return
+        name, role = self.kinds[tag]
+        events = self.structures
+        if role == "army":
+            if not unit.ready:
+                self.pending[tag] = where
+                return
+            events = self.births if birth else self.sightings
         self.forget(tag, frame)
-        marker = Mark(frame, unit.owner, unit.kind, *where, role, unit.ready)
+        marker = Mark(frame, unit.owner, name, *where, role, unit.ready, tag=tag)
         self.current[tag] = marker
         events.append(marker)
 
@@ -110,40 +139,43 @@ class FieldRecorder:
     def change(self, event, unit):
         tag = event.unit_id
         index = getattr(event, "unit_id_index", tag >> 18)
+        if event.name in ("UnitBornEvent", "UnitInitEvent", "UnitTypeChangeEvent"):
+            if kind := map_kind(event.unit_type_name, unit.kind):
+                self.kinds[tag] = kind
+            else:
+                self.kinds.pop(tag, None)
         if event.name in ("UnitBornEvent", "UnitInitEvent"):
             self.by_index[index] = tag
-            if event.unit_type_name.endswith("Flying"):
-                self.flying.add(tag)
-            if unit.kind in FACILITY_ORDER:
-                self.observe(event.frame, tag, unit, point(getattr(event, "location", None)))
+            where = point(getattr(event, "location", None))
+            self.observe(event.frame, tag, unit, where, birth=True)
         elif event.name == "UnitDiedEvent":
             if self.by_index.get(index) == tag:
                 del self.by_index[index]
             self.forget(tag, event.frame)
-            self.flying.discard(tag)
+            self.kinds.pop(tag, None)
+            self.pending.pop(tag, None)
         elif event.name in ("UnitDoneEvent", "UnitTypeChangeEvent", "UnitOwnerChangeEvent"):
+            if event.name == "UnitDoneEvent" and (where := self.pending.pop(tag, None)):
+                self.observe(event.frame, tag, unit, where, birth=True)
+                return
+            old = self.current.get(tag)
+            if old and old.role == "army" and self.kinds.get(tag) == (old.name, old.role):
+                return  # A mode change doesn't refresh the time of a sighting.
             old = self.forget(tag, event.frame)
-            if event.name == "UnitTypeChangeEvent":
-                if event.unit_type_name.endswith("Flying"):
-                    self.flying.add(tag)
-                else:
-                    self.flying.discard(tag)
-            # A type change alone does not tell us where a flying building landed.
-            if old and old.role != "army" and unit.kind in FACILITY_ORDER:
-                self.observe(event.frame, tag, unit, (old.x, old.y))
+            # A type change alone cannot locate a landing.
+            where = point(getattr(event, "location", None))
+            if not where and old and old.role != "army":
+                where = (old.x, old.y)
+            self.observe(event.frame, tag, unit, where)
 
     def loss(self, event, unit):
         if unit.kind in UNIT_ORDER and (xy := point(getattr(event, "location", None))):
             self.losses.append(Mark(event.frame, unit.owner, unit.kind, *xy, "loss"))
 
     def finish(self):
-        # A fixed schematic for missing terrain. Never reframe in response to a seek.
-        events = self.structures + self.sightings + self.losses
-        bounds = None
-        if events:
-            x = [e.x for e in events]
-            y = [e.y for e in events]
-            bounds = min(x) - 12, min(y) - 12, max(x) + 12, max(y) + 12
         return Battlefield(
-            tuple(self.structures), tuple(self.sightings), tuple(self.losses), bounds
+            tuple(self.structures),
+            tuple(self.sightings),
+            tuple(self.losses),
+            tuple(self.births),
         )

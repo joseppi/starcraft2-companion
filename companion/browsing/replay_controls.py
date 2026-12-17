@@ -158,10 +158,11 @@ class Transport(QWidget):
         self.clock.setStyleSheet("font:600 15px 'Segoe UI';color:#f5f8fe;")
         self.total = label("")
         self.total.setStyleSheet("font:14px 'Segoe UI';color:#c8d7e6;")
-        self.legend = label("▣  Bases      ●  Sightings")
+        self.legend = label("▣  Buildings      ●  Troop estimates")
         self.legend.setStyleSheet("font:14px 'Segoe UI';color:#e4ecf7;")
         self.legend.setToolTip(
-            "Reported positions fade after ten seconds. Zoom in to inspect structures."
+            "Movement is estimated from orders and sightings. "
+            "Mining workers stay in the side panels. The map shows worker moves, attacks and repairs."
         )
         self.last = self.control("Last 60 s", "Play the final minute at the selected speed", True)
         self.drawing = DrawingTools(camera, parent)

@@ -8,6 +8,7 @@ from ..imports import MAX_REPLAY, decode_replay
 from ..map_depot import remember_map
 from ..producer_replay import ProducerReplay
 from ..replay_field import Battlefield, FieldRecorder
+from ..replay_motion import Motion
 from ..replay_timeline import PlayerTimeline, build_timelines
 from . import index
 from .extract import extract
@@ -25,6 +26,7 @@ class Match:
     source: Path | None = field(default=None, repr=False, compare=False)
     map_hash: str = ""
     battlefield: Battlefield | None = field(default=None, repr=False, compare=False)
+    motion: Motion | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if len(self.pair) != 2 or len(self.timelines) != 2:
@@ -89,19 +91,34 @@ def decode(raw, *, expected="", event=LOCAL):
     )
 
 
-def with_battlefield(match, archive):
+def with_battlefield(match, archive, store=None):
     """Rebuild the optional spatial index lazily from a checked archived original."""
-    if match.battlefield is not None:
+    raw = None
+    if match.battlefield is None:
+        raw = archive.original(match.origin)
+        if raw is None:
+            raise ValueError("Original replay unavailable.")
+        fresh = decode(raw, expected=match.origin, event=match.pair[0].card.event)
+        if fresh.end != match.end or {r.card.pid for r in fresh.pair} != {
+            r.card.pid for r in match.pair
+        }:
+            raise ValueError("Archived replay participants or duration changed.")
+        match = replace(match, map_hash=fresh.map_hash, battlefield=fresh.battlefield)
+    if match.motion is not None or not match.battlefield.births:
         return match
-    raw = archive.original(match.origin)
-    if raw is None:
-        raise ValueError("Original replay unavailable.")
-    fresh = decode(raw, expected=match.origin, event=match.pair[0].card.event)
-    if fresh.end != match.end or {r.card.pid for r in fresh.pair} != {
-        r.card.pid for r in match.pair
-    }:
-        raise ValueError("Archived replay participants or duration changed.")
-    return replace(match, map_hash=fresh.map_hash, battlefield=fresh.battlefield)
+    # Only the map needs player commands. A tracker-only recording, missing
+    # source, or unsupported command stream still has usable map evidence.
+    try:
+        if raw is None:
+            raw = archive.original(match.origin)
+        if raw is None and (store is not None or match.source):
+            raw = index.original(store, match.origin, path=match.source)
+        if raw and sha256(raw).hexdigest() == match.origin:
+            game = decode_replay(raw)
+            return replace(match, motion=Motion(match.battlefield, game))
+    except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError):
+        pass
+    return match
 
 
 def import_file(store, path, *, expected=""):

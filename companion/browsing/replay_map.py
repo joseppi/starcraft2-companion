@@ -67,7 +67,7 @@ class ReplayMap(QWidget):
         self.seek(self.axis.value())
         self.view.jobs.submit(
             "battlefield",
-            partial(prepare, self.view.service.folder, match, self.view.archive),
+            partial(prepare, self.view.service.folder, match, self.view.archive, self.view.store),
             self.ready,
             self.failed,
         )

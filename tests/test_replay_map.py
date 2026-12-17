@@ -1,12 +1,15 @@
 """Spatial evidence, playback and resizing in the real selected-match viewer."""
 
 import os
+from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 from threading import Event
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from test_browsing import event, game
 from test_browsing_ui import opened
@@ -17,7 +20,7 @@ from companion.browsing.battlefield import ReplayCamera, clusters
 from companion.browsing.replay_panels import ReplaySplit
 from companion.opponents.tracker import FPS
 from companion.planning.reference import GAME5_HASH
-from companion.replay_field import FieldRecorder
+from companion.replay_field import Battlefield, FieldRecorder, Mark
 from companion.replay_timeline import LOSS_WINDOW, build_timelines
 
 
@@ -53,17 +56,52 @@ def test_recorded_sites_lift_recycle_and_expiry_are_reversible():
     assert not field.at(1).structures[0].ready
     assert field.at(10).structures[0].ready
     assert not field.at(14).sightings
+    assert [m.name for m in field.at(14).births] == ["Marine"]
+    assert not field.at(16).births
     assert not field.at(18).structures and not field.at(24).structures
     assert not field.at(20).sightings and not field.at(26).sightings
     assert field.at(28).structures[0].x == 20
     assert [(m.owner, m.name, m.x) for m in field.at(29).sightings] == [(5, "Ravager", 12)]
-    assert not field.at(29 + LOSS_WINDOW).sightings
+    assert field.at(399).sightings == field.at(29).sightings
+    assert not field.at(400).sightings
     assert len(field.at(18 + LOSS_WINDOW).losses) == 1
     assert not field.at(19 + LOSS_WINDOW).losses
     assert [(m.frame, m.owner) for m in field.losses] == [(19, 2)]
     assert first.losses == (19,) and not second.losses
     assert field.at(16).sightings[0].name == "Marine"
     assert not field.at(16).losses
+
+
+@pytest.fixture
+def replay_camera(app):
+    camera = ReplayCamera()
+    camera.tile = QImage(16, 16, QImage.Format_RGB32)
+    camera.tile.fill(Qt.black)
+    camera.slots = {2: 0}
+    camera.colors = ("#70bdff",)
+    camera.sides = (SimpleNamespace(player="A", race="Terran", pid=2),)
+    camera.art = {"Terran": object()}
+    return camera
+
+
+def test_idle_troops_stay_at_full_opacity_until_death(replay_camera, monkeypatch):
+    camera = replay_camera
+    survivor = Mark(0, 2, "Marine", 10, 10, "army", tag=1)
+    unit = Mark(0, 2, "Marine", 10, 10, "army", tag=2, until=3 * LOSS_WINDOW)
+    camera.field = Battlefield((), (), (), (survivor, unit))
+    camera.bounds = camera.field.bounds
+    monkeypatch.setattr(camera, "icon_tile", lambda *_: camera.tile)
+    camera.seek(0)
+    initial = camera.grab().toImage()
+    for frame in (LOSS_WINDOW - 1, 2 * LOSS_WINDOW, unit.until - 1):
+        camera.seek(frame)
+        assert camera.mobile == (survivor, unit)
+        assert camera.grab().toImage() == initial
+    camera.seek(unit.until)
+    assert camera.mobile == (survivor,)
+    assert camera.grab().toImage() != initial
+    camera.seek(0)
+    assert camera.grab().toImage() == initial
 
 
 @pytest.mark.skipif(not os.getenv("SC2_TEST_REPLAY"), reason="Optional ByuN vs Dark game 5")
@@ -75,15 +113,21 @@ def test_reference_end_fight_and_result():
     at = round((22 * 60 + 30) * FPS)
     assert not field.at(0).sightings
     assert len(field.at(0).structures) == 2
+    assert Counter(m.name for m in field.at(0).births) == {"SCV": 12, "Drone": 12, "Overlord": 1}
     assert len(field.losses) == sum(len(t.losses) for t in match.timelines)
     scene = field.at(at)
-    assert len(scene.sightings) == 40
+    assert len(scene.sightings) == 66
+    assert len(scene.births) == 108
+    assert len({m.tag for m in (*scene.sightings, *scene.births)}) == 174
     assert [len(g) for g in clusters(scene.losses)] == [11]
     for track, n in zip(match.timelines, (3, 8), strict=True):
         assert sum(u.lost for u in track.at(at).units) == n
         assert sum(m.owner == track.pid for m in scene.losses) == n
     assert field.at(match.end) != scene
     assert field.at(at) == scene
+    assert (
+        match_data.with_battlefield(match, SimpleNamespace(original=lambda _: b"changed")) is match
+    )
 
 
 def test_map_priority_independent_edges_and_layout_persistence(app, tmp_path):
@@ -235,7 +279,7 @@ def test_switch_clears_previous_map_and_discards_late_task(
     (first, origin), (second, other) = local_replays
     started, resume = Event(), Event()
 
-    def prepare(folder, match, archive):
+    def prepare(folder, match, archive, store):
         if match.origin == origin:
             started.set()
             resume.wait(5)

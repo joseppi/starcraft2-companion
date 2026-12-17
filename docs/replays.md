@@ -14,7 +14,11 @@ Open a whole match and choose **Replay map**. The header shows the recorded winn
 
 Use **Last 60 s** to watch the finish in 7.5 seconds at the default 8× speed. Drag the bottom timeline to pause and seek. Its bars show each player's unit losses. The side panels show living units and losses over the last ten seconds. Hover over an icon or a group of losses for details.
 
-The map uses recorded events offline. Bases stay visible at confirmed locations. Dots show recent sightings and fade after ten seconds. The recording can leave long gaps between sightings, especially early on. If the exact terrain is missing, a schematic shows the recorded positions.
+The map uses recorded events offline. Bases stay visible at confirmed locations. If the exact terrain is missing, a schematic shows the recorded positions.
+
+The map uses orders to estimate movement between recorded sightings. When updates stop, combat units stay visible at their last recorded or estimated position. A recorded death removes the unit immediately. Hover over a troop to check when it was last seen or whether its position is estimated.
+
+The side panels count all workers and their recent losses. The map hides routine mining and shows workers when orders send them scouting, fighting, repairing or moving away. A count beside a base shows workers ordered to repair it whose individual positions are still unknown. A direct order to gather minerals or gas hides the worker again. For queued orders, Companion estimates when the worker switches tasks. If the replay has no usable commands, workers stay off the map.
 
 Drag either divider to resize the players and map. Companion remembers your widths. Double-click a divider or focus it and press Home to restore automatic sizing. Scroll to zoom, drag to pan and use **Fit** to reset the camera. Press Escape to leave fullscreen.
 

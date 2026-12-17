@@ -1,10 +1,11 @@
 """Local replay terrain and the recorded layer of the Watch camera."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from functools import lru_cache
-from math import hypot
+from itertools import chain
+from math import cos, hypot, pi, sin, tau
 
-from PySide6.QtCore import QPointF, QRect, Qt
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QPen, QPolygonF
 
 from .. import map_depot, map_preview
@@ -12,7 +13,8 @@ from ..model import stamp
 from ..opponents.tracker import FPS
 from ..play.battle_camera import BattleCamera, scheme
 from ..play.ticket_art import line
-from ..replay_timeline import LOSS_WINDOW
+from ..replay_workers import MAP_WORKERS
+from .army_groups import ICON, Symbol
 from .match_data import with_battlefield
 
 
@@ -32,8 +34,8 @@ def local_terrain(folder, key):
     return map_preview.render(catalog.map_data(key))
 
 
-def prepare(folder, match, archive):
-    match = with_battlefield(match, archive)
+def prepare(folder, match, archive, store=None):
+    match = with_battlefield(match, archive, store)
     try:
         terrain = local_terrain(folder, match.map_hash)
     except Exception:  # noqa: BLE001 - malformed MPQs raise parser-specific exceptions.
@@ -54,6 +56,51 @@ def clusters(losses):
     return sorted(groups, key=len, reverse=True)
 
 
+def marker_pixels(mark, pixels_per_tile):
+    tiles = 1.15 if mark.name in MAP_WORKERS else 1.45
+    return min(70, max(5, round(tiles * pixels_per_tile)))
+
+
+def icon_tile(art, name, pixels):
+    """Filter small icons once at the target pixel size, including fractional DPI."""
+    art.prepare(name)
+    return art.pack.images[name].scaled(pixels, pixels, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+
+def troop_centers(mobile, locate, scale):
+    """Fan out icons sharing a tracker cell. Keep the recorded point at the center."""
+    counts = Counter((m.x, m.y) for m in mobile)
+    seen = Counter()
+    for mark in mobile:
+        key = mark.x, mark.y
+        q = locate(mark)
+        count = counts[key]
+        if count > 1:
+            angle = tau * seen[key] / count
+            seen[key] += 1
+            radius = min(0.9, 0.38 / sin(pi / count)) * scale
+            q += QPointF(cos(angle), sin(angle)) * radius
+        yield mark, q
+
+
+def repair_symbol(crew, center, markers, viewport):
+    """Keep the count next to its target, even when the building icon hits its size cap."""
+    for symbol in markers:
+        site = symbol.members[0]
+        if site.role != "base" or site.owner != crew[0].owner:
+            continue
+        if hypot(site.x - crew[0].x, site.y - crew[0].y) <= 1:
+            offset = (symbol.size + ICON) / 2 + 4
+            side = -1 if symbol.center.x() >= offset + ICON / 2 else 1
+            center = symbol.center + QPointF(side * offset, 0)
+            break
+    result = Symbol(crew, center, ICON)
+    bounds = result.bounds
+    center.setX(max(ICON / 2, min(center.x(), viewport.width() - ICON / 2)))
+    center.setY(max(ICON / 2, min(center.y(), viewport.height() - bounds.height() + ICON / 2)))
+    return result
+
+
 class ReplayCamera(BattleCamera):
     def __init__(self):
         super().__init__()
@@ -61,13 +108,17 @@ class ReplayCamera(BattleCamera):
         self.setAccessibleName(
             "Replay battlefield. Drag or use arrows to pan. Scroll to zoom. Home fits the map."
         )
+        self.icon_tile = lru_cache(maxsize=384)(icon_tile)
         self.clear()
 
     def clear(self, message="Loading replay map…"):
         self.empty_message = message
         self.bounds = self.tile = self.field = self.scene = self.drag = None
+        self.motion = None
+        self.mobile = ()
         self.labels = []
         self.hits.clear()
+        self.icon_tile.cache_clear()
         self.setToolTip("")
         self.reset()
 
@@ -78,15 +129,25 @@ class ReplayCamera(BattleCamera):
         self.colors = scheme(self.sides)
         self.art = art
         self.field = match.battlefield
-        if not self.field.bounds:
+        self.motion = match.motion
+        if not (bounds := self.field.bounds):
             return
         self.tile = terrain.image if terrain else None
-        self.bounds = terrain.bounds if terrain else self.field.bounds
+        self.bounds = terrain.bounds if terrain else bounds
 
     def seek(self, frame):
         if self.field:
             self.frame = frame
             self.scene = self.field.at(frame)
+            self.mobile = (
+                self.motion.on_map(frame)
+                if self.motion is not None
+                else tuple(
+                    m
+                    for m in chain(self.scene.births, self.scene.sightings)
+                    if m.name not in MAP_WORKERS
+                )
+            )
             self.groups = clusters(self.scene.losses)
             self.update()
 
@@ -105,8 +166,10 @@ class ReplayCamera(BattleCamera):
         self.labels.clear()
         if self.scene is None:
             return
+        ratio = self.devicePixelRatioF()
+        bases = []
         opening = not self.field.sightings or self.frame < self.field.sightings[0].frame
-        for mark in (*self.scene.structures, *self.scene.sightings):
+        for mark in self.scene.structures:
             if mark.role == "structure" and mark.ready and self.zoom < 1.6 and not opening:
                 continue
             q = locate(mark)
@@ -114,16 +177,60 @@ class ReplayCamera(BattleCamera):
                 continue
             i = self.slots[mark.owner]
             status = "" if mark.ready else " · Under construction"
-            if mark.role == "army":
-                age = (self.frame - mark.frame) / LOSS_WINDOW
-                p.setOpacity(min(1.0, 1.4 * (1 - age)))
-                status = " · Seen at " + stamp(mark.frame / FPS)
             radius = 1.85 if mark.role == "base" else 1.1
             r = self.symbol(
                 p, mark, q, QColor(self.colors[i]), scale, i, radius=radius, ready=mark.ready
             )
-            p.setOpacity(1)
+            if mark.role == "base":
+                bases.append(Symbol([mark], q, 2 * r))
             self.hits.append((q, max(5, r), f"{self.sides[i].player} · {mark.name}{status}"))
+
+        # A repair order locates the building, not each worker around it.
+        crews = defaultdict(list)
+        individuals = []
+        for mark in self.mobile:
+            if mark.repair_order:
+                crews[mark.owner, mark.name, mark.x, mark.y].append(mark)
+            else:
+                individuals.append(mark)
+        troops = troop_centers(individuals, locate, min(70 / ratio, 1.45 * scale))
+        markers = [
+            Symbol([mark], q, marker_pixels(mark, scale * ratio) / ratio)
+            for mark, q in troops
+            if clip.contains(q)
+        ]
+        for crew in crews.values():
+            center = locate(crew[0])
+            if self.rect().contains(center.toPoint()):
+                markers.append(repair_symbol(crew, center, bases, self.rect()))
+        counts = []
+        for symbol in markers:
+            mark, q = symbol.members[0], symbol.center
+            i = self.slots[mark.owner]
+            r = self.paint_icon(p, mark, q, i, round(symbol.size * ratio), ratio)
+            name = mark.name
+            count = len(symbol.members)
+            if count > 1:
+                name = f"{count} × {name}"
+            if mark.repair_order:
+                status = " · Repair order · Estimated position"
+            else:
+                status = (
+                    " · Estimated position"
+                    if mark.estimated
+                    else " · Last seen at " + stamp(mark.frame / FPS)
+                )
+            tip = f"{self.sides[i].player} · {name}{status}"
+            self.hits.append((q, max(3, r), tip))
+            if count > 1:
+                counts.append((symbol.badge.toRect(), self.colors[i], count, tip))
+        # Close-up sprites can intentionally overlap. Keep their counts on top.
+        for badge, color, count, tip in counts:
+            p.setPen(QPen(QColor(color), 1))
+            p.setBrush(QColor("#071220"))
+            p.drawRoundedRect(badge, 6, 6)
+            line(p, badge, str(count), 16, "#ffffff", True, Qt.AlignCenter)
+            self.labels.append((badge, tip))
         for group in self.groups:
             center = sum((locate(m) for m in group), QPointF()) / len(group)
             if self.rect().contains(center.toPoint()):
@@ -134,6 +241,28 @@ class ReplayCamera(BattleCamera):
             p.setBrush(QColor("#101b2c"))
             p.drawRoundedRect(rect, 5, 5)
             line(p, rect, "Schematic · Terrain unavailable", 12, "#dbe6f8", False, Qt.AlignCenter)
+
+    def paint_icon(self, p, mark, q, index, size, ratio):
+        color = QColor(self.colors[index])
+        r = size / (2 * ratio)
+        if size < 9:
+            p.setPen(QPen(QColor("#071220"), 1 / ratio))
+            p.setBrush(color)
+            p.drawEllipse(q, r, r)
+            return r
+        border = 1 if size < 17 else 1.5 if size < 34 else 2
+        p.setPen(QPen(color, border / ratio))
+        p.setBrush(color.darker(500))
+        p.drawEllipse(q, r, r)
+        image = self.icon_tile(self.icon_pack(index), mark.name, size - round(border))
+        target = QRectF(
+            round(q.x() * ratio - image.width() / 2) / ratio,
+            round(q.y() * ratio - image.height() / 2) / ratio,
+            image.width() / ratio,
+            image.height() / ratio,
+        )
+        p.drawImage(target, image)
+        return r
 
     def annotate(self, p, center, group):
         n = len(group)
