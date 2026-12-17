@@ -3,6 +3,7 @@
 from bisect import bisect_right
 from collections import Counter, deque
 from dataclasses import dataclass, replace
+from heapq import merge
 from math import hypot
 from operator import attrgetter
 
@@ -101,10 +102,12 @@ class _Fight:
         self.losses = []
         self.recent = deque()
         self.army_losses = 0
+        self.last_activity = 0
 
     def add(self, loss):
         self.losses.append(loss)
         self.recent.append(loss)
+        self.last_activity = max(self.last_activity, loss.frame)
         if loss.name in ARMY:
             self.army_losses += 1
 
@@ -126,47 +129,55 @@ class _Fight:
             self.losses.sort(key=attrgetter("frame"))
             self.recent = deque(self.losses)
 
-    def distance(self, loss):
-        while self.recent and self.recent[0].frame <= loss.frame - QUIET:
+    def distance(self, event):
+        # A damage sample can keep a fight open past its last casualty. Keep that
+        # location as the anchor so a batch of samples cannot move the front.
+        cutoff = min(event.frame - QUIET, self.losses[-1].frame - 1)
+        while self.recent[0].frame <= cutoff:
             self.recent.popleft()
-        if not self.recent:
-            return None
         # A cluster of military deaths can spread over a wider front. Neither a
         # lone pickoff nor a worker raid should extend its reach into another fight.
-        wide = self.army_losses >= 2 and loss.name in ARMY
+        wide = self.army_losses >= 2 and event.name in ARMY
         x, y = centroid(self.recent)
-        offset = hypot(x - loss.x, y - loss.y)
+        offset = hypot(x - event.x, y - event.y)
         nearest = float("inf")
         for mark in self.recent:
             radius = ARMY_RADIUS if wide and mark.name in ARMY else RADIUS
             # Follow a retreat without joining distant fronts through a chain of deaths.
             if offset <= 1.5 * radius:
-                gap = hypot(mark.x - loss.x, mark.y - loss.y)
+                gap = hypot(mark.x - event.x, mark.y - event.y)
                 if gap <= radius:
                     nearest = min(nearest, gap)
         return nearest
 
 
-def battles(losses, end):
-    """Assign each loss once and keep the final reports ordered by first contact."""
+def battles(losses, end, *, contacts=()):
+    """Only losses start fights. Nearby damage samples reset the same quiet timer."""
     finished = []
     active = []
-    for loss in losses:
+    for event in merge(losses, contacts, key=attrgetter("frame")):
         nearest, distance = None, float("inf")
+        ongoing = []
         for fight in active:
-            gap = fight.distance(loss)
-            if gap is None:
+            if fight.last_activity + QUIET <= event.frame:
                 finished.append(fight)
-            elif gap < distance:
+                continue
+            ongoing.append(fight)
+            gap = fight.distance(event)
+            if gap < distance:
                 nearest, distance = fight, gap
-        active = [fight for fight in active if fight.recent]
+        active = ongoing
+        if not isinstance(event, Loss):
+            if nearest is not None:
+                nearest.last_activity = event.frame
+            continue
         if nearest is None:
             nearest = _Fight()
             active.append(nearest)
-        nearest.add(loss)
+        nearest.add(event)
         nearest.collect_flanks(active)
     fights = sorted(finished + active, key=lambda f: f.losses[0].frame)
     return tuple(
-        Battle(i, tuple(fight.losses), min(end, fight.losses[-1].frame + QUIET))
+        Battle(i, tuple(fight.losses), min(end, fight.last_activity + QUIET))
         for i, fight in enumerate(fights, 1)
     )

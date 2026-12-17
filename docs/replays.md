@@ -16,11 +16,15 @@ Use **Last 60 s** to watch the finish in 7.5 seconds at the default 8× speed. D
 
 The side panels show living units.
 
-**Battle reports** track each fight separately. Match a letter on the map to its report to see the units each side lost. A fight closes after five seconds of game time without another loss nearby. The totals cover the whole fight, even when it moves.
+**Battle reports** track each fight separately. Match a letter on the map to its report to see the units each side lost. The first loss starts a fight. Each nearby loss or sign of combat resets a five-second game timer. The totals cover the whole fight, even when it moves.
+
+The replay [periodically records units that dealt or took damage](https://github.com/Blizzard/s2protocol#tracker-events). These samples can extend an active fight. They don’t give the time of each hit, add to the loss count or reopen a finished fight.
 
 Losses normally group within 10 tiles. Once two military units have fallen in the same fight, military losses within 18 tiles of a recent military loss can join it. That includes early casualties on either flank while the fight is still active. Worker raids keep the smaller range. Reports include only enemy kills with recorded locations. A worker raid names the attacker only when the replay credits the same unit with every kill.
 
-Click a report title or its map label to focus the camera without changing the replay time. Click it again or use **Fit** to see the full map. Finished reports fade after eight real seconds at any speed. Hovering over a report or focusing the fight keeps it visible. **History** pauses playback and lists completed fights up to the current time, including isolated losses that skip the notification.
+Map labels disappear when the fight closes. Click a report title or its map label to focus the camera without changing the replay time. The selected location stays marked until you click again or use **Fit** to see the full map.
+
+Finished reports fade after eight real seconds at any speed. Hovering over a report or focusing the fight keeps it visible. **History** pauses playback and lists completed fights up to the current time, including isolated losses that skip the notification. Select a report to show its location on the map.
 
 Select **Replay** on a report to watch from two seconds before the first loss until the fight closes. **Back to** returns to the previous replay time. With the report list focused, Enter toggles the camera and R replays the selected report.
 

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from math import isfinite
 
-from .replay_battles import Loss
+from .replay_battles import Loss, battles
 from .replay_timeline import BASES, FACILITY_ORDER, FAMILY, UNIT_ORDER
 
 
@@ -52,6 +52,10 @@ class Battlefield:
     sightings: tuple[Mark, ...]
     losses: tuple[Loss, ...]
     births: tuple[Mark, ...] = ()
+    contacts: tuple[Mark, ...] = ()
+
+    def battles(self, end):
+        return battles(self.losses, end, contacts=self.contacts)
 
     @property
     def bounds(self):
@@ -93,6 +97,7 @@ class FieldRecorder:
         self.sightings = []
         self.births = []
         self.losses = []
+        self.contacts = []
 
     def forget(self, tag, frame):
         old = self.current.pop(tag, None)
@@ -114,6 +119,7 @@ class FieldRecorder:
         marker = Mark(frame, unit.owner, name, *where, role, unit.ready, tag=tag)
         self.current[tag] = marker
         events.append(marker)
+        return marker
 
     def positions(self, event, entities):
         # The engine-free reader provides raw indices, not sc2reader unit objects.
@@ -125,7 +131,11 @@ class FieldRecorder:
                 continue
             tag = self.by_index.get(index)
             if (unit := entities.get(tag)) is not None:
-                self.observe(event.frame, tag, unit, point(raw))
+                marker = self.observe(event.frame, tag, unit, point(raw))
+                # UnitPositionsEvent samples units that dealt or took damage. Births,
+                # mode changes and estimated movement are not evidence of combat.
+                if marker is not None and marker.name in UNIT_ORDER:
+                    self.contacts.append(marker)
 
     def change(self, event, unit):
         tag = event.unit_id
@@ -170,4 +180,5 @@ class FieldRecorder:
             tuple(self.sightings),
             tuple(self.losses),
             tuple(self.births),
+            tuple(self.contacts),
         )

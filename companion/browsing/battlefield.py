@@ -13,7 +13,6 @@ from ..model import stamp
 from ..opponents.tracker import FPS
 from ..play.battle_camera import BattleCamera, scheme
 from ..play.ticket_art import line
-from ..replay_battles import battles
 from ..replay_workers import MAP_WORKERS
 from .army_groups import ICON, Symbol
 from .match_data import with_battlefield
@@ -41,7 +40,7 @@ def prepare(folder, match, archive, store=None):
         terrain = local_terrain(folder, match.map_hash)
     except Exception:  # noqa: BLE001 - malformed MPQs raise parser-specific exceptions.
         terrain = None
-    return match, terrain, battles(match.battlefield.losses, match.end)
+    return match, terrain, match.battlefield.battles(match.end)
 
 
 def marker_pixels(mark, pixels_per_tile):
@@ -173,7 +172,9 @@ class ReplayCamera(BattleCamera):
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             for rect, number in self.report_hits:
-                if rect.contains(event.position().toPoint()):
+                if rect.contains(event.position().toPoint()) and any(
+                    b.number == number for b in self.reports
+                ):
                     self.report_clicked.emit(number)
                     event.accept()
                     return

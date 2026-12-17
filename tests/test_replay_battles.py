@@ -13,7 +13,7 @@ from companion.browsing.icons import BrowseArt
 from companion.browsing.report_cards import replay_rect
 from companion.opponents.tracker import FPS
 from companion.replay_battles import QUIET, Battle, Loss, battles
-from companion.replay_field import FieldRecorder
+from companion.replay_field import FieldRecorder, Mark
 from companion.replay_timeline import build_timelines
 from companion.timeline import Pack
 
@@ -33,6 +33,51 @@ def test_preserve_entire_moving_fight_and_close_after_local_quiet():
     assert raid.at(other.frame - 1) is None
     assert last.losses == (again,) and last.closed == again.frame + 5
     assert last.at(last.closed) == last
+
+
+def test_tracker_damage_bridges_a_gap_without_adding_losses_or_changing_the_killer():
+    lib, first, second, base = (i << 18 for i in range(1, 5))
+    events = [
+        event("UnitBornEvent", 0, lib, 2, "Liberator", location=(30, 30)),
+        event("UnitBornEvent", 0, first, 5, "Drone"),
+        event("UnitBornEvent", 0, second, 5, "Drone"),
+        event("UnitBornEvent", 0, base, 5, "Hatchery", location=(30, 30)),
+        event("UnitDiedEvent", 10, first, killer_pid=2, killing_unit_id=lib, location=(31, 31)),
+        event("UnitPositionsEvent", 90, positions=[(1, (30, 30))]),
+        event("UnitDiedEvent", 150, second, killer_pid=2, killing_unit_id=lib, location=(32, 31)),
+        event("UnitBornEvent", 170, 5 << 18, 5, "Drone", location=(31, 31)),
+        event("UnitPositionsEvent", 180, positions=[(4, (30, 30)), (3, (31, 31))]),
+        event("UnitTypeChangeEvent", 190, lib, 2, "LiberatorAG", location=(30, 30)),
+    ]
+    recorder = FieldRecorder()
+    build_timelines(events, origin="c" * 64, players=(2, 5), end=500, recorder=recorder)
+    field = recorder.finish()
+    assert [(m.frame, m.tag) for m in field.contacts] == [(90, lib)]
+    (raid,) = field.battles(500)
+    assert raid.at(10 + QUIET).closed is None
+    assert raid.at(149).counts(5) == {"Drone": 1}
+    assert raid.counts(5) == {"Drone": 2} and raid.attacker == "Liberator"
+    assert raid.last == 150 and raid.closed == 150 + QUIET
+
+
+def test_damage_extends_only_the_nearest_live_fight_and_cannot_move_or_revive_it():
+    losses = (Loss(10, 2, "Marine", 10, 20), Loss(15, 5, "Zergling", 29, 20))
+    contacts = (
+        Mark(5, 5, "Queen", 90, 90, "army"),
+        Mark(90, 5, "Queen", 19, 20, "army"),  # Within range of both, closer to the first.
+        Mark(140, 2, "Marine", 28, 20, "army"),  # The second is over.
+        Mark(170, 5, "Queen", 11, 20, "army"),
+        Mark(170 + QUIET, 5, "Queen", 10, 20, "army"),
+    )
+    assert not battles((), 500, contacts=contacts)
+    assert battles(losses, 500, contacts=contacts[:3])[0].closed == 90 + QUIET
+    first, second = battles(losses, 500, contacts=contacts)
+    assert first.closed == 170 + QUIET and second.closed == 15 + QUIET
+    assert first.losses == losses[:1] and first.center == (10, 20)
+    assert second.losses == losses[1:]
+    assert first.at(first.closed - 1).closed is None
+    assert first.at(first.closed) == first
+    assert battles(losses, 190, contacts=contacts[:4])[0].closed == 190
 
 
 def test_nearest_front_wins_and_a_same_frame_chain_does_not_span_the_map():
@@ -177,7 +222,7 @@ def viewer(app, service, monkeypatch):
     r.bind_art({race: BrowseArt(pack, race) for race in ("Terran", "Zerg")})
     r.controls.bind(match, r.colors)
     terrain = SimpleNamespace(image=None, bounds=(0, 0, 120, 120))
-    r.ready((match, terrain, battles(match.battlefield.losses, match.end)))
+    r.ready((match, terrain, match.battlefield.battles(match.end)))
     r.show()
     app.processEvents()
     monkeypatch.setattr(r.reports.rows, "hovered", lambda: None)
@@ -208,13 +253,19 @@ def test_every_fight_updates_and_scrubbing_hides_future_results(viewer, app):
     assert [c.totals for c in panel.cards] == [(0, 2), (1, 1), (1, 0)]
     assert panel.cards[0].source == "Liberator"
     assert len(r.camera.reports) == 3 and all(c.live for c in panel.cards)
+    r.scrub(125 + QUIET - 1)
+    assert [b.number for b in r.camera.reports] == [1, 2]
     r.scrub(125 + QUIET)
     assert [c.battle.number for c in panel.cards] == [2, 1]  # Singleton C is in History.
     assert len(panel.completed) == 2 and panel.cards[0].live and not panel.cards[1].live
+    assert [b.number for b in r.camera.reports] == [2]
     r.scrub(260)
+    assert not r.camera.reports and len(panel.cards) == 2
     panel.history.click()
     assert [c.battle.number for c in panel.cards] == [2, 1, 3]
     assert panel.cards[2].title == "Marauder lost"
+    r.camera.grab()
+    assert not r.camera.reports and not r.camera.report_hits
     r.scrub(110)
     assert not panel.history.isChecked() and not panel.completed
     assert panel.cards[0].totals == (0, 1)
@@ -223,18 +274,39 @@ def test_every_fight_updates_and_scrubbing_hides_future_results(viewer, app):
     assert not panel.cards and not r.camera.reports and not panel.expiry.isActive()
 
 
+def test_closed_pin_stops_accepting_clicks_before_repaint_and_history_keeps_live_pin(viewer):
+    r, panel, _ = viewer
+    r.scrub(125 + QUIET - 1)
+    r.camera.grab()
+    old = next(rect for rect, n in r.camera.report_hits if n == 1)
+    r.scrub(125 + QUIET)
+    QTest.mouseClick(r.camera, Qt.LeftButton, pos=old.center())
+    assert r.camera.focused is None
+    panel.history.click()
+    assert [b.number for b in r.camera.reports] == [2]
+    r.camera.grab()
+    ((live, number),) = r.camera.report_hits
+    assert number == 2
+    QTest.mouseClick(r.camera, Qt.LeftButton, pos=live.center())
+    assert not panel.history.isChecked() and r.camera.focused == 2
+    assert [b.number for b in r.camera.reports] == [2]
+
+
 def test_title_and_map_label_toggle_location_without_seeking(viewer, app):
     r, panel, _ = viewer
     r.scrub(260)
     app.processEvents()
     click_card(panel, 1)
     assert r.camera.focused == 1 and r.camera.zoom > 1
+    assert [b.number for b in r.camera.reports] == [1]
     assert r.camera.center.x() == pytest.approx(25 / 120)
     assert r.camera.center.y() == pytest.approx(1 - 88 / 120)
     assert r.axis.value() == 260 and not r.timer.isActive()
     click_card(panel, 1)
     assert r.camera.center == QPointF(0.5, 0.5)
     assert r.camera.focused is None and r.camera.zoom == 1
+    assert not r.camera.reports
+    r.scrub(140)
     r.camera.grab()
     pin = next(rect for rect, n in r.camera.report_hits if n == 1)
     QTest.mouseClick(r.camera, Qt.LeftButton, pos=pin.center())
@@ -257,6 +329,7 @@ def test_expiration_uses_wall_time_even_when_paused(viewer, rate):
     clock[0] = 6 / rate
     r.tick()
     assert r.axis.value() > 252 and len(panel.cards) == 2
+    assert not r.camera.reports
     r.pause()
     clock[0] += 7.9
     panel.expire()
@@ -313,7 +386,7 @@ def test_replay_stops_at_close_and_back_restores_exact_cursor(viewer):
 
 def test_report_column_uses_spare_space_and_respects_manual_widths(viewer, app):
     r, panel, _ = viewer
-    r.scrub(260)
+    r.scrub(125 + QUIET - 1)
     app.processEvents()
     assert r.camera.viewport().width() == r.stage.height() == 768
     assert panel.width() >= 260 and not r.split.rosters[1].reserved
@@ -365,7 +438,9 @@ def test_focus_survives_closing_a_single_loss_or_history_until_fit(viewer, app):
     r.tick()
     assert panel.cards[-1].battle.number == r.camera.focused == 3
     assert not panel.cards[-1].live and 3 not in panel.deadlines
+    assert [b.number for b in r.camera.reports] == [3]
     QTest.keyClick(r.camera, Qt.Key_Home)
+    assert not r.camera.reports
     assert [c.battle.number for c in panel.cards] == [2, 1]
     r.scrub(900)
     panel.history.click()
@@ -373,5 +448,6 @@ def test_focus_survives_closing_a_single_loss_or_history_until_fit(viewer, app):
     click_card(panel, 1)
     panel.history.click()
     assert len(panel.cards) == 1 and panel.cards[0].battle.number == 1
+    assert [b.number for b in r.camera.reports] == [1]
     click_card(panel, 1)
-    assert not panel.cards and r.camera.zoom == 1
+    assert not panel.cards and not r.camera.reports and r.camera.zoom == 1

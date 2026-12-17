@@ -20,7 +20,7 @@ from companion.browsing.battlefield import ReplayCamera
 from companion.browsing.replay_panels import ReplaySplit
 from companion.opponents.tracker import FPS
 from companion.planning.reference import GAME5_HASH
-from companion.replay_battles import QUIET, battles
+from companion.replay_battles import QUIET
 from companion.replay_field import Battlefield, FieldRecorder, Mark
 from companion.replay_timeline import LOSS_WINDOW, build_timelines
 
@@ -65,9 +65,10 @@ def test_recorded_sites_lift_recycle_and_expiry_are_reversible():
     assert [(m.owner, m.name, m.x) for m in field.at(29).sightings] == [(5, "Ravager", 12)]
     assert field.at(399).sightings == field.at(29).sightings
     assert not field.at(400).sightings
-    (fight,) = battles(field.losses, 800)
+    (fight,) = field.battles(800)
     assert fight.at(18) is None and fight.at(19).closed is None
-    assert fight.at(19 + QUIET) == fight
+    assert fight.at(19 + QUIET).closed is None
+    assert fight.closed == 29 + QUIET and fight.at(fight.closed) == fight
     assert [(m.frame, m.owner) for m in field.losses] == [(19, 2)]
     assert first.losses == (19,) and not second.losses
     assert field.at(16).sightings[0].name == "Marine"
@@ -120,11 +121,18 @@ def test_reference_end_fight_and_result():
     assert len(scene.sightings) == 66
     assert len(scene.births) == 108
     assert len({m.tag for m in (*scene.sightings, *scene.births)}) == 174
-    groups = battles(field.losses, match.end)
+    groups = field.battles(match.end)
     assert Counter(m for g in groups for m in g.losses) == Counter(field.losses)
+    # The same Ultralisk kills two SCVs 6.56 seconds apart, with a combat sample in between.
+    (raid,) = (g for g in groups if any(m.frame == 26557 and m.name == "SCV" for m in g.losses))
+    victims = [m for m in raid.losses if m.frame in (26557, 26704) and m.name == "SCV"]
+    before, after = victims
+    assert before.killer == "Ultralisk" and before.killer_tag == after.killer_tag
+    assert any(m.frame == 26640 and m.tag == before.killer_tag for m in field.contacts)
     # At 21:30 the army splits across a wide area. The fight to the south is independent.
     center, south = (g.at(28916) for g in groups if g.start <= 28916 < g.closed)
-    assert (center.counts(1).total(), center.counts(2).total()) == (10, 33)
+    assert (center.counts(1).total(), center.counts(2).total()) == (10, 34)
+    assert center.counts(2)["Drone"] == 1
     assert south.counts(1) == {"Marine": 4, "Widow Mine": 1}
     assert south.counts(2) == {"Ultralisk": 1}
     # At 22:30 the Overview's last ten seconds would miss 51 units in one long battle.

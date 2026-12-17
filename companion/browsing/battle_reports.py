@@ -25,7 +25,6 @@ FADE_SECONDS = 0.35
 class ReportList(QListWidget):
     focus_requested = Signal(int)
     replay_requested = Signal(object)
-    viewport_changed = Signal()
 
     def __init__(self, camera):
         super().__init__()
@@ -49,7 +48,6 @@ class ReportList(QListWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.scheduleDelayedItemsLayout()
-        self.viewport_changed.emit()
 
     def display(self, cards):
         self.live_height = sum(expanded_height(card) for card in cards if card.live)
@@ -154,9 +152,6 @@ class BattleReports(QWidget):
         root.addWidget(self.rows, 1)
         self.expiry = QTimer(self, interval=50)
         self.expiry.timeout.connect(self.expire)
-        # A resize or scroll may happen partway through replacing the list.
-        self.rows.viewport_changed.connect(self.markers, Qt.QueuedConnection)
-        self.rows.verticalScrollBar().valueChanged.connect(self.markers, Qt.QueuedConnection)
         self.clear()
 
     def clear(self):
@@ -281,7 +276,12 @@ class BattleReports(QWidget):
         old = bool(self.cards)
         self.cards = tuple(report(b, self.camera) for b in entries)
         self.rows.display(self.cards)
-        self.markers()
+        # A finished report stays readable without leaving a pin on the map.
+        # Only an explicit camera focus can keep a past location marked.
+        self.camera.reports = self.active + tuple(
+            b for b in self.completed if b.number == self.camera.focused
+        )
+        self.camera.update()
         if self.deadlines and not self.history.isChecked():
             if not self.expiry.isActive():
                 self.expiry.start()
@@ -289,22 +289,6 @@ class BattleReports(QWidget):
             self.expiry.stop()
         if bool(self.cards) != old:
             self.resized.emit()
-
-    def markers(self):
-        # Every ongoing fight stays on the map even if the player scrolls the list.
-        if not self.index:
-            return
-        shown = list(self.active)
-        for i, card in enumerate(self.cards):
-            if card.live:
-                continue
-            visible = self.rows.visualItemRect(self.rows.item(i)).intersects(
-                self.rows.viewport().rect()
-            )
-            if visible or card.battle.number == self.camera.focused:
-                shown.append(card.battle)
-        self.camera.reports = shown
-        self.camera.update()
 
     def focus(self, number):
         if self.camera.focused == number:
