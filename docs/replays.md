@@ -14,7 +14,7 @@ Open a whole match and choose **Replay map**. The header shows the recorded winn
 
 Use **Last 60 s** to watch the finish in 7.5 seconds at the default 8× speed. Drag the bottom timeline to pause and seek. Its bars show each player's unit losses.
 
-The side panels show living units.
+The side panels show living units. The player whose main base started farther left stays on the left throughout the replay. Battle reports follow the same order. If either starting position is missing or the bases line up vertically, Companion keeps the replay's original player order.
 
 **Battle reports** track each fight separately. Match a letter on the map to its report to see the units each side lost. The first loss starts a fight. Each nearby loss or sign of combat resets a five-second game timer. The totals cover the whole fight, even when it moves.
 

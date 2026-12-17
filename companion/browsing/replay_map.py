@@ -17,6 +17,20 @@ from .replay_controls import Transport
 from .replay_panels import ReplaySplit
 
 
+def spawn_order(match):
+    """Keep replay order unless both starting bases establish a left and right."""
+    if match.battlefield is not None:
+        starts = {
+            site.owner: site.x
+            for site in match.battlefield.structures
+            if site.frame == 0 and site.role == "base"
+        }
+        first, second = (starts.get(r.card.pid) for r in match.pair)
+        if first is not None and second is not None and first > second:
+            return (1, 0)
+    return (0, 1)
+
+
 class ReplayMap(QWidget):
     def __init__(self, view, axis):
         super().__init__()
@@ -84,14 +98,19 @@ class ReplayMap(QWidget):
         self.art = self.camera.art = art
         sides = tuple(r.card for r in self.match.pair)
         self.colors = scheme(sides)
-        for panel, side, color in zip(self.split.rosters, sides, self.colors, strict=True):
-            panel.bind(side, color, art[side.race])
+        self.order = spawn_order(self.match)
+        for panel, i in zip(self.split.rosters, self.order, strict=True):
+            side = sides[i]
+            panel.bind(side, self.colors[i], art[side.race])
         self.reports.rows.viewport().update()
 
     def ready(self, result):
         self.match, terrain, index = result
         self.view.remember(self.match)
-        self.camera.bind(self.match, terrain, self.art)
+        # Archived matches acquire their starting positions only after preparation.
+        if self.order != spawn_order(self.match):
+            self.bind_art(self.art)
+        self.camera.bind(self.match, terrain, self.art, self.order)
         self.reports.bind(index)
         self.controls.drawing.setEnabled(bool(self.camera.bounds))
         self.split.fit()
@@ -120,8 +139,8 @@ class ReplayMap(QWidget):
         self.controls.seek(frame)
         self.camera.seek(frame)
         self.reports.seek(frame, self.timer.isActive())
-        for panel, track in zip(self.split.rosters, self.match.timelines, strict=True):
-            panel.seek(track.at(frame))
+        for panel, i in zip(self.split.rosters, self.order, strict=True):
+            panel.seek(self.match.timelines[i].at(frame))
 
     def scrub(self, frame):
         self.pause()

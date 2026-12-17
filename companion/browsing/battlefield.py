@@ -114,11 +114,13 @@ class ReplayCamera(BattleCamera):
         self.setToolTip("")
         self.reset()
 
-    def bind(self, match, terrain, art):
+    def bind(self, match, terrain, art, order):
         self.clear("No positions recorded in this replay.")
-        self.sides = tuple(r.card for r in match.pair)
+        sides = tuple(r.card for r in match.pair)
+        colors = scheme(sides)
+        self.sides = tuple(sides[i] for i in order)
+        self.colors = tuple(colors[i] for i in order)
         self.slots = {s.pid: i for i, s in enumerate(self.sides)}
-        self.colors = scheme(self.sides)
         self.art = art
         self.field = match.battlefield
         self.motion = match.motion

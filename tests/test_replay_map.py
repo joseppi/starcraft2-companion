@@ -202,6 +202,22 @@ def test_map_priority_independent_edges_and_layout_persistence(app, tmp_path):
         splitter.close()
 
 
+@pytest.mark.parametrize(
+    ("first_x", "second_x", "order"),
+    [(20, 140, (0, 1)), (140, 20, (1, 0)), (80, 80, (0, 1)), (140, None, (0, 1))],
+)
+def test_spawn_order_uses_only_original_main_bases(first_x, second_x, order):
+    pair = tuple(SimpleNamespace(card=SimpleNamespace(pid=pid)) for pid in (2, 5))
+    sites = [Mark(0, 2, "Command Center", first_x, 10, "base", until=20)]
+    if second_x is not None:
+        sites.append(Mark(0, 5, "Nexus", second_x, 100, "base"))
+    sites.append(Mark(0, 5, "Pylon", 1, 50, "structure"))
+    sites.append(Mark(30, 2, "Command Center", 5, 50, "base"))
+    sites.append(Mark(40, 5, "Nexus", 10, 50, "base"))
+    match = SimpleNamespace(pair=pair, battlefield=Battlefield(tuple(sites), (), ()))
+    assert replay_map.spawn_order(match) == order
+
+
 @pytest.fixture
 def local_replays(tmp_path, monkeypatch):
     replay = game(
@@ -213,6 +229,13 @@ def local_replays(tmp_path, monkeypatch):
             event("UnitDiedEvent", 405, 55 << 18, killer_pid=5, location=(13, 9)),
         ],
     )
+    # The second slot spawns on the left. Both players are Terran, so the
+    # map must keep the original player colors when it swaps their columns.
+    for e in replay.tracker_events:
+        if e.frame == 0:
+            e.location = (140, 30) if e.control_pid == 2 else (20, 120)
+            if e.unit_type_name == "COMMANDCENTER":
+                e.unit_type_name = "CommandCenter"
     monkeypatch.setattr(match_data, "decode_replay", lambda *a, **k: replay)
     monkeypatch.setattr(extract, "decode_replay", lambda *a, **k: replay)
     paths = []
@@ -244,6 +267,13 @@ def test_map_playback_uses_comparison_clock_and_survives_archival(
         d.map_button.click()
         until(app, lambda: r.camera.scene is not None)
         assert r.colors[0] != r.colors[1] and r.camera.tile is None
+        left, right = r.split.rosters
+        assert [p.side.player for p in (left, right)] == ["Beta", "Alpha"]
+        assert (left.color, right.color) == r.camera.colors == c.track.colors[::-1]
+        assert r.camera.slots == {5: 0, 2: 1}
+        assert left.alive.accessibleName() == "Beta · Units alive"
+        assert (left.alive.count(), right.alive.count()) == (1, 2)
+        assert [t.pid for t in d.comparison.match.timelines] == [2, 5]
         assert len(r.camera.scene.sightings) == 1 and c.track.value() == 400
         assert (
             c.geometry().bottom() == r.stage.rect().bottom()
@@ -254,6 +284,7 @@ def test_map_playback_uses_comparison_clock_and_survives_archival(
         r.tick()
         assert r.axis.value() == 400 + int(8 * FPS)
         assert not r.camera.scene.sightings
+        assert (left.alive.count(), right.alive.count()) == (1, 1)
         assert len(r.reports.completed) == 1 and not r.reports.cards
         assert r.reports.completed[0].counts(2) == {"Marine": 1}
         c.speed.setCurrentIndex(0)
@@ -276,6 +307,7 @@ def test_map_playback_uses_comparison_clock_and_survives_archival(
         assert not r.timer.isActive() and r.camera.drag is None
         c.track.setValue(400)
         assert len(r.camera.scene.sightings) == 1 and r.axis.value() == 400
+        assert (left.alive.count(), right.alive.count()) == (1, 2)
         c.more.click()
         assert r.camera.zoom > 1
         c.expand.click()
@@ -298,6 +330,10 @@ def test_map_playback_uses_comparison_clock_and_survives_archival(
         d.map_button.click()
         until(app, lambda: d.replay_map.camera.field is not None)
         assert page.cache[origin].battlefield is not None
+        assert [r.card.pid for r in page.cache[origin].pair] == [2, 5]
+        assert [p.side.pid for p in d.replay_map.split.rosters] == [5, 2]
+        d.replay_map.scrub(405)
+        assert d.replay_map.reports.cards[0].totals == (0, 1)
         assert len(d.replay_map.camera.field.at(400).sightings) == 1
 
 
