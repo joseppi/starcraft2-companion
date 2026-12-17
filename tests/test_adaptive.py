@@ -265,6 +265,33 @@ def test_zerg_injects_morphs_and_creep_use_their_own_bases(board):
         validate(result)
 
 
+@pytest.mark.parametrize("start", [HOME, AWAY])
+def test_source_rich_gas_is_a_session_hint_only_for_zerg(board, start):
+    spot = board.sides[HOME].natural.gas[0]
+    source = replace(board, rich_geysers=frozenset({spot}))
+    plan = script("Zerg", [("HATCHERY", NAT), ("EXTRACTOR", spot)])
+    original = checksum(plan)
+    pattern = blueprint(plan, source)
+    assert pattern.anchors[1].rich and not pattern.anchors[0].rich
+    assert not blueprint(plan, board).anchors[1].rich
+    session = adaptation(plan, source)
+    spec = Adaptation.load(json.loads(json.dumps(session.payload())), plan)
+    assignment = Assignment(
+        plan, spec, start, board.sides[start].enemy.center, board, lambda *args, **kw: None
+    )
+    assert assignment.pattern.anchors[1].rich
+    assert assignment.plan["goals"][1] == {**plan["goals"][1], "site": assignment.sites.tiles[1]}
+    assert checksum(plan) == original
+    legacy = pattern.payload()
+    legacy["anchors"]["1"].pop("rich")
+    assert not Blueprint.load(legacy).anchors[1].rich
+    for race, gas in (("Terran", "REFINERY"), ("Protoss", "ASSIMILATOR")):
+        other = script(
+            race, [("NEXUS" if race == "Protoss" else "COMMANDCENTER", NAT), (gas, spot)]
+        )
+        assert not blueprint(other, source).anchors[1].rich
+
+
 def test_no_proxy_unsupported_opening_or_stolen_gas(board):
     for plan in [
         dict(terran(), style="Proxy"),

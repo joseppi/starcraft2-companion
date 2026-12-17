@@ -972,6 +972,8 @@ class Window(QWidget):
                 self.play.overlay.toggle()
             elif action == "companion":
                 self.restore()
+            elif action in {"toggle", "reset"}:
+                self.play.shortcut(action)
             return
         if self.service.practice_active:
             if action == "companion":

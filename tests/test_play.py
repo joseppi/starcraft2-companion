@@ -13,11 +13,20 @@ from PySide6.QtCore import QRect, Qt
 from s2clientprotocol import raw_pb2 as raw
 
 from companion.cue_highlights import cue_badges
+from companion.model import DensityError, layout
 from companion.planning.spec import LOOPS
 from companion.play import client, hud, ownership, profiles, runner, screen
 from companion.play.client import COMMANDS, LocalGame, MatchSpec, common, sc
 from companion.play.telemetry import Event, Sample, Tracker
-from companion.play.timing import clock_text, difference, practice_targets
+from companion.play.timing import (
+    RecordedStart,
+    SessionBuild,
+    clock_text,
+    difference,
+    practice_targets,
+)
+from companion.play.trainer import MILESTONES, Attempt, Mode
+from companion.play.training_data import ATTACHED, Production, TrainingData
 from companion.session import Poller
 from companion.window import Window
 
@@ -417,6 +426,158 @@ def test_navigation_isolation_and_byun_mvp(page, app):
     assert w.keys is None and w.tray is None and not page.busy
 
 
+def training_sample(loop, *events, pending=(), attached=False, army=(0, 0), available=True):
+    observed = frozenset(k[0] for k in MILESTONES)
+    return Sample(
+        loop,
+        400,
+        200,
+        15,
+        23,
+        12,
+        events,
+        tracked=observed,
+        training=TrainingData(
+            Production(army[0]),
+            Production(army[1]),
+            attached,
+            frozenset(pending),
+            observed if available else frozenset(),
+        ),
+    )
+
+
+@pytest.mark.parametrize("height,speed", [(1080, 3), (1440, 6), (2160, 16)])
+def test_training_holds_at_confirmed_loop_release_on_order_score_foundation(
+    page, monkeypatch, height, speed
+):
+    area = QRect(0, 0, height * 16 // 9, height)
+    monkeypatch.setattr(hud, "game_area", lambda pid: area)
+    page.host.service.settings.speed = speed
+    attempt = Attempt()
+    display = page.hud
+    display.begin(555, attempt)
+    states = page.host.overlay.highlights
+    cue, target = display.targets["Supply Depot", 1]
+    assert (
+        round(next(c.at for *_, c in page.timeline.plan if c.structure == "Supply Depot") * LOOPS)
+        == target
+    )
+
+    def show(t, snap):
+        attempt.observe(snap)
+        display.update(snap, t)
+        assert display.paint(t + 0.096)
+        return states.state(cue, page.host.overlay.t, page.host.overlay.next_cue())
+
+    assert show(1, training_sample(target - 1)) == "ready"
+    assert show(1.1, training_sample(target - 1)) == "ready"
+    assert show(1.2, training_sample(target)) == "now"
+    assert show(1.3, training_sample(target + 224)) == "now"
+    assert states.delay(cue, cue) == "+10.0s"
+    assert display.readout.shortcut.endswith(page.host.service.settings.keys[1])
+    assert show(1.4, training_sample(6700)) == "now"  # holds after the original cutoff
+    assert page.host.overlay.t == target / LOOPS
+    assert show(1.5, training_sample(6702, pending={("Supply Depot", 1)})) == "ordered"
+    assert not states.done(cue, page.host.overlay.t)
+    assert page.host.overlay.next_cue().structure == "Barracks"
+    assert show(1.6, training_sample(6710)) == "now"
+    assert show(1.7, training_sample(6712, Event(6712, "Supply Depot", 1, "started"))) == "done"
+    assert states.observed[id(cue)] == 6712
+    assert states.sample_loop == 6712 and states.presentation_loop == target
+    assert not display.paint(2.71) and not display.readout.isVisible()
+    display.reset()
+
+
+def test_training_reanchors_on_foundation_without_reversing_the_strip(page, monkeypatch):
+    monkeypatch.setattr(hud, "game_area", lambda pid: QRect(0, 0, 1920, 1080))
+    display = page.hud
+    attempt = Attempt()
+    display.begin(555, attempt)
+    positions = []
+    for loop in range(379, 525, 2):
+        events = (Event(461, "Supply Depot", 1, "started"),) if loop == 461 else ()
+        snap = training_sample(
+            loop, *events, pending={("Supply Depot", 1)} if 395 <= loop < 461 else ()
+        )
+        attempt.observe(snap)
+        display.update(snap, snap.seconds)
+        assert display.paint(snap.seconds + 0.07)
+        positions.append(page.host.overlay.t)
+    assert positions == sorted(positions)
+    assert attempt.offset == 461 - 382
+    assert positions[-1] < 895 / LOOPS
+    display.reset()
+
+
+def test_training_mode_and_skip_shortcuts_are_scoped_to_own_match_and_fresh_attempt(
+    page, monkeypatch
+):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    monkeypatch.setattr(screen, "game_area", lambda pid: None)
+    assert page.coaching.mode == Mode.ASSISTED and not page.coaching.paced
+    assert page.coaching.isVisible()
+    page.start_button.click()
+    worker = page.worker
+    assert not worker.spec.paced and ATTACHED in worker.targets
+    page.accept(1, 555, now(), training_sample(450))
+    assert page.training.holding == ("Supply Depot", 1)
+    page.host.control("reset")
+    assert not page.training.skipped
+    monkeypatch.setattr(screen, "game_area", lambda pid: QRect(0, 0, 1920, 1080))
+    page.host.control("reset")
+    assert page.training.skipped == {("Supply Depot", 1)}
+    assert page.recorded["Supply Depot"].text() == "Skipped"
+    page.accept(1, 555, now(), training_sample(460, Event(460, "Supply Depot", 1, "started")))
+    assert page.recorded["Supply Depot"].text() == clock_text(460)
+    assert "Skipped" in page.recorded["Supply Depot"].toolTip()
+    page.coaching.modes.actions()[2].trigger()
+    assert page.training.mode == Mode.CHALLENGE
+    assert page.table.isColumnHidden(3) and not page.progress.isVisible()
+    assert page.host.overlay.next_cue() is None
+    for cue in page.hud.build.visible:
+        assert page.host.overlay.highlights.state(cue, 100, None) == "later"
+        assert not page.host.overlay.highlights.delay(cue, None)
+    assert page.hud.end == 460 / LOOPS
+    page.retry()
+    assert not page.training and not page.starts
+    page.accept(2, 555, now(), training_sample(0))
+    assert page.training.mode == Mode.CHALLENGE
+    assert not page.training.actual and not page.training.skipped
+    page.accept(2, 555, now(), training_sample(6300, attached=True, army=(16, 2)))
+    assert page.training.produced_at == 6300
+    page.stop()
+    page.finished()
+    assert page.progress.isVisible() and not page.table.isColumnHidden(3)
+    assert (
+        "1/9" in page.progress.heading.text()
+        and clock_text(6300) in page.progress.production.text()
+    )
+    assert page.recorded[ATTACHED].text() == clock_text(6300)
+
+
+def test_paced_launch_is_explicit_and_never_uses_saved_profile_settings(page, monkeypatch):
+    monkeypatch.setattr(screen.Worker, "start", lambda self: None)
+    monkeypatch.setattr(screen, "game_area", lambda pid: QRect(0, 0, 1920, 1080))
+    saved = page.host.service.settings.model_dump()
+    page.coaching.clocks.actions()[1].trigger()
+    page.coaching.modes.actions()[1].trigger()
+    page.start_button.click()
+    worker = page.worker
+    assert worker.spec.paced and not page.coaching.clocks.isEnabled()
+    page.accept(1, 555, now(), training_sample(610))
+    page.accept(1, 555, now(), training_sample(612))
+    assert page.training.mode == Mode.GUIDED
+    assert not worker.simulation.paused and "Showing delays" in page.progress.note.text()
+    page.host.control("toggle")
+    assert worker.simulation.paused and page.controls.pause.text() == "Resume"
+    page.controls.pause.click()
+    assert not worker.simulation.paused
+    page.stop()
+    page.finished()
+    assert page.host.service.settings.model_dump() == saved
+
+
 def test_missing_map_can_be_rechecked_without_reopening(page, monkeypatch):
     unavailable = Mock(side_effect=[ValueError("Missing or changed map"), b"verified"])
     monkeypatch.setattr(screen, "map_bytes", unavailable)
@@ -583,7 +744,7 @@ def test_foreground_cutoff_and_stale_clock(page, app, tracker, monkeypatch):
     assert display.readout.windowFlags() & Qt.WindowDoesNotAcceptFocus
     display.update(tracker.read(frame(224)), 2)
     display.paint(2.6)
-    assert page.host.overlay.t == pytest.approx(10.1)
+    assert page.host.overlay.t == 10  # waiting must not move beyond loop 224
     assert not display.paint(3.1)
     assert not page.host.overlay.isVisible() and not display.readout.isVisible()
     display.update(tracker.read(frame(225)), 3.2)
@@ -659,6 +820,28 @@ def test_practice_only_uses_game_five_targets_within_the_opening(page):
     assert ("Barracks", 3) not in targets
     other = page.build.model_copy(update={"origin": "different-game"})
     assert practice_targets(other) == (other, {})
+
+
+@pytest.mark.parametrize("height,speed", [(1080, 3), (1440, 6), (2160, 16)])
+def test_practice_warning_does_not_move_the_building_crossing(page, monkeypatch, height, speed):
+    area = QRect(0, 0, height * 16 // 9, height)
+    monkeypatch.setattr(hud, "game_area", lambda pid: area)
+    page.host.service.settings.speed = speed
+    page.hud.begin(555)
+    overlay = page.host.overlay
+    tracked = frozenset(name for name, _ in page.hud.targets)
+    prior = ()
+    for (name, number), (cue, target) in page.hud.targets.items():
+        for loop in (target - 1, target, target + 1):
+            sample = Sample(loop, 0, 0, 14, 15, 13, prior, tracked=tracked)
+            page.hud.update(sample, sample.seconds)
+            assert page.hud.paint(sample.seconds)
+            assert overlay.next_cue() is cue
+            rect = next(r for c, r, _ in overlay.sprites(cue) if c is cue)
+            head, _ = overlay.axis()
+            assert rect.left() - head == pytest.approx((target - loop) * speed / LOOPS)
+        prior = (Event(target + 2, name, number, "started"),)
+    page.hud.reset()
 
 
 def test_gas_delay_stays_with_its_own_cue_and_first_start(page, tracker, monkeypatch):
@@ -823,22 +1006,80 @@ def test_late_numbers_remain_attached_in_crowded_lanes_and_at_the_left_edge(page
             assert not any(badge.intersects(other) for other, _, _ in badges[:i])
 
 
-def test_ready_now_and_running_late_above_the_same_building(page):
+@pytest.mark.parametrize(("width", "speed"), [(1920, 3), (2560, 6), (3840, 16)])
+def test_practice_adds_space_above_a_burst_without_moving_the_clock(
+    page, monkeypatch, width, speed
+):
+    area = QRect(0, 0, width, width * 9 // 16)
+    monkeypatch.setattr(hud, "game_area", lambda pid: area)
+    settings = page.host.service.settings
+    settings.speed = speed
+    names = [
+        "Barracks",
+        "Engineering Bay",
+        "Tech Lab",
+        "Engineering Bay",
+        "Supply Depot",
+        "Factory",
+    ]
+    cues = tuple(RecordedStart((2240 + i * 4) / LOOPS, name, None) for i, name in enumerate(names))
+    build = SessionBuild("Burst", "T", "Terran", "TvZ", "", 300, cues)
+    # Practice has the uneditable source sequence. Keep ordinary editor validation strict.
+    with pytest.raises(DensityError):
+        layout(build, speed)
+    display = page.hud
+    overlay = page.host.overlay
+    display.select(build, page.host.pack)
+    display.begin(555)
+    assert len(display.targets) == len(cues)
+    page.timeline.load(build, page.host.pack, settings, practice=True)
+    page.timeline.set_zoom(1, force_fit=True)
+    assert len(page.timeline.plan) == len(cues)
+    for seconds, rows in [(5, 3), (100, 6), (220, 3)]:
+        display.update(Sample(round(seconds * LOOPS), 45, 0, 21, 31, 18, ()), seconds)
+        assert display.paint(seconds)
+        assert overlay.rows == rows
+        assert overlay.speed == settings.speed == speed
+        strip, readout = hud.regions(area, settings, overlay.track_height)
+        usual, old_readout = hud.regions(area, settings)
+        assert abs(strip.bottom() - usual.bottom()) <= 1
+        assert readout.bottom() == old_readout.bottom()
+        assert strip.width() == usual.width() and area.contains(strip)
+        if seconds != 100:
+            assert strip == usual
+            continue
+        assert strip.top() < usual.top()
+        sprites = list(overlay.sprites(overlay.next_cue()))
+        assert len(sprites) == len(cues)
+        for i, (cue, rect, _) in enumerate(sprites):
+            assert rect.left() == pytest.approx(204 + (cue.at - seconds) * speed)
+            assert 0 <= rect.top() and rect.bottom() <= overlay.track_height
+            assert not any(rect.intersects(other) for _, other, _ in sprites[:i])
+    display.reset()
+    overlay.load(page.build, page.host.pack, settings)
+    assert overlay.track_height == 150
+
+
+def test_practice_next_ready_now_and_running_late_above_the_same_building(page):
     overlay = page.host.overlay
     page.hud.begin(555)
     depot, target = page.hud.targets["Supply Depot", 1]
     states = overlay.highlights
-    states.tracked = {id(depot): target}
-    for delta, expected in [
-        (-5.01, ""),
-        (-5, "READY"),
-        (0, "NOW"),
-        (0.5, "NOW  +0.5s"),
-        (4, "+0.8s"),
+    for delta, minerals, expected in [
+        (-5, 100, ""),
+        (-68 / LOOPS, 99, ""),
+        (-3, 70, "IN 3s · NEED 30 M"),
+        (-44 / LOOPS, 100, "IN 2s"),
+        (-1, 99, "IN 1s · NEED 1 M"),
+        (0, 99, "NEED 1 M"),
+        (0.5, 99, "NEED 1 M  +0.5s"),
+        (0.5, 100, "NOW  +0.5s"),
+        (4, 0, "+0.8s"),
     ]:
-        states.sample_loop = target + round(delta * LOOPS)
-        if delta == 4:
-            states.observed[id(depot)] = target + 18
+        loop = target + round(delta * LOOPS)
+        start = Event(target + 18, "Supply Depot", 1, "started")
+        sample = Sample(loop, minerals, 0, 14, 15, 13, (start,) if delta == 4 else ())
+        page.hud.update(sample, 10 + delta)
         overlay.seek(depot.at + delta)
         focus = overlay.next_cue()
         sprites = list(overlay.sprites(focus))
@@ -852,6 +1093,59 @@ def test_ready_now_and_running_late_above_the_same_building(page):
         else:
             assert not badges
     page.hud.reset()
+    assert overlay.highlights.affordable is None
+
+
+def test_practice_only_highlights_the_next_building_at_its_own_price(page):
+    display = page.hud
+    display.begin(555)
+    overlay = page.host.overlay
+    states = overlay.highlights
+    depot, barracks, gas = display.build.visible[:3]
+    loop = round((barracks.at - 1) * LOOPS)
+    events = (Event(390, "Supply Depot", 1, "started"),)
+    for minerals, expected in [(149, "next"), (150, "ready"), (75, "next")]:
+        display.update(Sample(loop, minerals, 0, 16, 23, 15, events), 1)
+        overlay.seek(loop / LOOPS)
+        assert overlay.next_cue() is barracks
+        assert states.state(depot, overlay.t, barracks) == "done"
+        assert states.state(barracks, overlay.t, barracks) == expected
+        assert states.state(gas, overlay.t, barracks) == "later"
+    display.begin(556)
+    assert not overlay.highlights.affordable and not overlay.highlights.observed
+    display.reset()
+
+
+def test_recorded_practice_uses_match_prices_and_never_guesses_ready(page):
+    display = page.hud
+    step = RecordedStart(45, "Hatchery", 16)
+    display.select(SessionBuild("Opening", "Z", "Zerg", "ZvT", "", 300, (step,)))
+    display.begin(555)
+    cue, target = display.targets["Hatchery", 2]
+    states = page.host.overlay.highlights
+    prices = (("Hatchery", 275),)
+    for catalogue, minerals, expected in [
+        ((), 1000, "next"),
+        (prices, 274, "next"),
+        (prices, 275, "ready"),
+        (prices, 225, "next"),
+    ]:
+        sample = Sample(
+            target - 40,
+            minerals,
+            0,
+            16,
+            22,
+            16,
+            (),
+            tracked=frozenset({"Hatchery"}),
+            mineral_costs=catalogue,
+        )
+        display.update(sample, 10)
+        assert states.state(cue, sample.seconds, cue) == expected
+    display.update(Sample(target, 0, 0, 16, 22, 16, (), tracked=frozenset()), 12)
+    assert states.state(cue, cue.at, None) == "done"
+    display.reset()
 
 
 def test_failed_launch_leaves_screen_usable(page, monkeypatch):

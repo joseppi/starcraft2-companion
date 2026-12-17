@@ -27,11 +27,14 @@ from tools.queenbot_opening import (
 )
 from tools.queenbot_placement import tower_sites
 from tools.queenbot_replay import EGGS, FOUNDATIONS, FPS, MORPHS, RESEARCH
+from tools.replay_bots.extra_gas import ExtraGas
 
 ABILITIES = {
-    **{kind: A["LARVATRAIN_" + kind] for kind in EGGS},
+    **{kind: A["LARVATRAIN_" + kind] for kind in EGGS if kind != "SWARMHOSTMP"},
+    "SWARMHOSTMP": A.TRAIN_SWARMHOST,
     "QUEEN": A.TRAINQUEEN_QUEEN,
     "LAIR": A.UPGRADETOLAIR_LAIR,
+    "HIVE": A.UPGRADETOHIVE_HIVE,
     "ZERGLINGMOVEMENTSPEED": A.RESEARCH_ZERGLINGMETABOLICBOOST,
     "BURROW": A.RESEARCH_BURROW,
     "OVERLORDSPEED": A.RESEARCH_PNEUMATIZEDCARAPACE,
@@ -39,6 +42,9 @@ ABILITIES = {
     "ZERGMISSILEWEAPONSLEVEL1": A.RESEARCH_ZERGMISSILEWEAPONSLEVEL1,
     "ZERGGROUNDARMORSLEVEL1": A.RESEARCH_ZERGGROUNDARMORLEVEL1,
     "GLIALRECONSTITUTION": A.RESEARCH_GLIALREGENERATION,
+    "TUNNELINGCLAWS": A.RESEARCH_TUNNELINGCLAWS,
+    "EVOLVEGROOVEDSPINES": A.RESEARCH_GROOVEDSPINES,
+    "EVOLVEMUSCULARAUGMENTS": A.RESEARCH_MUSCULARAUGMENTS,
     "CENTRIFICALHOOKS": A.RESEARCH_CENTRIFUGALHOOKS,
     "BANELING": A.MORPHZERGLINGTOBANELING_BANELING,
     "RAVAGER": A.MORPHTORAVAGER_RAVAGER,
@@ -331,6 +337,7 @@ class ReplayOpening:
         self.emit = emit
         self.sites = Sites(ai, emit)
         self.book = Opening(orient(plan, ai.start_location, ai.expansion_locations_list))
+        self.extra_gas = ExtraGas(plan, self.sites.adaptive, self.book.jobs, UnitRole)
         self.temporary = None
         self.distant = [
             j
@@ -382,7 +389,9 @@ class ReplayOpening:
         self.end_reason = reason
         self.end_loop = self.ai.state.game_loop
         self.sites.release()
-        self.ai.scout_manager._morph_overseer = self.overseer
+        self.extra_gas.release(self.ai)
+        if not getattr(self.ai, "director", None):
+            self.ai.scout_manager._morph_overseer = self.overseer
         for tag in self.reserved_ol:
             unit = self.ai.unit_tag_dict.get(tag)
             if unit and unit.type_id == U.OVERLORD:
@@ -420,6 +429,8 @@ class ReplayOpening:
                 continue
             kind = structure_kind(u.type_id.name)
             if kind not in self.kinds or (u.tag, u.type_id) in self.initial:
+                continue
+            if kind == "EXTRACTOR" and self.extra_gas.owns(u):
                 continue
             if kind in FOUNDATIONS:
                 self.record(kind, u.tag, False, tuple(u.position))
@@ -501,10 +512,9 @@ class ReplayOpening:
             units = ai.units(U[MORPH_FROM[kind]]).ready
             if kind == "OVERLORDTRANSPORT":
                 units = [u for u in units if u.tag in self.reserved_ol and ai.has_creep(u.position)]
-        elif kind in {"QUEEN", "LAIR", "BURROW", "OVERLORDSPEED"}:
-            units = [
-                h for h in ai.townhalls.ready.idle if kind != "LAIR" or h.type_id == U.HATCHERY
-            ]
+        elif kind in {"QUEEN", "LAIR", "HIVE", "BURROW", "OVERLORDSPEED"}:
+            base = {"LAIR": U.HATCHERY, "HIVE": U.LAIR}.get(kind)
+            units = [h for h in ai.townhalls.ready.idle if base is None or h.type_id == base]
         else:
             units = ai.structures(U[REQUIRES[kind]]).ready.idle
         recent = {
@@ -575,6 +585,8 @@ class ReplayOpening:
         elif self.distant:
             await self.sites.approach_distant(self.distant)
         ready = {s.type_id.name for s in ai.structures if s.is_ready}
+        if "HIVE" in ready:
+            ready.add("LAIR")
         worker_job = next(
             (
                 j
@@ -585,6 +597,12 @@ class ReplayOpening:
         )
         if self.temporary and self.temporary.update(ai, worker_job, self.emit):
             return
+        busy = worker_job or (self.temporary and self.temporary.steps)
+        if self.extra_gas.update(ai, self.book.jobs, self.costs, busy, self.emit):
+            return
+        if self.extra_gas.worker is not None:
+            # One pending builder at a time, including the unscored Extractor.
+            worker_job = self.extra_gas
         minerals = ai.minerals - (self.costs[worker_job.kind].minerals if worker_job else 0)
         due = list(self.book.due(loop))
         # A cancelled Extractor can leave a Drone over cap. Buildings and
@@ -611,7 +629,7 @@ class ReplayOpening:
             kind = j.kind
             if kind in REQUIRES and REQUIRES[kind] not in ready:
                 continue
-            if kind == "CENTRIFICALHOOKS" and "LAIR" not in ready:
+            if kind in {"CENTRIFICALHOOKS", "TUNNELINGCLAWS"} and "LAIR" not in ready:
                 continue
             if SUPPLY.get(kind, 0) > supply_left:
                 continue

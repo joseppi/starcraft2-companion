@@ -23,6 +23,8 @@ These are estimates from starting terrain and base movement speeds. Loading a dr
 
 Check the preview and choose **Start practice**. Alt+Tab back to Play to compare observed starts with your opening. **Restart match** creates two fresh clients. **End practice** closes the match. **Last match** shows the last attempt while its selections are still active.
 
+When several buildings start almost together, the practice strip adds rows above the usual three as needed, up to six. The readout stays below the strip. For the original ByuN Game 5 opening, [Assisted and Guided](practice.md#train-byuns-2-1-1) adjust upcoming targets as you play. Challenge and other openings keep their original schedule. Your editor layout stays unchanged.
+
 After both clients close, the footer shows how many opponent production steps finished. If it switched to regular play, the footer shows when. A match stopped early shows the latest count and observation time. No opponent progress is displayed during play. This count cannot promote an experimental ticket.
 
 Hover over an opponent with a previous test to see the observed step count, furthest placement and timing. **Move** compares departure to the replay order. **Milestone** compares a defining production or construction event. A positive time means the bot was later. A step more than 30 seconds early or late triggers a separate warning. This includes landings, morphs and upgrades. When the original step details are available, Play names the largest deviation on the card and lists each affected step on hover. **Earlier test** refers to a previous controller.
@@ -35,6 +37,36 @@ If a ticket changes while Play is open, choose **Check again**. Play reloads tes
 | Experimental | The opening has no current live verification. Map compatibility is checked separately. **Needs retest** means a previous pass exists, but it does not cover this version. |
 | Unsupported | The preparation dialog explains the problem. No launchable ticket is created. |
 | Custom | A synthetic scenario, kept separate from replay verification. |
+
+## What happens after the opening
+
+For supported 2026 and 2025 games, Companion reads the selected player's later army, workers, bases, production structures, tech and research from the original replay. Both players must have a verified 12-worker start. The name on the ticket has no effect on strategy. The opening time sets the end of the scripted build. A push already in progress can continue while the bot starts the next phase.
+
+- The bot pursues the same tech and army even if you counter them. Losing workers, bases or necessary tech can delay the recorded sequence while it recovers. It still has to find a place to build and pay for replacements.
+- A tournament observer can keep recording after the players leave. The strategy ends as soon as either of the two players leaves the 1v1. Leaving as an observer has no effect. If the opening itself runs longer, it finishes first. The replay file and its full duration stay available for review.
+- If casualties outpace production despite a sustained mineral surplus, the bot can add more of its existing production buildings or tap extra gas at its current bases. It keeps the same unit types and attack schedule.
+- Near the supply cap the bot keeps room for the first unit in an upcoming transition. If a surviving army is already at 200 supply, a new unit can still have to wait for losses.
+- Once the first unit in a transition is underway, Terran and Protoss can save gas for overdue research before training replacements. Recovery, supply and missing prerequisites come first.
+- Zerg uses the selected player's actual creep tumor starts to pace its spread from the beginning of the game. QueenBot chooses sites on the current map. A destroyed tumor still counts toward the pace, while a failed placement can be retried. After the replay ends, spread can continue at the recorded average rate.
+- When a recorded group and its attack or move-out can be identified, the controller sends a corresponding force. It can commit to a bad fight. If unit selections become ambiguous, the controller stops deriving new attack orders from them. It can still defend, fight locally and pressure the opponent.
+- A later drop needs a boarding order near home and an unload order for the same transport across the map. The bot uses available troops of the recorded types and checks the ship’s actual capacity. It looks for a legal spot near the main, the natural or a flank on the current map. A damaged transport can unload early. An attack that starts loading before the cutoff keeps the original opening squad separate.
+- For Zerg, a finished forward Nydus Worm after the cutoff records the time and broad area of the exit. Boarding requires evidence that the player sent those unit types into their own Network. The bot needs its own vision, a legal site and a ready Network. It can miss the attack if the site stays dark, the Network falls or the economy needs to recover. When an exit is lost, the bot tries to unload surviving passengers at home.
+- At the end of the source game, the bot keeps a recent healthy composition, trains replacements and continues attacking. If a short source leaves a small force and resources accumulate, it gradually grows that same mix within the supply cap. It can add production capacity, finish a Templar merge or build a Hatchery for extra Larvae. Workers shift back to minerals if gas piles up. After the recording ends, persistent gas shortages can justify one extra mining base if the economy can support it. After heavy losses Zerg preserves the ratio of morphed and unmorphed troops as it rebuilds.
+- Escorts follow a unit near the middle of the squad. If all the fighters die, surviving escorts regroup for the next attack. When the bot chooses its own attack timing, the size of the surviving force determines how many reinforcements it waits for.
+- After the opening, two or more Orbital Commands can set aside energy for one scan. When a hit has no visible attacker nearby, the bot can scan where its own unit was hit. It has no information about the location of cloaked units beyond its own detection.
+- Idle Vipers can draw energy from a healthy base away from combat. Ghosts save EMP for groups with energy or shields. Spellcasters use available abilities on targets they can see, with a shared limit on individual spell orders during a fight.
+- The replay bot has one strength setting. After the opening, combat decisions use a short reaction delay and alternate between fronts. Workers return to ordinary mining after the scripted build. Ares still automates routine actions, including individual worker movement during the opening. The built-in AI difficulty selector applies only to the built-in opponent.
+- The actual match can end earlier or last longer. Pathing, casualties, supply, tech and available resources affect timings and which units arrive. This is an approximation of the strategy. It cannot reproduce all of the player's orders or guarantee a skill rating.
+
+Earlier games and prepared openings without their original recordings use local follow-up decisions. The original QueenBot preset is unchanged. Practice recordings supply no strategy data.
+
+### Zerg ground attacks
+
+Replay-based Zerglings and Banelings gather on a safe, reachable tile before leaving. A recorded small raid keeps its size. Without a recorded follow-up, a healthy economy aims for 24 Zerglings or Banelings and needs at least 20 together within six tiles of the rally. Roaches, Ravagers and Hydralisks count as four each in that decision. Fewer workers or a single remaining base lower the target. Newly hatched troops gather for another attack.
+
+The front waits briefly for slower troops before contact. After heavy losses, a blocked route or a sustained disadvantage against visible enemies, survivors fall back. The next group can take another approach, wait for the threat to change or build a larger force. Nearby troops defend an attacked base immediately. Distant reinforcements gather behind it. Below 35% health, a Hatchery can call in nearby reserves within 30 tiles once per attack to bring the defense up to six units.
+
+In saved worker trials, inspect `squad` events for the launch reason, member tags, rally and spread. Contact means a visible ground target was within eight tiles. The arrival count tracks how many members entered that range within four game seconds of the first contact. The loss report flags Banelings last seen near a target as possible detonations. It cannot confirm which ones dealt damage.
 
 ## Practice on another map
 
@@ -65,12 +97,15 @@ Play flags older Cyclone openings. [Patch 5.0.12](https://news.blizzard.com/en-g
 - The [movement reader](../companion/opponents/moves.py) reconstructs that player's selection to date the first relevant outbound order. It may look up to 100 seconds beyond the production cutoff, always stopping by 7:30. If the selection is inconclusive, the bot waits for the required units and upgrades. Each bot makes targeting decisions using its own observations under normal fog.
 - A recorded Hellion, Gateway, Blink or Ling–Bane group limits how many units join the opening attack. Reserve troops can defend home. If the bot has finished production before the move, it can keep training units during the wait.
 - Transport orders help distinguish a ground attack from an airlift. When Marines were ordered into both Medivacs just before departure, the bot can load 12–16 Marines and fly out while Stim finishes. A Warp Prism can carry the first group of Adepts or Sentries ahead of an Immortal. A trial requires actual boarding, travel and disembarkation for these attacks.
+- In 2025 and 2026 continuations, the first Mine drop counts Mines ready at dispatch. A later Factory cycle need not delay the Medivac. Ground producers check which adjacent tiles have a path out of the base. If extra survivors would block the last recorded units, the bot can pay for an additional Pylon or Supply Depot.
 - The map's neutral resources determine the spawn transform. The controller checks placement in SC2, retries nearby sites and tracks actual foundations. Terran can swap add-ons and land flying producers. Protoss can use Chrono Boost, transform Gateways and warp in units. [QueenBot](queenbot-openings.md) handles Zerg behavior with opening-specific morph, injection, raid and defense logic.
 - If an opening rebuilds a Nexus or Command Center on the same spot, release the first reservation once the completed base disappears from the bot's own observations. The replacement still needs a successful placement query and a worker path. A surviving base cannot earn credit for a second construction.
 - Workers can clear small mineral blockers on a planned expansion. Gas and construction orders can draw workers from a six-patch gold base. At a remote Protoss geyser the builder can target a visible neutral geyser directly, then wait for the foundation. After two attempts, normal Ares handling resumes. In a Zerg opening with evidence of a cancelled Extractor, a Drone can start a temporary Extractor, free supply for a planned Drone and cancel the matching foundation after the Egg appears.
 - A Zerg player can seal a ramp and destroy a building later to leave. The bot checks whether a footprint would close the last ground route and prefers an open alternative within three tiles. Terran and Protoss sometimes keep units the original player lost. If the survivors cause a long supply block, the bot can pay for one extra Depot or Pylon outside the planned sites.
 - The controller can finish a structure or morph that began before the cutoff. If only structures remain after the cutoff, the bot can resume training workers and troops once every remaining foundation is visible. Extra units receive no credit for the opening. The controller still checks that those structures finish.
-- Production returns to normal when the queued work finishes or a recovery limit is reached. A first push can continue independently for up to 100 seconds. Terran and Protoss use ordinary Ares production, expansion and defense behaviors after handoff. Zerg returns to QueenBot, with extra Ling and Bane production when resources permit. A stalled opening can hand off incomplete.
+- A Zerg opening that used rich gas can fall behind on a map with ordinary gas. When a spare geyser, Drone and minerals are available, Adaptive can pay for one extra Extractor. This does not count toward the recorded opening. Timings can still slip.
+- Production changes when the queued work finishes or a recovery limit is reached. A first push can continue independently for up to 100 seconds. A stalled opening can hand off incomplete. Without a supported continuation, Terran and Protoss use ordinary Ares production, expansion and defense behaviors after handoff.
+- For a replay-based Zerg opponent, QueenBot keeps handling mining, injects and Queen control. During continuation, Companion keeps up to four injectors assigned to separate bases and reassigns them after losses. It limits new Queens and expansions, trains reinforcements from available tech and tries to replace essential structures. Banelings need a ready Nest and available Zerglings.
 - Play keeps the human socket separate. The bot relay permits only its own raw actions and rejects requests to turn off fog. Human-side observations feed the timing display. Private simulations use a separate two-bot launcher.
 
 ### How Adaptive chooses positions
@@ -92,6 +127,13 @@ $trial = Join-Path $env:SC2_COMPANION_HOME 'trials'
 .\.venv\Scripts\python.exe -m tools.replay_bots.prepare $trial pair01 $replay $map --seconds 300 300
 .\.venv\Scripts\python.exe -m tools.replay_bots.trial $trial pair01 first --tail 160
 .\.venv\Scripts\python.exe -m tools.replay_bots.trial $trial pair01 isolate --passive 2 --tail 160
+```
+
+To test the later game, prepare a fresh pair with `--continuation` and run two active opponents with `--through`. The latter sets a game-time limit in seconds, after both opening cutoffs and at most 2700. Both originals must support continuation. These trials cannot grant a verification badge.
+
+```powershell
+.\.venv\Scripts\python.exe -m tools.replay_bots.prepare $trial pair02 $replay $map --seconds 300 300 --continuation
+.\.venv\Scripts\python.exe -m tools.replay_bots.trial $trial pair02 later --through 1200
 ```
 
 The pair defaults to the two original participants. To use different sources, pass `--second` and `--players` to preparation. Both must match the map digest and the opposing races. Use `--orientation original` or `--orientation opposite` for the first controller's recorded spawn or the other spawn. In mirrors the launcher assigns workers before orders begin. In mixed matchups SC2 chooses spawns.

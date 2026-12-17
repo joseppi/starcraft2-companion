@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from companion.model import ADDONS, loop_tenths, stamp
 from companion.planning.benchmarks import observed
-from companion.planning.reference import ROWS, is_game5
+from companion.planning.reference import GAME5_DROP, GAME5_HASH, ROWS, is_game5
 from companion.planning.spec import LOOPS
 
 from . import shared
@@ -39,12 +39,19 @@ class SessionBuild:
     origin: str
     cutoff: int
     cues: tuple[RecordedStart, ...]
+    game5: bool = False
     source = "Replay"
     plan = track = None
 
     @property
     def visible(self):
         return self.cues
+
+
+def trainer_available(build):
+    """Keep the nine reviewed milestones off edited and shortened practice builds."""
+    verified = build.game5 if isinstance(build, SessionBuild) else is_game5(build)
+    return verified and build.cutoff * LOOPS > GAME5_DROP.ready
 
 
 def coaching_build(side):
@@ -65,6 +72,23 @@ def coaching_build(side):
         cues.extend(RecordedStart(step.frame / LOOPS, step.name, supply) for _ in range(step.count))
     if not cues:
         raise ValueError("No recorded construction starts for this opening.")
+    # This reviewed participant has known order times. A research completion in a
+    # generic recording is never a substitute for the start of the upgrade.
+    card = recording.card
+    game5 = (
+        side.origin == card.origin == GAME5_HASH
+        and side.pid == card.pid == 1
+        and side.race == "Terran"
+        and card.matchup == "TvZ"
+        and not getattr(card, "practice_match", False)
+    )
+    if game5:
+        for loop, _, kind, *_ in ROWS:
+            if loop >= side.duration * LOOPS:
+                break
+            if kind in {"Orbital Command", "Stimpack"}:
+                cues.append(RecordedStart(loop / LOOPS, kind, None))
+        cues.sort(key=lambda c: c.at)
     return SessionBuild(
         side.title,
         side.player,
@@ -73,6 +97,7 @@ def coaching_build(side):
         side.origin,
         side.duration,
         tuple(cues),
+        game5,
     )
 
 
@@ -145,6 +170,6 @@ def selected_targets(build):
             # Don't transfer that start to an unrelated cue.
             if i < len(starts) and abs(starts[i] - loop) < LOOPS:
                 loop = starts[i]
-                cue.at = loop / LOOPS
+        cue.at = loop / LOOPS
         targets[name, seen[name]] = (cue, loop)
     return timed, targets

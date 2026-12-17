@@ -25,6 +25,7 @@ EVENTS = {
     "issued",
     "retry",
     "support_order",
+    "extra_gas_order",
     "extra_supply_order",
     "handoff",
     "product",
@@ -83,6 +84,8 @@ def pending_order(controller, jobs, event, zerg):
             job.release(loop)
         else:
             controller.retry(job, loop)
+    elif zerg and op == "extra_gas_order":
+        controller.extra_gas.site = tuple(event["site"])
     elif not zerg and op == "support_order" and controller.support:
         controller.support.issued = loop
         controller.support.target = event["site"]
@@ -305,7 +308,7 @@ def squad_choice(plan, start, observed, trace):
         )
         ai.units = Units(roster, ai)
         movement = Movement(ai, plan, None)
-        chosen = {u.tag for u in movement.squad()} if movement.ready() else set()
+        chosen = {u.tag for u in movement.squad(wave.get("rally"))} if movement.ready() else set()
     recorded = set(wave["tags"])
     return {
         "intent": intent,

@@ -58,6 +58,7 @@ class MatchSpec:
     difficulty: str = "Very Easy"
     use_hotkeys: bool = True
     human: str = "Terran"
+    paced: bool = False
 
     def __post_init__(self):
         if (
@@ -66,6 +67,7 @@ class MatchSpec:
             or self.opponent not in RACES
             or self.difficulty not in LEVELS
             or type(self.use_hotkeys) is not bool
+            or type(self.paced) is not bool
         ):
             raise ValueError("Choose a cached ladder map, a race and a standard AI difficulty.")
 
@@ -274,6 +276,8 @@ class LocalGame:
         self.status = sc.unknown
         self.serial = 0
         self.expected_keys = {}
+        self._paced = False
+        self._frame = None
 
     def request(self, name, **values):
         if name not in COMMANDS or (name == "observation" and values):
@@ -283,6 +287,11 @@ class LocalGame:
             return getattr(response, name)
 
     def _exchange(self, name, values):
+        serial = self._send(name, values)
+        if name != "quit":
+            return self._receive(name, serial)
+
+    def _send(self, name, values):
         if name != "quit" and self.cancelled():
             raise InterruptedError("Practice cancelled.")
         if self.child.poll() is not None:
@@ -290,8 +299,9 @@ class LocalGame:
         self.serial += 1
         req = sc.Request(id=self.serial, **{name: values})
         self.ws.send(req.SerializeToString())
-        if name == "quit":
-            return
+        return self.serial
+
+    def _receive(self, name, serial):
         timeout = 65 if name in {"create_game", "join_game", "restart_game"} else 10
         deadline = now() + timeout
         while not self.cancelled():
@@ -304,7 +314,7 @@ class LocalGame:
         else:
             raise InterruptedError("Practice cancelled.")
         self.status = response.status
-        if response.HasField("id") and response.id != self.serial:
+        if response.HasField("id") and response.id != serial:
             raise RuntimeError("SC2 replied out of sequence.")
         if response.error or not response.HasField(name):
             raise RuntimeError(f"SC2 rejected {name}: {' '.join(response.error)[:180]}")
@@ -338,7 +348,7 @@ class LocalGame:
                 },
             ],
             disable_fog=False,
-            realtime=True,
+            realtime=not self.spec.paced,
         )
         self.player = self.request(
             "join_game",
@@ -390,17 +400,40 @@ class LocalGame:
         ):
             raise RuntimeError("Practice requires the selected human race and built-in AI.")
         self.check_keys()
+        self._paced = self.spec.paced
         return info.map_name
 
     def restart(self):
         # A restart reads the profile again, even if the same client stays open.
+        self._paced = False
+        self._frame = None
         with self.profile() as self.expected_keys:
             self.request("restart_game")
         self.verify()
 
+    def advance_one(self):
+        """One fixed step after verification. Never expose a general human step command."""
+        if not self._paced or self.player is None or self.status != sc.in_game:
+            raise RuntimeError("No verified paced practice match.")
+        return self._advance_observe()
+
+    def _advance_observe(self):
+        # SC2 processes requests in order. Queue just the observation behind
+        # this step. Drain and validate both replies before another command.
+        if self._frame is not None:
+            raise RuntimeError("The previous practice frame has not been read.")
+        tick = self._send("step", {"count": 1})
+        frame = self._send("observation", {})
+        result = self._receive("step", tick)
+        self._frame = self._receive("observation", frame).observation
+        return result
+
     def observe(self):
         if self.player is None or self.status not in (sc.in_game, sc.ended):
             raise RuntimeError("No verified practice match.")
+        if self._frame is not None:
+            response, self._frame = self._frame, None
+            return response
         return self.request("observation")
 
 

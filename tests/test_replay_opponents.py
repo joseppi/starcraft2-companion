@@ -23,6 +23,7 @@ from tools.replay_bots.schedule import (
     blocking_minerals,
     cyclone_labs,
     cyclone_overflow,
+    departing_footprint,
     escort_site,
     first_group,
     first_lifts,
@@ -38,6 +39,7 @@ from tools.replay_bots.schedule import (
     preserve_build_order,
     probe_predecessor,
     product_priority,
+    raid_ready,
     redirected,
     requires_pad,
     reserved_producer,
@@ -447,6 +449,43 @@ def test_barracks_waits_for_a_delayed_factory_overlapping_its_landing_footprint(
     building.is_flying = False
     building.position = (57.5, 57.5)
     assert not blocked(5500)
+
+
+def test_long_factory_swap_waits_for_the_reactor_then_uses_its_recorded_pad():
+    site = (63.5, 56.5)
+    incoming = Record(op="land", kind="FACTORY", start=4035, end=4549)
+    outgoing = Record(op="land", kind="BARRACKS", start=4499, producer=5, done=None, issued=None)
+    building = Record(tag=13, position=site, is_flying=False)
+
+    def blocked(loop, recorded=True):
+        return swap_pending(
+            incoming, site, [incoming, outgoing], [building], {5: 13}, loop, recorded=recorded
+        )
+
+    assert not blocked(4430, recorded=False)
+    assert blocked(4430)
+    outgoing.issued = 4490
+    assert blocked(4493)
+    building.is_flying = True
+    assert not blocked(4500)
+    building.is_flying = False
+    assert not blocked(5300)
+    outgoing.issued = None
+    outgoing.start = 5100
+    assert not blocked(4410)
+
+
+@pytest.mark.parametrize(("op", "kind"), [("train", "HELLION"), ("warp", "STALKER")])
+def test_recorded_raiders_leave_after_a_loss_but_never_count_unfinished_units(op, kind):
+    orders = [Record(op=op, kind=kind, done=i, count=1) for i in range(3)]
+    orders.append(Record(op="train", kind="MARINE", done=2, count=1))
+    orders.append(Record(op=op, kind=kind, done=None, count=1))
+    assert not raid_ready(3, 4, {kind}, orders)
+    orders[-1].done = 4
+    assert raid_ready(3, 4, {kind}, orders)
+    assert not raid_ready(0, 4, {kind}, orders)
+    assert not raid_ready(3, 4, {kind}, ())
+    assert raid_ready(4, 4, {kind}, ())
 
 
 def test_workers_respect_a_shifted_factory_landing_and_the_future_reactor():
@@ -1037,6 +1076,16 @@ def test_incoming_command_center_can_cover_a_partial_supply_block():
 
     assert priority(1970) == (False, None)
     assert priority(2400) == (True, depot)
+    base.progress = 0.88
+    depot.start = 3900
+    assert priority(1970) == (True, depot)
+    assert supply_priority(
+        [base, train, depot], "SUPPLYDEPOT", 1, 31, 1970, lambda k: 2, continuation=True
+    ) == (False, None)
+    depot.start = 2080
+    assert supply_priority(
+        [base, train, depot], "SUPPLYDEPOT", 1, 31, 1970, lambda k: 2, continuation=True
+    ) == (True, depot)
     base.progress = 0.26
     assert priority(1970) == (True, depot)
 
@@ -1076,6 +1125,27 @@ def test_one_tile_can_serve_a_factory_starport_and_barracks_in_sequence():
     assert not awaiting_lift(rax, order, 2450)
     move.started = 1820
     assert not awaiting_lift(rax, order, 1820)
+
+
+def test_a_depot_waits_for_the_corner_of_a_moving_factory():
+    depot = Record(kind="SUPPLYDEPOT", site=(139, 118), start=3913)
+    factory = Record(position=(140.5, 117.5))
+    move = Record(op="land", kind="FACTORY", producer=3, site=(141.5, 122.5), start=3882, done=None)
+
+    def blocked(at=3841):
+        return departing_footprint(depot, [move], {3: 103}, {103: factory}, at)
+
+    assert blocked()
+    assert not blocked(4400)
+    assert not departing_footprint(depot, [move], {3: 103}, {}, 3841)
+    factory.position = (141.5, 117.5)
+    assert not blocked()
+    factory.position = (140.5, 117.5)
+    move.site = (139.5, 118.5)
+    assert not blocked()
+    move.site = (141.5, 122.5)
+    move.start = 5000
+    assert not blocked()
 
 
 def test_training_resumes_only_with_the_final_structures_confirmed_in_game():
@@ -2116,7 +2186,15 @@ def test_trial_checks_frozen_sources_installed_runtime_and_both_boundaries(monke
         "companion/__init__.py",
         *(
             f"companion/play/{p}.py"
-            for p in ("__init__", "bot_pipe", "client", "ownership", "queenbot", "replay_match")
+            for p in (
+                "__init__",
+                "bot_pipe",
+                "client",
+                "ownership",
+                "paired",
+                "queenbot",
+                "replay_match",
+            )
         ),
     ]:
         tickets.atomic(root / path, b"source")
@@ -2153,6 +2231,7 @@ def test_trial_checks_frozen_sources_installed_runtime_and_both_boundaries(monke
         root / "tools/queenbot_opening.py",
         root / "companion/opponents/rules.py",
         root / "companion/play/replay_match.py",
+        root / "companion/play/paired.py",
         here / "source/tools/replay_bots/player.py",
         *(worker / dep for dep in dependencies),
     ]:

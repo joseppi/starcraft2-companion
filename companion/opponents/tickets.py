@@ -13,7 +13,7 @@ from time import sleep
 from companion.imports import MAX_REPLAY
 from companion.map_depot import DIGEST, MAX_MAP, cached_archive
 
-from . import controller
+from . import controller, game5
 from .anchors import prerequisite
 from .moves import OUTGOING, PRISM_CAPACITY, objective
 from .rules import (
@@ -417,10 +417,12 @@ def validate_goals(plan):
         },
         "morph": {"ORBITALCOMMAND" if race == "Terran" else "WARPGATE"},
         "warp": TRAIN["GATEWAY"] if race == "Protoss" else (),
+        "merge": {"ARCHON"} if race == "Protoss" else (),
         "land": FLYERS if race == "Terran" else (),
         "addon": ADDONS if race == "Terran" else (),
     }
     for start in (origin, other):
+        templars = {}
         for g in facing(plan, start):
             if (
                 g["kind"] not in kinds[g["op"]]
@@ -429,6 +431,18 @@ def validate_goals(plan):
                 or (g["op"] in {"build", "warp", "addon", "land"} and not point(g["site"]))
             ):
                 raise ValueError("Unsupported production or placement.")
+            if g["kind"] in {"HIGHTEMPLAR", "DARKTEMPLAR"}:
+                templars[g["tag"]] = g["end"]
+            if g["op"] == "merge":
+                if g["site"] is not None or g["end"] - g["start"] != 192:
+                    raise ValueError("Invalid Archon merge.")
+                for donor in (g["producer"], g.get("partner")):
+                    if (
+                        type(donor) is not int
+                        or donor <= 0
+                        or templars.pop(donor, g["start"] + 1) > g["start"]
+                    ):
+                        raise ValueError("Missing or unavailable Templar.")
 
 
 def validate(plan):
@@ -443,7 +457,10 @@ def validated_key(plan):
         raise ValueError("An adapted game cannot replace or verify a replay ticket.")
     if (
         plan["version"] != VERSION
-        or plan["release"] not in PATCHES
+        or not (
+            plan["release"] in PATCHES
+            or game5.matches(plan["release"], plan["replay_sha256"], plan["map_sha256"])
+        )
         or plan["race"] not in STARTS
         or plan["against"] not in STARTS
         or plan["style"] not in TAGS
@@ -527,6 +544,10 @@ def ordered(tickets):
     )
 
 
+class MapUnavailable(ValueError):
+    """Preparation can recover if the player supplies the exact original map."""
+
+
 class Catalog:
     """The local test library is separate from the profile's import cache."""
 
@@ -544,7 +565,7 @@ class Catalog:
                 return content
         if data := cached_archive(arena):
             return data
-        raise ValueError("Exact map unavailable. Select the original .SC2Map or .s2ma file.")
+        raise MapUnavailable("Exact map unavailable. Select the original .SC2Map or .s2ma file.")
 
     def proof(self, root, record):
         if root != self.library or record["plan"].get("custom"):

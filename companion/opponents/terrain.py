@@ -92,6 +92,7 @@ class Terrain:
     minerals: tuple[Point, ...] = ()
     geysers: tuple[Point, ...] = ()
     bounds: tuple[int, int, int, int] | None = None
+    rich_geysers: frozenset[Point] = frozenset()
 
     def __post_init__(self):
         if (

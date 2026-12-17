@@ -53,6 +53,7 @@ def sources(project):
                     "bot_pipe",
                     "client",
                     "ownership",
+                    "paired",
                     "queenbot",
                     "replay_match",
                 )

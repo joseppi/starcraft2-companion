@@ -187,6 +187,7 @@ class Timeline(QWidget):
         self.expansions = {}
         self.highlights = CueHighlights()
         self.rows = 2
+        self.row_limit = 3
         self.show_end = not overlay
         self.drag_axis = None
         self.zoom = 1.0
@@ -218,7 +219,7 @@ class Timeline(QWidget):
             self.setMouseTracking(True)
             self.setCursor(Qt.SizeHorCursor)
 
-    def load(self, build, pack, settings):
+    def load(self, build, pack, settings, *, practice=False, schedule=None):
         self.highlights = CueHighlights()
         self.drag_axis = None
         self.pan = None
@@ -230,15 +231,21 @@ class Timeline(QWidget):
         self.cutoff = build.cutoff
         self.goals = () if self.overlay else timeline_goals(build)
         self.benchmark = self.goals[0].at if self.goals else None
-        self.expansions = {} if self.overlay else expansion_numbers(build.visible)
+        # A Play overview can have precise session times. Keep the saved build
+        # intact for source-based goals and use the session objects for layout.
+        cues = schedule or build
+        self.expansions = {} if self.overlay else expansion_numbers(cues.visible)
         self.plan = []
         self.update()
-        grouped = groups(build)
+        grouped = groups(cues)
         self.clusters = {id(c): group for group in grouped if len(group) > 1 for c in group}
         self.build = build
         self.grouped = grouped
-        # Validate at the configured game speed even if the desktop has room to spread out.
-        self.plan = layout(build, self.speed, clusters=grouped)
+        # A recorded opening can have more than three simultaneous starts.
+        # Keep every position at the configured speed. The editor and the
+        # ordinary game strip retain their existing three-row validation.
+        self.plan = layout(build, self.speed, clusters=grouped, row_limit=6 if practice else 3)
+        self.row_limit = max(3, 1 + max((row for _, row, _, _ in self.plan), default=0))
         self.reflow()
 
     def set_zoom(self, factor, force_fit=False):
@@ -254,13 +261,12 @@ class Timeline(QWidget):
             # The desktop's vertical divider changes both sprite size and scale.
             # The game strip always retains the validated layout above.
             times = [group[0].at for group in self.grouped]
-            span = min((b - a for a, b in zip(times, times[3:])), default=math.inf)
+            span = min((b - a for a, b in zip(times, times[self.row_limit :])), default=math.inf)
             size = max(18, min(320, self.track_width // 5, self.track_height // 2 - 8))
             available = self.track_width - size - 28
             speed = available / self.cutoff
             if not self.force_fit:
-                # Four distinct starts within a burst share three lanes. Keep
-                # them selectable unless the user specifically asks to fit all.
+                # Keep closely spaced starts selectable unless explicitly fitting all.
                 speed = max(speed, min(self.speed, 20.01 / span)) * self.zoom
             self.pan_limit = round(max(0, self.cutoff * speed - available))
             if self.pan is not None:
@@ -271,12 +277,14 @@ class Timeline(QWidget):
                 clusters=self.grouped,
                 min_gap=min(size * 0.6, speed * span * 0.9999),
                 icon_size=size,
-                third_row_size=max(10, self.track_height // 3 - 8),
+                third_row_size=max(10, self.track_height // self.row_limit - 8),
+                row_limit=self.row_limit,
             )
         else:
             speed = self.speed
         self.plan_speed = speed
-        self.rows = 3 if any(lane == 2 for _, lane, _, _ in self.plan) else 2
+        self.rows = max(2, 1 + max((lane for _, lane, _, _ in self.plan), default=0))
+        self.fit_practice_rows()
         if self.pointer is not None:
             self.inspect(self.pointer)
         self.update()
@@ -295,8 +303,22 @@ class Timeline(QWidget):
             return ""
         return "\n".join(f"{precise(c.at)}   {c.label}" for c in members)
 
+    def fit_practice_rows(self):
+        if not self.overlay or self.row_limit <= 3:
+            return
+        # Add space above the strip only while an extra row is in view.
+        # The bottom lane, readout and timing line stay anchored throughout.
+        head, speed = self.axis()
+        focus = self.next_cue()
+        self.rows = 3
+        for offset, lane, size, cue in self.plan:
+            x = head + offset - self.t * speed
+            if cue is focus or -size < x < self.track_width:
+                self.rows = max(self.rows, lane + 1)
+
     def seek(self, t):
         self.t = t
+        self.fit_practice_rows()
         if self.fit and self.drag_axis is None and self.pan is not None:
             x = 20 + t * self.plan_speed - self.pan
             if x < 12 or x > self.width() - 24:
@@ -311,7 +333,9 @@ class Timeline(QWidget):
 
     @property
     def track_height(self):
-        return 150 if self.overlay else self.height() - (24 if self.ruler else 0)
+        return (
+            max(150, self.rows * 50) if self.overlay else self.height() - (24 if self.ruler else 0)
+        )
 
     def set_ruler(self, enabled):
         if self.overlay or self.ruler == enabled:
@@ -378,12 +402,14 @@ class Timeline(QWidget):
     def transform(self):
         if not self.overlay:
             return QTransform()
-        scale = min(self.width() / 408, self.height() / 150)
+        scale = min(self.width() / 408, self.height() / self.track_height)
         return (
             QTransform.fromScale(scale, scale)
             if not scale
             else QTransform()
-            .translate((self.width() - 408 * scale) / 2, (self.height() - 150 * scale) / 2)
+            .translate(
+                (self.width() - 408 * scale) / 2, (self.height() - self.track_height * scale) / 2
+            )
             .scale(scale, scale)
         )
 
@@ -521,6 +547,8 @@ class Timeline(QWidget):
         p.restore()
 
     def next_cue(self):
+        if self.highlights.coached:
+            return self.highlights.focus
         head, speed = self.axis()
         for offset, _, size, cue in self.plan:
             if self.highlights.done(cue, self.t):

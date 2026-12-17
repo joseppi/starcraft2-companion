@@ -26,6 +26,7 @@ class Anchor:
     base: int = 0
     shared: int | None = None
     power: int | None = None
+    rich: bool = False
 
 
 @dataclass(frozen=True)
@@ -127,13 +128,16 @@ def blueprint(plan, source):
         p = tuple(g["site"])
         slot = home(p)
         distance = dist(p, bases[slot])
-        if kind in {"QUEEN", "LAIR"}:
+        if kind in {"QUEEN", "LAIR", "HIVE"}:
             anchors[i] = Anchor("queen", slot, shared=other_halls.get(p))
             continue
         if kind in GAS:
             if distance > 12 or dist(p, enemy) < dist(p, origin):
                 raise ValueError("Forward gas needs the source map. Use Replay Accurate.")
-            anchors[i] = Anchor("gas", slot)
+            # Keep source resource evidence in this session's layout. A cached
+            # replay ticket already carries the exact site and source map hash.
+            rich = plan["race"] == "Zerg" and kind == "EXTRACTOR" and p in source.rich_geysers
+            anchors[i] = Anchor("gas", slot, rich=rich)
             continue
         if distance > 30 or dist(p, enemy) < dist(p, origin):
             # A completed, isolated supply Pylon can supply the same army at home.

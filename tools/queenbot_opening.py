@@ -46,6 +46,7 @@ SUPPLY = {
     "RAVAGER": 1,
     "INFESTOR": 2,
     "HYDRALISK": 2,
+    "SWARMHOSTMP": 3,
     "MUTALISK": 2,
     "CORRUPTOR": 2,
 }

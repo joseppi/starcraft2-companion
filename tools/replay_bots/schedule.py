@@ -3,9 +3,33 @@
 from dataclasses import dataclass
 from math import dist
 
-from companion.opponents.rules import LAB, PRODUCTION
+from companion.opponents.rules import LAB, PRODUCTION, footprint_radius
 from companion.opponents.tracker import BASES, FPS
 from tools.queenbot_replay import FOUNDATIONS
+
+
+def chrono_target(ready, *, continuation):
+    """A Battery healing a unit also reports a non-idle order."""
+    for building in ready:
+        if building.is_idle or building.buffs:
+            continue
+        if continuation and building.type_id.name not in {
+            "NEXUS",
+            "GATEWAY",
+            "WARPGATE",
+            "FORGE",
+            "CYBERNETICSCORE",
+            "ROBOTICSFACILITY",
+            "STARGATE",
+            "ROBOTICSBAY",
+            "TWILIGHTCOUNCIL",
+            "TEMPLARARCHIVE",
+            "DARKSHRINE",
+            "FLEETBEACON",
+        }:
+            continue
+        return building
+    return None
 
 
 @dataclass
@@ -28,6 +52,8 @@ class Order:
     attempts: int = 0
     retry: int = 0
     progress: float = 0
+    pad_wait: int = 0
+    partner: int = 0
 
     @property
     def waiting(self):
@@ -99,18 +125,49 @@ class RejectedSites:
     def blocked(self, loop, kind, site):
         return loop < self.until.get((kind, tuple(site)), 0)
 
-    def failed(self, loop, actor, kind, site, *, gas=False):
+    def failed(self, loop, actor, kind, site, *, gas=False, interval=3):
         key = kind, tuple(site)
         previous, count = self.failures.get((actor, key), (-1, 0))
         if loop <= previous:
             return False
-        count = count + 1 if loop - previous <= 3 * FPS else 1
+        count = count + 1 if loop - previous <= interval * FPS else 1
         if count < 3:
             self.failures[actor, key] = loop, count
             return False
         self.failures.pop((actor, key))
         self.until[key] = loop + round((8 if gas else 45) * FPS)
         return True
+
+
+def mine_payload(plan, *, continuation):
+    """Later Factory cycles are not passengers for the first Medivac."""
+    move = plan.get("move") or {}
+    mines = [g for g in plan["goals"] if g["kind"] == "WIDOWMINE"]
+    if continuation and move.get("intent") == "drop":
+        ready = [g for g in mines if g["end"] <= move["loop"]]
+        if ready:
+            mines = ready
+    return min(2, len(mines))
+
+
+def rally_exit(tiles, paths):
+    """Skip isolated pockets between the production building and a cliff."""
+    routes = [(length, tile) for tile, length in zip(tiles, paths, strict=True) if length > 0]
+    return min(routes, key=lambda route: route[0])[1] if routes else None
+
+
+def raid_ready(ready, needed, kinds, orders):
+    """Take a recorded ground group out on time after early losses."""
+    if ready >= needed:
+        return True
+    if not ready:
+        return False
+    trained = sum(
+        job.count
+        for job in orders
+        if job.op in {"train", "warp"} and job.kind in kinds and job.done is not None
+    )
+    return trained >= needed
 
 
 def first_group(troops, move, destination):
@@ -154,6 +211,15 @@ def probe_predecessor(step, orders, remote):
     return None
 
 
+def recovery_builder(workers, target, busy):
+    """Without a drop-off point the builder cannot return its cargo first."""
+    return min(
+        (u for u in workers if not u.is_carrying_resource and u.tag not in busy),
+        key=lambda u: dist(u.position, target),
+        default=None,
+    )
+
+
 def nearby_miner(workers, assignments, target):
     """Prefer a local miner to a worker selected from a remote, full-sized base."""
     local = (u for u in workers if u.tag in assignments and dist(u.position, target) < 14)
@@ -162,6 +228,37 @@ def nearby_miner(workers, assignments, target):
         key=lambda u: (u.is_carrying_resource, dist(u.position, target)),
         default=None,
     )
+
+
+def base_drop(home, goal, inside, walkable, elevation, threats):
+    """Try a main or natural on this map. Use the same plateau as the town hall."""
+    distance = dist(home, goal)
+    if not distance:
+        return None
+    dx, dy = ((g - h) / distance for h, g in zip(home, goal, strict=True))
+    level = elevation(goal)
+    best = None
+    for side in (-1, 1):
+        for offset in (0.32, 0.21, 0.12):
+            via = (
+                home[0] + distance * (0.57 * dx - side * offset * dy),
+                home[1] + distance * (0.57 * dy + side * offset * dx),
+            )
+            if not inside(via):
+                continue
+            for front, lateral in ((3, 7), (-5, 6), (0, 9), (8, 3), (-7, 0)):
+                site = (
+                    goal[0] + front * dx - side * lateral * dy,
+                    goal[1] + front * dy + side * lateral * dx,
+                )
+                if not inside(site) or not walkable(site) or elevation(site) != level:
+                    continue
+                gap = min((min(dist(t, via), dist(t, site)) for t in threats), default=22)
+                if gap >= 22:
+                    return via, site
+                if best is None or gap > best[0]:
+                    best = gap, via, site
+    return best[1:] if best else None
 
 
 def transport_routes(home, target, inside, walkable):
@@ -270,9 +367,12 @@ def reserved_producer(job, orders, link, tag, loop):
     return False
 
 
-def awaiting_construction(job, orders, loop):
+def awaiting_construction(job, orders, loop, *, continuation=False):
     """Hold an add-on or builder briefly behind an earlier missing foundation."""
-    if job.op not in ("build", "addon") or loop > job.start + 9 * FPS:
+    # Two independent reactors may be separated by one late Starport cycle.
+    # Give the first add-on a chance without blocking on a destroyed producer.
+    grace = 16 if continuation and job.op == "addon" else 9
+    if job.op not in ("build", "addon") or loop > job.start + grace * FPS:
         return False
     return any(
         step.op in ("build", "addon")
@@ -471,18 +571,23 @@ def waiting_for_power(job, orders, loop):
     )
 
 
-def swap_pending(job, target, orders, structures, link, loop):
+def swap_pending(job, target, orders, structures, link, loop, *, recorded=False):
     """A delayed producer can still occupy part of the incoming landing pad."""
     if job.kind not in PRODUCTION or loop > job.start + 48 * FPS:
         return False
+    # A Factory can lift well before its Reactor is finished. In a long
+    # recorded swap the Barracks may not leave until just before touchdown.
+    until = job.start + 14 * FPS
+    if recorded:
+        until = max(until, job.end + FPS)
     departing = {
         link.get(k.producer)
         for k in orders
         if k.op == "land"
         and k is not job
-        and k.issued is None
+        and (k.issued is None or recorded)
         and k.done is None
-        and k.start <= job.start + 14 * FPS
+        and k.start <= until
     }
     return any(
         u.tag in departing
@@ -491,6 +596,25 @@ def swap_pending(job, target, orders, structures, link, loop):
         and abs(u.position[1] - target[1]) < 3
         for u in structures
     )
+
+
+def departing_footprint(job, orders, link, units, loop):
+    """A later foundation can reuse just a corner of a Terran building."""
+    if loop > job.start + 18 * FPS:
+        return False
+    for move in orders:
+        if move.op != "land" or move.done is not None or move.start > job.start + FPS:
+            continue
+        building = units.get(link.get(move.producer))
+        if building is None:
+            continue
+        width = footprint_radius(job.kind) + footprint_radius(move.kind)
+        if all(abs(a - b) < width for a, b in zip(move.site, job.site, strict=True)):
+            continue
+        # Ares can still reject the old site during the lift animation.
+        if all(abs(a - b) < width for a, b in zip(building.position, job.site, strict=True)):
+            return True
+    return False
 
 
 def awaiting_lift(job, orders, loop):
@@ -516,7 +640,25 @@ def awaiting_lift(job, orders, loop):
     )
 
 
-def supply_priority(orders, kind, left, cap, loop, cost):
+def archon_donors(order, links, roster, busy):
+    """Use the two corresponding units, even if other Templars are closer."""
+    pair = []
+    for source in (order.producer, order.partner):
+        u = roster.get(links.get(source))
+        if (
+            u is None
+            or u.tag in busy
+            or not u.is_ready
+            or u.is_hallucination
+            or u.type_id.name not in {"HIGHTEMPLAR", "DARKTEMPLAR"}
+            or (pair and pair[0].tag == u.tag)
+        ):
+            return []
+        pair.append(u)
+    return pair
+
+
+def supply_priority(orders, kind, left, cap, loop, cost, *, continuation=False):
     """Advance at most one supply provider, including a partial supply block."""
     if cap >= 200 or any(
         j.kind == kind and j.issued is not None and j.done is None for j in orders
@@ -530,17 +672,41 @@ def supply_priority(orders, kind, left, cap, loop, cost):
         return False, None
     # A nearly finished expansion adds supply on its own. Don't pull a
     # much later Depot or Pylon ahead of several replay foundations.
+    supply = next((j for j in orders if j.kind == kind and j.waiting), None)
+    # In the last fifth of construction the base will finish before a
+    # newly started Pylon or Depot. Keep a distant supply order in place.
+    imminent = 0.8 if continuation and supply and supply.start > loop + 24 * FPS else 0.9
     if any(
         j.kind in BASES
         and j.op == "build"
         and j.started is not None
         and j.done is None
-        and j.progress >= 0.9
+        and j.progress >= imminent
         and loop < j.end + 12 * FPS
         for j in orders
     ):
         return False, None
-    return True, next((j for j in orders if j.kind == kind and j.waiting), None)
+    return True, supply
+
+
+def final_supply_gap(orders, kind, left, cap, loop, cost):
+    """Reserve time to build when more units survived than in the replay."""
+    if cap >= 200:
+        return False
+    demand = incoming = 0
+    for j in orders:
+        if j.done is not None:
+            continue
+        if j.op == "build" and j.kind == kind:
+            if j.issued is None:
+                # The normal scheduler can still use the recorded provider.
+                return False
+            incoming += 8
+        elif j.op == "build" and j.kind in BASES and j.end <= loop + 25 * FPS:
+            incoming += 15
+        elif j.op in {"train", "warp"} and j.waiting and j.start <= loop + 25 * FPS:
+            demand += cost(j.kind)
+    return cap + incoming < 200 and demand > left + incoming
 
 
 def needs_extra_supply(supply, orders, left, loop, cost):

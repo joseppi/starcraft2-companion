@@ -5,7 +5,55 @@ import json
 import os
 import sys
 import traceback
+from math import dist
 from pathlib import Path
+
+
+def replay_costs(defaults, units):
+    """Use this game's prices where they differ from the pinned Ares table."""
+    prices = defaults.copy()
+    for kind in defaults:
+        if kind.name not in {"SPIRE", "GREATERSPIRE", "ARMORY", "CYCLONE", "VIKINGFIGHTER"}:
+            continue
+        data = units.get(kind.value)
+        if data is None:
+            continue
+        # A Spire consumes a Drone. The Greater Spire charge is the
+        # difference between the two structures, not the full building.
+        if kind.name == "GREATERSPIRE":
+            price = data.morph_cost
+        elif kind.name == "SPIRE":
+            price = data.cost_zerg_corrected
+        else:
+            price = data.cost
+        if price is not None and price.minerals > 0 and price.vespene >= 0:
+            prices[kind] = price
+    return prices
+
+
+def redundant_queen_route(maneuver, loop, routes):
+    """Only throttle the final travel fallback, never safety, aiming or spells."""
+    from companion.opponents.tracker import FPS
+
+    if len(maneuver.micros) != 1:
+        return False
+    move = maneuver.micros[0]
+    if getattr(getattr(move, "ability", None), "name", "") != "MOVE_MOVE":
+        return False
+    unit = move.unit
+    if unit.type_id.name != "QUEEN" or not isinstance(move.target, tuple):
+        return False
+    if unit.orders and unit.orders[0].ability.exact_id.name in {
+        "BUILD_CREEPTUMOR_QUEEN",
+        "EFFECT_INJECTLARVA",
+    }:
+        return True
+    if isinstance(unit.order_target, tuple) and dist(unit.order_target, move.target) < 2.5:
+        return True
+    if loop < routes.get(unit.tag, 0):
+        return True
+    routes[unit.tag] = loop + round(FPS)
+    return False
 
 
 def rejected_expansion(command, result, ability):
@@ -20,6 +68,57 @@ def rejected_expansion(command, result, ability):
         point = command.target_world_space_pos
         return point.x, point.y
     return None
+
+
+def release_stranded_builder(ai, command, result):
+    """Recover workers when SC2 cannot find a local drop-off for their cargo."""
+    from s2clientprotocol import error_pb2
+
+    if result != error_pb2.CantFindDropOff:
+        return
+    if any(h.is_ready and not h.is_flying for h in ai.townhalls):
+        ai.mining.stranded.update(command.unit_tags)
+        return
+    # Ares can inherit a dead builder's task on a worker carrying minerals.
+    manager = ai.manager_hub.building_manager
+    for tag in command.unit_tags:
+        worker = ai.unit_tag_dict.get(tag)
+        if tag in manager.building_tracker and worker and worker.is_carrying_resource:
+            manager.remove_unit(tag)
+            ai.event("release_builder", actor=tag)
+
+
+def release_invalid_site(ai, error, kind, target):
+    """SC2 can accept a command and only reject the tile once the worker arrives."""
+    from s2clientprotocol import error_pb2
+
+    if (
+        not target
+        or kind == ai.gas_type
+        or error.result
+        not in {
+            error_pb2.CantFindPlacementLocation,
+            error_pb2.CantBuildOnThat,
+            error_pb2.CantBuildLocationInvalid,
+            error_pb2.CantBuildOnDenseTerrain,
+            error_pb2.CantBuildTooFarFromBuildPowerSource,
+        }
+    ):
+        return
+    tag = error.unit_tag
+    ability = ai.game_data.units[kind.value].creation_ability
+    if not ability or error.ability_id not in {ability.id.value, ability.exact_id.value}:
+        return
+    site = target.position
+    if tag not in ai.unit_tag_dict or any(
+        u.type_id == kind and dist(u.position, site) < 1 for u in ai.structures
+    ):
+        return
+    # Observation errors carry no coordinates. Require three matching
+    # reports for a single tracked worker, structure and unstarted tile.
+    if ai.rejected.failed(ai.state.game_loop, tag, kind, site, interval=10):
+        ai.manager_hub.building_manager.remove_unit(tag)
+        ai.event("invalid_site", actor=tag, kind=kind.name, site=tuple(site), code=error.result)
 
 
 def bind_observed_orders(abilities, transitions, worker):
@@ -45,6 +144,64 @@ def exit_cargo(kind, offered):
     return None
 
 
+def gas_quota(opening, director, production):
+    """Worker allocation follows the active economy, even with a base still building."""
+    if director and director.goal is not None:
+        return production.workers_per_gas
+    if opening and not opening.end_reason:
+        if director and production and not opening.workers_per_gas:
+            ai = production.ai
+            if director.bank_for_handoff(ai.state.game_loop, ai.supply_workers, ai.vespene):
+                return 3
+        return opening.workers_per_gas
+    return None
+
+
+class MiningPace:
+    """Keep opening income, then manage workers in batches about twice a second."""
+
+    def __init__(self):
+        self.locked = {}
+        self.stranded = set()
+        self.next = 0
+
+    def return_cargo(self, ai):
+        """One targeted return on the next observation after a failed automatic one."""
+        if not self.stranded:
+            return
+        carriers, self.stranded = self.stranded, set()
+        halls = [h for h in ai.townhalls if h.is_ready and not h.is_flying]
+        if not halls:
+            return
+        for tag in carriers:
+            worker = ai.unit_tag_dict.get(tag)
+            if (
+                not worker
+                or not worker.is_carrying_resource
+                or worker.is_returning
+                or tag in ai.unit_tags_received_action
+                or tag in ai.manager_hub.building_manager.building_tracker
+            ):
+                continue
+            home = min(halls, key=lambda h: dist(worker.position, h.position))
+            if worker.smart(home):
+                ai.event("redirect_cargo", actor=tag, base=home.tag)
+
+    def accept(self, behavior, director, loop):
+        if not director or director.goal is None:
+            return True
+        if loop < self.next:
+            return False
+        self.next = loop + 12
+        # Ares can individually accelerate every mineral trip with two
+        # commands. Use regular mining once the replay sequence takes over.
+        # A new Mining behavior is registered each frame. Share its existing
+        # half-second retry timers within this one player and game.
+        behavior.mineral_boost = False
+        behavior.locked_action_tags = self.locked
+        return True
+
+
 def main():
     # Keep both Python and native stdout away from the length-prefixed protocol.
     stream = os.fdopen(os.dup(1), "wb")
@@ -56,10 +213,17 @@ def main():
 
     from ares import AresBot
     from ares.behaviors.combat import CombatManeuver
+    from ares.behaviors.combat.individual import (
+        AttackTarget,
+        ShootTargetInRange,
+        StutterUnitBack,
+        StutterUnitForward,
+    )
     from ares.behaviors.combat.individual.queen_spread_creep import QueenSpreadCreep
     from ares.behaviors.combat.individual.tumor_spread_creep import TumorSpreadCreep
     from ares.behaviors.combat.individual.use_ability import UseAbility
     from ares.behaviors.macro import Mining
+    from ares.consts import ID, TARGET
     from ares.managers.hub import Hub
     from ares.managers.manager_mediator import ManagerMediator
     from bot.main import MyBot
@@ -77,6 +241,7 @@ def main():
     from tools.queenbot_ares import ReplayOpening
     from tools.queenbot_combat_ares import ReplayCombat
     from tools.replay_bots.adapt import activate
+    from tools.replay_bots.director import Director
     from tools.replay_bots.early_supply import TemporaryExtractor
     from tools.replay_bots.evidence import Evidence
     from tools.replay_bots.placement import (
@@ -85,15 +250,19 @@ def main():
         ResourceManager,
         check_denial,
     )
+    from tools.replay_bots.pressure import Pressure, targetable
     from tools.replay_bots.production import Production
     from tools.replay_bots.queens import Roles
     from tools.replay_bots.schedule import RejectedSites
     from tools.replay_bots.tactics import Movement
+    from tools.replay_bots.zerg_macro import ZergMacro
 
     plan = json.loads((directory / "plan.json").read_bytes())
     session = json.loads((directory / "session.json").read_bytes())
     step = session["step"]
-    realtime = not session["stepped"]
+    trial = session["stepped"]
+    # Paced practice uses Burny's stepped protocol but keeps Play's light logging.
+    realtime = not trial and not session.get("paced", False)
     race = plan["race"]
     zerg = race == "Zerg"
     worker = next(iter(STARTS[race])).lower()
@@ -123,14 +292,26 @@ def main():
             )
             self.config["Building"]["CancelOrder"] = 45
             self.sent_bm = True
-            self.evidence = Evidence(directory, plan, session["stepped"])
+            self.evidence = Evidence(directory, plan, trial)
             self.adaptive = None
             self.opening = None
             self.motion = None
+            self.director = (
+                Director(session["continuation"], plan) if "continuation" in session else None
+            )
+            self.replay_production = None
             self.last_game_loop = -step
             self.expansion_ability = None
             self._blocked_positions = set()
             self.tumor_retry = {}
+            self.tumor_rejects = {}
+            self.queen_routes = {}
+            self.spread = None
+            if zerg and "creep" in session.get("continuation", {}):
+                from tools.replay_bots.replay_zerg import CreepPace
+
+                self.spread = CreepPace(session["continuation"])
+            self.mining = MiningPace()
             self.rejected = RejectedSites()
             self.next_unload = 0
 
@@ -159,22 +340,75 @@ def main():
             self.manager_hub.init_managers()
 
         def register_behavior(self, behavior):
-            if isinstance(behavior, Mining) and self.opening and not self.opening.end_reason:
-                behavior.workers_per_gas = self.opening.workers_per_gas
-            if isinstance(
-                behavior, TumorSpreadCreep
-            ) and self.state.game_loop < self.tumor_retry.get(behavior.unit.tag, 0):
+            if isinstance(behavior, Mining):
+                if not self.mining.accept(behavior, self.director, self.state.game_loop):
+                    return None
+                quota = gas_quota(
+                    self.opening, self.director if zerg else None, self.replay_production
+                )
+                if quota is not None:
+                    behavior.workers_per_gas = quota
+            elif (
+                self.replay_production
+                and zerg
+                and isinstance(behavior, CombatManeuver)
+                and any(
+                    getattr(getattr(micro, "unit", None), "tag", None)
+                    in (self.replay_production.reserved_tags | self.motion.pressure.held)
+                    for micro in behavior.micros
+                )
+            ):
                 return None
-            if zerg and self.tumor_retry and isinstance(behavior, CombatManeuver):
+            if isinstance(behavior, TumorSpreadCreep):
+                tag = behavior.unit.tag
+                if self.state.game_loop < self.tumor_retry.get(tag, 0):
+                    return None
+                if self.spread and (
+                    not self.mediator.should_calculate_tumor_spread
+                    or AbilityId.BUILD_CREEPTUMOR_TUMOR not in behavior.unit.abilities
+                    or not self.spread.offer(tag, self.state.game_loop)
+                ):
+                    return None
+                if self.spread and self.opening and not self.opening.end_reason:
+                    site = self.spread.toward_build(self, behavior.unit)
+                    if site and behavior.unit(AbilityId.BUILD_CREEPTUMOR_TUMOR, site):
+                        self.event("opening_creep", actor=tag, site=site)
+                        return None
+            if zerg and isinstance(behavior, CombatManeuver):
                 # Combat Queens try a tumor *before* safety and transfusion.
                 # Creep Queens try it last. Keep the rest of each maneuver.
                 for micro in behavior.micros.copy():
+                    if self.director and self.director.goal:
+                        if isinstance(micro, CombatManeuver) and redundant_queen_route(
+                            micro, self.state.game_loop, self.queen_routes
+                        ):
+                            behavior.micros.remove(micro)
+                            continue
+                        # QueenBot's stutter can retain an undetected Mine
+                        # as a direct target. Keep safety, inject and movement.
+                        if isinstance(micro, ShootTargetInRange):
+                            micro.targets = [unit for unit in micro.targets if targetable(unit)]
+                        elif (
+                            isinstance(micro, (AttackTarget, StutterUnitBack, StutterUnitForward))
+                            and hasattr(micro.target, "tag")
+                            and not targetable(micro.target)
+                        ):
+                            behavior.micros.remove(micro)
+                            continue
                     if (
                         isinstance(micro, QueenSpreadCreep)
                         or isinstance(micro, UseAbility)
                         and micro.ability == AbilityId.BUILD_CREEPTUMOR_QUEEN
-                    ) and self.state.game_loop < self.tumor_retry.get(micro.unit.tag, 0):
-                        behavior.micros.remove(micro)
+                    ):
+                        tag = micro.unit.tag
+                        if self.state.game_loop < self.tumor_retry.get(tag, 0) or (
+                            self.spread
+                            and (
+                                micro.unit.energy < 25
+                                or not self.spread.offer(tag, self.state.game_loop)
+                            )
+                        ):
+                            behavior.micros.remove(micro)
             return super().register_behavior(behavior)
 
         async def on_before_start(self):
@@ -194,6 +428,8 @@ def main():
         async def on_start(self):
             await super().on_start()
             self.client.game_step = step
+            if self.director:
+                self.cost_dict = replay_costs(self.cost_dict, self.game_data.units)
             base = self.game_data.units[self.base_townhall_type.value]
             self.expansion_ability = base.creation_ability.exact_id.value
             active = plan
@@ -212,6 +448,7 @@ def main():
             if zerg:
                 self.queen_manager._queen_role_controller = Roles(self, active)
                 self.opening = ReplayOpening(self, active, self.event)
+                self.macro_manager.update = ZergMacro(self).update
                 self.opening.temporary = TemporaryExtractor(
                     self.opening.book.jobs, active.get("excluded")
                 )
@@ -227,10 +464,37 @@ def main():
                 self.build_order_runner.set_build_completed()
                 self.opening = Production(self, active, self.event)
             self.motion = Movement(self, active, self.event)
+            if self.director:
+                if zerg:
+                    from tools.replay_bots.replay_zerg import ReplayZerg
+
+                    self.replay_production = ReplayZerg(self)
+                    # Preserve QueenBot's economy, queen roles and creep. Never
+                    # spend the replay's gas on an unsolicited Nydus operation.
+                    self.nydus_manager.update = self.skip_nydus
+                else:
+                    from tools.replay_bots.replay_production import ReplayProduction
+
+                    self.replay_production = ReplayProduction(self, self.opening)
+                self.motion.pressure = Pressure(self.motion, self.director, race)
             self.clearance = ExpansionClearance(self, active)
             self.evidence.begin(self)
 
-        async def unload_container(self, container_tag, index=0):
+        async def skip_nydus(self):
+            return None
+
+        async def unload_container(self, container_tag, index=0, *, replay_trip=False):
+            # Ares treats riders outside its routing table as stranded and
+            # unloads them at home. Leave the shared queue to the recorded
+            # trip until its exit is destroyed or the trip is over.
+            if (
+                zerg
+                and not replay_trip
+                and self.director
+                and self.motion
+                and self.motion.pressure.tunnels.worm is not None
+            ):
+                return
             # Ares' individual unload uses the UI cargo panel. After handoff
             # QueenBot may have passengers inside a Nydus. Empty that group
             # via the exit its own manager chose, without any UI commands.
@@ -262,10 +526,23 @@ def main():
                 self.warned_unload = True
 
         async def on_unit_took_damage(self, unit, amount_damage_taken):
+            if (
+                race == "Terran"
+                and self.director
+                and self.opening
+                and self.opening.end_reason
+                and self.motion
+                and self.motion.pressure
+            ):
+                self.motion.pressure.scanner.hurt(self.state.game_loop, unit, amount_damage_taken)
             # QueenBot normally abandons its build on the first hit to an
             # Overlord. Keep the bounded replay controller alive for a scout hit.
             if zerg and (
                 (unit.is_structure and unit.is_ready)
+                # SC2 rejects the generic construction cancel while a
+                # Nydus is emerging. Let it finish even under fire.
+                or (self.director and unit.type_id == UnitTypeId.NYDUSCANAL)
+                or (self.spread and unit.type_id.name.startswith("CREEPTUMOR"))
                 or (
                     self.opening and not self.opening.end_reason and unit.type_id.name == "OVERLORD"
                 )
@@ -275,6 +552,14 @@ def main():
             await super().on_unit_took_damage(unit, amount_damage_taken)
 
         async def on_step(self, iteration):
+            if self.director and self.director.goal and self.state.action_errors:
+                tasks = self.manager_hub.building_manager.building_tracker
+                for error in self.state.action_errors:
+                    if task := tasks.get(error.unit_tag):
+                        release_invalid_site(self, error, task[ID], task[TARGET])
+            if self.spread:
+                clock = self.director.clock if self.director.goal else self.state.game_loop
+                self.spread.observe(self.structures, clock)
             await super().on_step(iteration)
             self.clearance.update()
             if zerg:
@@ -285,6 +570,7 @@ def main():
                 await self.opening.run()
                 self.register_behavior(Mining(workers_per_gas=self.opening.workers_per_gas))
             await self.motion.update()
+            self.mining.return_cargo(self)
             self.evidence.observe(self)
 
         async def on_end(self, result):
@@ -328,7 +614,7 @@ def main():
                     if a.link_name
                     in {"MorphBuildingGatewayWarpGateFree", "WorkerStopIdleAbilityVespene"}
                 ]
-            if not realtime and "data" in kwargs and reply.data.abilities:
+            if trial and "data" in kwargs and reply.data.abilities:
                 # The installed client can be newer than the worker's enum table.
                 metadata = {
                     a.ability_id: [a.link_name, a.button_name, a.remaps_to_ability_id]
@@ -338,10 +624,21 @@ def main():
                 (directory / "abilities.json").write_text(json.dumps(metadata), encoding="utf-8")
             if "action" in kwargs:
                 for action, code in zip(kwargs["action"].actions, reply.action.result):
+                    if code == 1 and zerg and bot.director and bot.director.goal:
+                        # The game can keep offering spread while an accepted
+                        # placement is still resolving. Let it finish first.
+                        cmd = action.action_raw.unit_command
+                        if cmd.ability_id == AbilityId.BUILD_CREEPTUMOR.value:
+                            for tag in cmd.unit_tags:
+                                bot.tumor_retry[tag] = bot.state.game_loop + 48
                     if code != 1 and action.action_raw.HasField("unit_command"):
                         cmd = action.action_raw.unit_command
+                        if bot.director and bot.director.goal:
+                            release_stranded_builder(bot, cmd, code)
                         if bot.opening is not None and (
-                            not zerg or (bot.adaptive and not bot.opening.end_reason)
+                            not zerg
+                            or (bot.adaptive and not bot.opening.end_reason)
+                            or (bot.director and bot.director.goal)
                         ):
                             check_denial(bot, cmd, code)
                         if site := rejected_expansion(cmd, code, bot.expansion_ability):
@@ -354,8 +651,15 @@ def main():
                             AbilityId.BUILD_CREEPTUMOR_QUEEN.value,
                         ):
                             for tag in cmd.unit_tags:
-                                bot.tumor_retry[tag] = bot.state.game_loop + 48
-                        if realtime:
+                                delay = 48
+                                if bot.director and bot.director.goal:
+                                    from tools.replay_bots.replay_zerg import creep_backoff
+
+                                    delay = creep_backoff(
+                                        bot.tumor_rejects, tag, cmd.target_world_space_pos
+                                    )
+                                bot.tumor_retry[tag] = bot.state.game_loop + delay
+                        if not trial:
                             continue
                         point = cmd.target_world_space_pos
                         target = bot.unit_tag_dict.get(cmd.target_unit_tag)

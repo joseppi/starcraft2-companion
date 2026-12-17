@@ -283,19 +283,22 @@ def groups(build):
     return clusters
 
 
-def layout(build, speed, *, clusters=None, min_gap=18, icon_size=60, third_row_size=40):
+def layout(
+    build, speed, *, clusters=None, min_gap=18, icon_size=60, third_row_size=40, row_limit=3
+):
     lanes = [None, None]
     result = []
     for cluster in groups(build) if clusters is None else clusters:
         cue = cluster[0]
         x = cue.at * speed
         room = [x - last[0] if last else float("inf") for last in lanes]
-        if max(room) < min_gap and len(lanes) == 2:
+        if max(room) < min_gap and len(lanes) < row_limit:
             lanes.append(None)
             room.append(float("inf"))
         if max(room) < min_gap:
+            rows = "three" if row_limit == 3 else str(row_limit)
             raise DensityError(
-                f"{precise(cue.at)} is too dense for three rows. Uncheck a cue or increase speed."
+                f"{precise(cue.at)} is too dense for {rows} rows. Uncheck a cue or increase speed."
             )
         lane = next(
             (i for i, gap in enumerate(room) if gap >= icon_size + 2), room.index(max(room))
@@ -305,7 +308,7 @@ def layout(build, speed, *, clusters=None, min_gap=18, icon_size=60, third_row_s
         item = [x, lane, icon_size, cue]
         lanes[lane] = item
         result.append(item)
-    if len(lanes) == 3:
+    if len(lanes) >= 3:
         for item in result:
             item[2] = min(item[2], third_row_size)
     return result

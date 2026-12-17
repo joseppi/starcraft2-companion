@@ -20,14 +20,27 @@ from sc2.ids.unit_typeid import UnitTypeId as U
 from sc2.ids.upgrade_id import UpgradeId
 from sc2.position import Point2
 
-from companion.opponents.rules import LAB, PRODUCER, RESEARCH, SUPPLIERS, facing, legacy_cyclones
+from companion.opponents.rules import (
+    ADVANCED_TRAIN,
+    LAB,
+    PRODUCER,
+    RESEARCH,
+    RESEARCH_TECH,
+    SUPPLIERS,
+    facing,
+    legacy_cyclones,
+)
 from companion.opponents.tracker import BASES, FPS, structure_kind
+from tools.replay_bots.battle_support import scan_reserve
 from tools.replay_bots.placement import Placement, nearby
 from tools.replay_bots.schedule import (
     Order,
+    archon_donors,
     awaiting_construction,
+    chrono_target,
     cyclone_labs,
     cyclone_overflow,
+    final_supply_gap,
     handoff_reason,
     keep_cyclone_lab,
     landing_target,
@@ -99,8 +112,8 @@ class Production:
         for j in self.jobs:
             if j.op == "land" or j.kind in self.costs:
                 continue
-            if j.kind == "WARPGATE":
-                # This is the transformation, not the cost of another Gateway.
+            if j.kind == "WARPGATE" or j.op == "merge":
+                # The Gateway and both Templars are already paid for.
                 self.costs[j.kind] = Cost(0, 0)
             elif j.op in {"train", "warp"}:
                 # Ares' static price list predates the current Cyclone.
@@ -280,11 +293,19 @@ class Production:
                         if ai.clearance.clearing(tuple(pos)):
                             j.retry = loop + 12
                             continue
-                        if swap_pending(j, pos, self.jobs, ai.structures, self.link, loop):
+                        recorded = ai.director is not None
+                        if swap_pending(
+                            j, pos, self.jobs, ai.structures, self.link, loop, recorded=recorded
+                        ):
+                            if recorded:
+                                j.pad_wait = loop
                             j.retry = loop + 12
                             continue
+                        # Waiting for the other building to lift is not a
+                        # placement failure. Try the newly available tile.
+                        free_for = loop - max(j.started, j.pad_wait)
                         adaptive = self.placement.adaptive
-                        if adaptive and loop - j.started > 7 * FPS:
+                        if adaptive and free_for > 7 * FPS:
                             if j.kind in BASES | {"ORBITALCOMMAND"}:
                                 if adaptive.blocked_base(j.index - 1, self.jobs, loop):
                                     pos = Point2(j.site)
@@ -292,7 +313,7 @@ class Production:
                                 # Keep an add-on slot free even on a fallback
                                 # landing. Never steal the other half of a swap.
                                 pos = await self.placement.open_pad(j, pos, True) or pos
-                        elif not adaptive and loop - j.started > 18 * FPS:
+                        elif not adaptive and free_for > 18 * FPS:
                             # Ares can report a lowered Depot as clear. Ask SC2
                             # before selecting a nearby recovery tile.
                             kind = U.COMMANDCENTER if j.kind == "ORBITALCOMMAND" else U[j.kind]
@@ -366,13 +387,30 @@ class Production:
         if self.terran:
             for d in ai.structures(U.SUPPLYDEPOT).ready:
                 d(A.MORPH_SUPPLYDEPOT_LOWER)
-            for cc in ai.structures(U.ORBITALCOMMAND).ready:
-                if cc.energy >= 50:
+            orbitals = ai.structures(U.ORBITALCOMMAND).ready
+            scanner = (
+                scan_reserve(orbitals)
+                if self.end_reason and getattr(ai, "director", None)
+                else None
+            )
+            for cc in orbitals:
+                if cc.energy >= (100 if cc.tag == scanner else 50):
                     crystals = [
                         u
                         for u in ai.mineral_field
                         if u.is_visible and dist(u.position, cc.position) < 12
                     ]
+                    if not crystals and self.end_reason and getattr(ai, "director", None):
+                        crystals = [
+                            u
+                            for u in ai.mineral_field
+                            if u.is_visible
+                            and u.mineral_contents
+                            and any(
+                                not h.is_flying and dist(u.position, h.position) < 12
+                                for h in ai.townhalls.ready
+                            )
+                        ]
                     if crystals:
                         cc(
                             A.CALLDOWNMULE_CALLDOWNMULE,
@@ -395,14 +433,18 @@ class Production:
                     self.emit("chrono", tag=target.tag)
                     self.boosts.pop(0)
             elif ready and self.end_reason:
-                target = next(
-                    (u for u in ai.structures.ready if not u.is_idle and not u.buffs), None
+                target = chrono_target(
+                    ai.structures.ready, continuation=bool(getattr(ai, "director", None))
                 )
                 if target:
                     ready[0](A.EFFECT_CHRONOBOOSTENERGYCOST, target)
 
     def actor(self, j):
         ai = self.ai
+        if j.kind in ADVANCED_TRAIN and not ai.structures(U[ADVANCED_TRAIN[j.kind][1]]).ready:
+            return None
+        if j.kind in RESEARCH_TECH and not ai.structures(U[RESEARCH_TECH[j.kind]]).ready:
+            return None
         if j.op in ("morph", "addon", "land"):
             u = ai.unit_tag_dict.get(self.link.get(j.producer))
             if not u or not u.is_idle or not u.is_ready or u.is_flying or u.tag in self.relocations:
@@ -496,6 +538,13 @@ class Production:
         ai = self.ai
         if j.op == "build":
             return await self.placement.place(j)
+        if j.op == "merge":
+            pair = archon_donors(j, self.link, ai.unit_tag_dict, ai.unit_tags_received_action)
+            if not pair:
+                return False
+            j.actor = pair[0].tag
+            ai.request_archon_morph(pair)
+            return True
         u = self.actor(j)
         if not u:
             return False
@@ -664,7 +713,7 @@ class Production:
         ai = self.ai
         if self.extra_supply or loop < self.next_supply:
             return False
-        if not needs_extra_supply(
+        if supply is not None and not needs_extra_supply(
             supply,
             self.jobs,
             ai.supply_left,
@@ -697,6 +746,9 @@ class Production:
         return False
 
     async def follow_up(self, loop, *, training_only=False):
+        if getattr(self.ai, "director", None):
+            await self.ai.replay_production.update(self.ai.director.update(self.ai))
+            return
         if loop < self.next_macro:
             return
         self.next_macro = loop + 8
@@ -800,8 +852,26 @@ class Production:
             ai.supply_cap,
             loop,
             lambda kind: ai.calculate_supply_cost(U[kind]),
+            continuation=bool(getattr(ai, "director", None)),
         )
         self.placement.move_out(loop, supply)
+        if (
+            getattr(ai, "director", None)
+            and minerals >= 350
+            and supply is None
+            and not self.extra_supply
+            and loop >= self.next_supply
+            and final_supply_gap(
+                self.jobs,
+                self.supply,
+                ai.supply_left,
+                ai.supply_cap,
+                loop,
+                lambda kind: ai.calculate_supply_cost(U[kind]),
+            )
+            and await self.restore_supply(loop, None)
+        ):
+            return
         if supply and preserve_build_order(supply, self.jobs, loop):
             if minerals >= 350 and ai.supply_cap >= 38 and await self.restore_supply(loop, supply):
                 return
@@ -833,7 +903,9 @@ class Production:
             due = min(j.start, self.labs.get(j.index, j.start))
             if due - loop > lead * FPS and j is not supply:
                 continue
-            if j is not supply and awaiting_construction(j, self.jobs, loop):
+            if j is not supply and awaiting_construction(
+                j, self.jobs, loop, continuation=bool(getattr(ai, "director", None))
+            ):
                 continue
             if j.op != "land":
                 price = self.costs[j.kind]

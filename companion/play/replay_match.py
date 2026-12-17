@@ -20,6 +20,7 @@ from companion.opponents.tracker import FPS
 
 from . import bot_pipe, client, ownership, queenbot
 from .client import RACES, sc
+from .paired import PairedHuman, PairedSteps
 
 SCRIPT = queenbot.PROJECT / "tools/replay_bots/player.py"
 
@@ -31,9 +32,15 @@ class ReplayMatch:
     use_hotkeys: bool = True
     adaptation: Adaptation | None = None
     human: str = "Terran"
+    continuation: dict | None = None
+    paced: bool = False
 
     def __post_init__(self):
-        if type(self.use_hotkeys) is not bool or self.human not in RACES:
+        if (
+            type(self.use_hotkeys) is not bool
+            or type(self.paced) is not bool
+            or self.human not in RACES
+        ):
             raise ValueError("Invalid controls.")
         check(self.plan, self.data, self.adaptation)
 
@@ -164,18 +171,38 @@ def verify(slots, arena):
 
 
 @contextmanager
-def worker(folder, plan, pool, cancelled, *, stepped=False, step=PLAY_STEP, adaptation=None):
+def worker(
+    folder,
+    plan,
+    pool,
+    cancelled,
+    *,
+    stepped=False,
+    step=PLAY_STEP,
+    adaptation=None,
+    continuation=None,
+    paced=False,
+):
     """Use a fresh private process and config for each side, even in mirrors."""
+    if type(paced) is not bool or paced and (stepped or type(step) is not int or step != PLAY_STEP):
+        raise ValueError("Paced Play needs a normal practice worker.")
     if adaptation:
         if stepped or step != PLAY_STEP:
             raise ValueError("An Adaptive practice session cannot run as a verification trial.")
         adaptation.check(plan)
     folder.mkdir(exist_ok=True)
     # Only the private stepped runner creates a new, checked source snapshot.
-    # Real-time Play always uses the script from this Companion installation.
+    # Play always uses the script from this Companion installation.
     script = folder.parent / "source" / SCRIPT.relative_to(queenbot.PROJECT) if stepped else SCRIPT
     (folder / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     session = {"stepped": stepped, "step": step}
+    if paced:
+        session["paced"] = True
+    if continuation is not None:
+        from companion.opponents.continuation import validate as check_continuation
+
+        check_continuation(continuation, plan)
+        session["continuation"] = continuation
     if adaptation:
         session["adaptive"] = adaptation.payload()
     (folder / "session.json").write_text(json.dumps(session), encoding="utf-8")
@@ -213,7 +240,7 @@ def worker(folder, plan, pool, cancelled, *, stepped=False, step=PLAY_STEP, adap
 
 @contextmanager
 def session(spec, folder, progress, cancelled, report=None):
-    """Start a fresh real-time game. Only the opponent can send raw actions."""
+    """Start a fresh practice game. Only the opponent can send raw actions."""
     check(spec.plan, spec.data, spec.adaptation)
     if spec.adaptation and spec.adaptation.controller != controller.current():
         raise ValueError("The controller changed. Choose Check again before starting Adaptive.")
@@ -222,6 +249,7 @@ def session(spec, folder, progress, cancelled, report=None):
     client.verify_binary(exe)
     race = spec.plan["race"]
     stopping = Event()
+    steps = PairedSteps() if spec.paced else None
 
     def done():
         return stopping.is_set() or cancelled()
@@ -232,7 +260,15 @@ def session(spec, folder, progress, cancelled, report=None):
         TemporaryDirectory(dir=folder, prefix="opponent-", ignore_cleanup_errors=True) as temp,
         ExitStack() as games,
         ThreadPoolExecutor(max_workers=2) as pool,
-        worker(Path(temp), spec.plan, pool, done, adaptation=spec.adaptation) as proc,
+        worker(
+            Path(temp),
+            spec.plan,
+            pool,
+            done,
+            adaptation=spec.adaptation,
+            continuation=spec.continuation,
+            paced=spec.paced,
+        ) as proc,
     ):
         try:
             client.ensure_idle()
@@ -250,23 +286,45 @@ def session(spec, folder, progress, cancelled, report=None):
                     local_map={"map_data": spec.data},
                     player_setup=[{"type": sc.Participant}, {"type": sc.Participant}],
                     disable_fog=False,
-                    realtime=True,
+                    realtime=not spec.paced,
                 )
                 joining = pool.submit(join, bot, race, ports, controller=True)
                 join(human, spec.human, ports, controller=False)
                 joining.result()
             verify([(human, spec.human), (bot, race)], spec.arena)
             human.check_keys()
-            serving = pool.submit(queenbot.relay, bot, proc)
+            if steps:
+                player = PairedHuman(human, steps)
+                starting = pool.submit(steps.settle, bot)
+                serving = None
+            else:
+                player = human
+                serving = pool.submit(queenbot.relay, bot, proc)
             deadline = monotonic() + 70
             ready = Path(temp) / "status.json"
             progress_check = Progress(ready)
 
             def monitor(loop=0):
+                nonlocal serving, deadline
                 if done():
                     return
                 if watcher.done():
                     watcher.result()
+                # A paused relay may be waiting at a tick barrier, unable to
+                # detect a child exit by reading its pipe or socket.
+                if steps and (proc.poll() is not None or bot.child.poll() is not None):
+                    raise RuntimeError("The replay opponent closed. Restart practice.")
+                if serving is None:
+                    # The normal scheduler drives startup too. A user may hold
+                    # the game at its very first frame for as long as needed.
+                    if not starting.done():
+                        return
+                    if starting.result() != loop:
+                        raise RuntimeError(
+                            "The SC2 clocks disagree. Restart practice in real time."
+                        )
+                    serving = pool.submit(queenbot.relay, bot, proc, pacing=steps)
+                    deadline = monotonic() + 70
                 if serving.done():
                     serving.result()
                     if bot.status == sc.in_game:
@@ -275,8 +333,10 @@ def session(spec, folder, progress, cancelled, report=None):
                     raise TimeoutError("The replay opponent never reported a live start.")
                 progress_check.check(loop)
 
-            yield human, monitor
+            yield player, monitor
         finally:
             stopping.set()
+            if steps:
+                steps.close()
             if report is not None:
                 report(opening_result(Path(temp) / "status.json", spec.plan))

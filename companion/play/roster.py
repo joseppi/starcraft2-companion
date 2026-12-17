@@ -8,11 +8,12 @@ from companion.browsing.extract import extract
 from companion.browsing.library import ERRORS as BROWSE_ERRORS
 from companion.browsing.openings import RACES
 from companion.opponents import sources, starts
+from companion.opponents.compiler import UnsupportedOpening
 from companion.opponents.tickets import Catalog as Opponents
-from companion.opponents.tickets import Ticket
+from companion.opponents.tickets import MapUnavailable, Ticket
 from companion.opponents.transfer import retain
 
-from . import shared
+from . import queenbot, shared
 from .session import Opening, Replay, dark_preset, opening_seconds
 
 
@@ -22,6 +23,20 @@ class Catalog(Opponents):
     def __init__(self, *args):
         super().__init__(*args)
         self.identities = {}
+
+    def map_data(self, arena):
+        try:
+            return super().map_data(arena)
+        except MapUnavailable:
+            if arena != queenbot.MAP_HASH or not queenbot.installed():
+                raise
+            try:
+                return queenbot.map_bytes()
+            except (OSError, RuntimeError) as exc:
+                raise MapUnavailable(
+                    "King Sejong Station LE is missing or changed. "
+                    "Select the original .SC2Map or .s2ma file."
+                ) from exc
 
     def read(self, root, key, *, current=None):
         ticket, plan = super().read(root, key, current=current)
@@ -219,6 +234,7 @@ class Preparation:
     missing: Opening | None = None
     shorter: int | None = None
     retry_map: bool = False
+    unsupported: bool = False
 
 
 class MissingReplay(ValueError):
@@ -261,7 +277,9 @@ class Originals:
             else sources.open_replay(self.catalog, source)
         )
         if expected and loaded.digest != expected:
-            raise ValueError("This file is a different replay. Locate the original .SC2Replay.")
+            raise sources.ReplayUnavailable(
+                "This file is a different replay. Locate the original .SC2Replay."
+            )
         event = event or getattr(source, "event", "local")
         game = recorded_game(loaded, event)
         local = LocalGame(game, loaded)
@@ -276,8 +294,12 @@ class Originals:
         if not local:
             try:
                 source = self.locate(side.origin, side.event, tickets)
-                local = self.open(source, side.origin, side.event)
             except BROWSE_ERRORS as exc:
+                self.available = None
+                raise MissingReplay(side, exc) from exc
+            try:
+                local = self.open(source, side.origin, side.event)
+            except (OSError, sources.ReplayUnavailable) as exc:
                 self.available = None
                 raise MissingReplay(side, exc) from exc
         if not any(
@@ -330,6 +352,20 @@ class Originals:
         local = self.for_side(side, tickets)
         return sources.prepare(self.catalog, local.loaded, side.pid, seconds, map_file)
 
+    def strategy(self, side, tickets, spec):
+        """Resolve the actual recording on the game worker, once per match setup."""
+        from companion.opponents.strategy import compile_strategy
+
+        if not side.origin or not side.pid or spec.plan.get("custom"):
+            return spec
+        try:
+            local = self.for_side(side, tickets)
+        except MissingReplay:
+            # A previously prepared opening still works without the source pack.
+            return spec
+        data = compile_strategy(local.loaded, spec.plan)
+        return replace(spec, continuation=data) if data else spec
+
     def prepare(self, human, bot, seconds, provider, map_file, *, paired):
         """Resolve the selected sides on one worker. Retain details on recoverable errors."""
         try:
@@ -344,5 +380,9 @@ class Originals:
             return Preparation(human, bot, error=str(exc), missing=exc.side)
         except sources.ShorterOpening as exc:
             return Preparation(human, bot, error=str(exc), shorter=exc.seconds)
+        except UnsupportedOpening as exc:
+            return Preparation(human, bot, error=str(exc), unsupported=True)
+        except MapUnavailable as exc:
+            return Preparation(human, bot, error=str(exc), retry_map=True)
         except (OSError, ValueError) as exc:
-            return Preparation(human, bot, error=str(exc), retry_map=map_file is not None)
+            return Preparation(human, bot, error=str(exc) or "The opening could not be prepared.")

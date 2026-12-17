@@ -16,7 +16,16 @@ from companion.opponents.tracker import ARMY, standard_economy
 KINDS = {u.value: u.name for u in U}
 UPGRADES = {u.value: u.name for u in UpgradeId}
 BASIC = {"SCV", "DRONE", "PROBE", "OVERLORD", "MULE", "LARVA", "EGG"}
-TRACK = ARMY | {"SIEGETANKSIEGED", "WIDOWMINEBURROWED", "VIKINGASSAULT", "WARPPRISMPHASING"}
+TRACK = ARMY | {
+    "SIEGETANKSIEGED",
+    "WIDOWMINEBURROWED",
+    "VIKINGASSAULT",
+    "WARPPRISMPHASING",
+    "HELLIONTANK",
+    "THORAP",
+    "LURKERMPBURROWED",
+    "LIBERATORAG",
+}
 PRODUCERS = TRAIN.keys() | {"ORBITALCOMMAND", "WARPGATE"}
 BUFFS = {
     BuffId.STIMPACK.value: "stim",
@@ -51,6 +60,10 @@ class Evidence:
             "adaptive_fallback",
             "initial",
             "handoff",
+            "continuation",
+            "continuation_unsupported",
+            "push",
+            "squad",
             "wave",
             "ended",
             "unsupported_panel",
@@ -156,6 +169,21 @@ class Evidence:
             if sample:
                 self.next_sample = loop + 24
                 ai.event("positions", units=positions)
+                if getattr(ai, "director", None) and ai.director.goal:
+                    goal = ai.director.goal
+                    ai.event(
+                        "targets",
+                        source_loop=ai.director.clock,
+                        army=goal.army,
+                        tech=goal.tech,
+                        workers=goal.workers,
+                        queens=goal.queens,
+                        gas=goal.gas,
+                        bases=goal.bases,
+                        recovering=goal.recovering,
+                        expired=goal.expired,
+                        upgrades=goal.upgrades,
+                    )
             if raw.event.dead_units:
                 ai.event("deaths", tags=list(raw.event.dead_units))
             for e in ai.state.action_errors:

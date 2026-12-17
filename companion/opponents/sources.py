@@ -11,13 +11,23 @@ from pathlib import Path
 from zipfile import BadZipFile
 
 from companion import discovery
-from companion.imports import MAX_REPLAY, decode_replay
+from companion.imports import MAX_REPLAY, decode_replay, require_opening_source
 from companion.map_depot import DIGEST, MAX_MAP
 
 from . import starts
-from .compiler import compile_player
-from .tickets import UNIT_LABELS, atomic, bounded, checked, digest, identity, save, validate
-from .tracker import FPS, PATCHES, participants, products
+from .compiler import EmptyOpening, compile_player, require_support
+from .tickets import (
+    UNIT_LABELS,
+    MapUnavailable,
+    atomic,
+    bounded,
+    checked,
+    digest,
+    identity,
+    save,
+    validate,
+)
+from .tracker import FPS, participants, products
 
 
 @dataclass(frozen=True)
@@ -134,8 +144,9 @@ class Replay:
 def inspect(data):
     game = decode_replay(data)
     players = participants(game)
-    if game.release_string not in PATCHES:
-        raise ValueError(f"Replay patch {game.release_string} isn't supported.")
+    require_opening_source(game)
+    # Studying a replay or using its human overlay does not run a controller.
+    # Check bot support only when preparing the selected opponent.
     if not DIGEST.fullmatch(game.map_hash or ""):
         raise ValueError("The exact replay map could not be identified.")
     maximum = min(450, int(game.frames / FPS))
@@ -154,9 +165,23 @@ def inspect(data):
     )
 
 
+class ReplayUnavailable(ValueError):
+    """The original bytes could not be located or verified."""
+
+
 def open_replay(catalog, source):
     if isinstance(source, Path):
-        return inspect(bounded(source, MAX_REPLAY))
+        try:
+            data = bounded(source, MAX_REPLAY)
+        except FileNotFoundError as exc:
+            raise ReplayUnavailable(
+                "The replay moved or was removed. Select the file again."
+            ) from exc
+        except OSError as exc:
+            raise ReplayUnavailable(
+                "Cannot read the replay. Check file access and try again."
+            ) from exc
+        return inspect(data)
     for path, archive in paths(catalog, source.event, source.origin):
         try:
             data = discovery.verified_replay(path, archive, source.origin)
@@ -164,7 +189,7 @@ def open_replay(catalog, source):
             continue
         if data and digest(data) == source.origin:
             return inspect(data)
-    raise ValueError(
+    raise ReplayUnavailable(
         "Original game unavailable. Get its tournament pack in Discover or open the .SC2Replay file."
     )
 
@@ -190,6 +215,8 @@ def shorter_cutoff(loaded, pid, seconds, data):
         try:
             plan = compile_player(loaded.game, loaded.digest, pid, mid, data)
             validate(plan)
+        except EmptyOpening:
+            lo = mid + 1
         except ValueError:
             hi = mid - 1
         else:
@@ -202,11 +229,17 @@ def prepare(catalog, loaded, pid, seconds, map_file=None):
     """Compile on a worker thread. Never use an imported verification claim."""
     if pid not in {p[0] for p in loaded.players} or not 1 <= seconds <= loaded.maximum:
         raise ValueError("Choose a player and a time in this opening.")
+    require_support(loaded.game, loaded.digest)
     arena = loaded.game.map_hash
     if map_file:
-        data = bounded(map_file, MAX_MAP)
+        try:
+            data = bounded(map_file, MAX_MAP)
+        except (OSError, ValueError) as exc:
+            raise MapUnavailable(
+                "Cannot read this map. Select the original map file again."
+            ) from exc
         if digest(data) != arena:
-            raise ValueError("That file isn't the map edition in this replay.")
+            raise MapUnavailable("That file isn't the map edition in this replay.")
         path = catalog.cache / "maps" / f"{arena}.s2ma"
         if not checked(path, arena, MAX_MAP):
             atomic(path, data)
@@ -235,6 +268,8 @@ def prepare(catalog, loaded, pid, seconds, map_file=None):
         # A late step can also fail the ticket's placement or movement checks.
         # Saving validates the full plan before it can create a ticket.
         saved = save(catalog.cache, plan, data)
+    except EmptyOpening:
+        raise
     except ValueError as exc:
         if earlier := shorter_cutoff(loaded, pid, seconds, data):
             raise ShorterOpening(str(exc), earlier) from exc

@@ -15,12 +15,27 @@ from companion.opponents.moves import dispatch_time, gateway_size, hellion_size,
 from companion.opponents.tracker import ARMY, FPS
 from tools.queenbot_combat import GroundApproach, raid_approach, reinforcements
 from tools.queenbot_opening import baneling_ability
+from tools.replay_bots.continuity import reserved_tags
+from tools.replay_bots.pressure import incapacitated, targetable
 from tools.replay_bots.schedule import (
+    base_drop,
     escort_site,
     first_group,
     landing_exits,
+    mine_payload,
     only_construction_left,
+    raid_ready,
+    rally_exit,
     transport_routes,
+)
+from tools.replay_bots.zerg_squads import (
+    GROUND,
+    MELEE,
+    RADIUS,
+    GroundSquad,
+    assemble,
+    follow_up,
+    morph_parents,
 )
 
 WORKERS = {U.DRONE, U.SCV, U.PROBE}
@@ -48,6 +63,8 @@ class Movement:
         self.boarding = {}
         self.gateway_size = gateway_size(plan) if self.intent == "gateway" else 0
         self.hellion_size = hellion_size(plan) if self.intent == "hellions" else 0
+        self.mine_count = mine_payload(plan, continuation=bool(getattr(ai, "director", None)))
+        self.rallied = set()
         if self.intent in {"mutalisk", "roach"}:
             # QueenBot's replay combat adapter has first claim on these.
             self.intent = None
@@ -57,6 +74,7 @@ class Movement:
         self.started = None
         self.finished = False
         self.picked = set()
+        self.pressure = None
         self.drop_phase = "load"
         self.flank = None
         self.drop_site = None
@@ -65,6 +83,7 @@ class Movement:
         self.cloaks = {}
         self.retreat_until = {}
         self.target = ai.enemy_start_locations[0]
+        self.destination = self.target
         self.home = ai.start_location
         self.adaptive = getattr(ai, "adaptive", None)
         self.ground = GroundApproach()
@@ -74,14 +93,33 @@ class Movement:
         self.next_reserve = 0
         self.cutoff = plan["cutoff"]
         self.training = False
+        self.ground_squad = GroundSquad(self) if self.zerg else None
+        self.gathering = set()
+        self.morph = None
+
+    def speed_group(self, gathered):
+        planned = sum(j["count"] for j in self.goals if j["kind"] == "ZERGLING")
+        target = self.move["group"] if self.move else min(24, max(6, planned))
+        return assemble(gathered, target, opening=True, needs_banes=self.count["BANELING"])
 
     def send(self, u, action, target, force=False):
-        if u.tag in self.ai.unit_tags_received_action:
+        if (
+            u.tag in self.ai.unit_tags_received_action
+            or (self.zerg and u.is_transforming)
+            or ((self.pressure or self.zerg) and incapacitated(u))
+        ):
             return False
         key = (action, getattr(target, "tag", target))
         if not force and self.last.get(u.tag) == key and not u.is_idle:
             return False
-        ok = u.attack(target) if action == "attack" else u.move(target)
+        if action == "attack":
+            ok = u.attack(target)
+        elif self.zerg or (self.pressure and self.pressure.director.goal is not None):
+            # Burny groups GeneralMove orders to the same point. Unit.move
+            # uses MOVE_MOVE, which sends a separate order per escort.
+            ok = u(A.MOVE, target=target)
+        else:
+            ok = u.move(target)
         if ok:
             self.last[u.tag] = key
         return bool(ok)
@@ -124,20 +162,22 @@ class Movement:
                 >= min(6, self.count["MARINE"] + self.count["MARAUDER"])
             )
         if self.intent == "drop":
-            return bool(ai.units(U.MEDIVAC).ready) and len(ai.units(U.WIDOWMINE).ready) >= min(
-                2, self.count["WIDOWMINE"]
+            return bool(ai.units(U.MEDIVAC).ready) and (
+                len(ai.units(U.WIDOWMINE).ready) >= self.mine_count
             )
-        if self.intent == "hellions":
-            return len(ai.units(U.HELLION).ready) >= self.hellion_size
-        if self.intent == "gateway":
-            return len(ai.units({U.STALKER, U.ADEPT, U.ZEALOT}).ready) >= self.gateway_size
+        if self.intent in {"hellions", "gateway"}:
+            kinds = dict(SQUADS)[self.intent]
+            count = len(ai.units({U[name] for name in kinds}).ready)
+            needed = self.hellion_size if self.intent == "hellions" else self.gateway_size
+            orders = ai.opening.jobs if self.pressure and self.move else ()
+            return raid_ready(count, needed, kinds, orders)
         if self.intent == "oracle":
             return bool(ai.units(U.ORACLE).ready)
         if self.intent == "banshee":
             return bool(ai.units(U.BANSHEE).ready)
         return bool(self.troops())
 
-    def squad(self):
+    def squad(self, rally=None):
         if self.double_drop:
             ships = list(self.ai.units(U.MEDIVAC).ready)[:2]
             marines = list(self.ai.units(U.MARINE).ready)
@@ -160,6 +200,8 @@ class Movement:
         kinds = dict(SQUADS).get(self.intent)
         if kinds:
             team = [u for u in self.troops() if u.type_id.name in kinds]
+            if self.intent == "speed" and rally is not None:
+                return self.speed_group([u for u in team if dist(u.position, rally) <= RADIUS])
             return first_group(team, self.move, self.target)
         if self.intent == "drop":
             ship = self.ai.units(U.MEDIVAC).ready.first
@@ -167,7 +209,7 @@ class Movement:
                 self.ai.units(U.WIDOWMINE).ready,
                 key=lambda u: dist(u.position, ship.position),
             )
-            return [ship, *mines[: min(2, self.count["WIDOWMINE"])]]
+            return [ship, *mines[: self.mine_count]]
         return [
             u
             for u in self.troops()
@@ -289,7 +331,7 @@ class Movement:
             flyer, kind, amount = U.WARPPRISM, U[self.payload["kind"]], self.payload["count"]
             load, unload = A.LOAD_WARPPRISM, A.UNLOADALLAT_WARPPRISM
         else:
-            flyer, kind, amount = U.MEDIVAC, U.WIDOWMINE, min(2, self.count["WIDOWMINE"])
+            flyer, kind, amount = U.MEDIVAC, U.WIDOWMINE, self.mine_count
             load, unload = A.LOAD_MEDIVAC, A.UNLOADALLAT_MEDIVAC
         crew = [u for u in group if u.type_id == kind]
         if self.drop_phase in {"unload", "burrow"}:
@@ -343,10 +385,26 @@ class Movement:
             self.drop_phase = "burrow"
         self.send(transport, "move", self.home)
 
-    async def landing_route(self):
+    async def landing_route(self, zone="flank"):
         """Keep away from the main ground route. Reject cliffs with no way off."""
         ai = self.ai
         natural = self.adaptive.sites.enemy_natural if self.adaptive else ai.mediator.get_enemy_nat
+        threats = [
+            e.position
+            for e in ai.enemy_units | ai.enemy_structures
+            if e.is_visible and e.can_attack_air
+        ]
+        if zone in {"main", "natural"}:
+            route = base_drop(
+                self.home,
+                self.target if zone == "main" else natural,
+                lambda p: ai.in_map_bounds(Point2(p)),
+                lambda p: ai.in_pathing_grid(Point2(p)),
+                lambda p: ai.get_terrain_height(Point2(p)),
+                threats,
+            )
+            if route:
+                return Point2(route[0]), Point2(route[1])
         routes = [
             (Point2(via), Point2(site))
             for via, site in transport_routes(
@@ -366,11 +424,6 @@ class Movement:
             lengths = await ai.client.query_pathings(
                 [[spot, end] for _, spot in routes for end in exits]
             )
-            threats = [
-                e.position
-                for e in ai.enemy_units | ai.enemy_structures
-                if e.is_visible and e.can_attack_air
-            ]
             best = None
             for i, (via, spot) in enumerate(routes):
                 paths = lengths[i * len(exits) : (i + 1) * len(exits)]
@@ -529,7 +582,16 @@ class Movement:
             for e in ai.enemy_units
             if e.is_visible and any(dist(e.position, b.position) < 18 for b in ai.townhalls)
         ]
-        free = [u for u in self.troops() if u.tag not in self.picked]
+        busy = self.picked | self.pressure.held if self.pressure else self.picked
+        if not self.zerg and not ai.opening.end_reason:
+            busy = busy | {
+                ai.opening.link[source]
+                for job in ai.opening.jobs
+                if job.op == "merge" and job.done is None
+                for source in (job.producer, job.partner)
+                if source in ai.opening.link
+            }
+        free = [u for u in self.troops() if u.tag not in busy]
         if (
             self.started is None
             and self.intent in {"oracle", "banshee"}
@@ -571,8 +633,9 @@ class Movement:
                 tank(A.UNSIEGE_UNSIEGE)
 
     def support_queens(self):
-        """Only unassigned Lings and Banes may join QueenBot after its opening."""
+        """Allow follow-up production without spending an opening's Larvae or morphs."""
         ai = self.ai
+        self.morph = None
         if not ai.townhalls:
             return
         if not ai.opening.end_reason:
@@ -592,41 +655,133 @@ class Movement:
                 ai.register_behavior(self)
                 self.next_reserve = loop + round(2 * FPS)
             return
-        if ai.state.game_loop >= self.next_reserve:
-            # Run last, after QueenBot's normal macro, supply and Corruptors.
-            ai.register_behavior(self)
+        if ai.state.game_loop >= self.next_reserve and ai.structures(U.BANELINGNEST).ready:
+            # Ares executes the morph after macro. Keep one Ling idle until then
+            # so an attack order cannot consume every available morph target.
             self.next_reserve = ai.state.game_loop + round(2 * FPS)
-        group = [
-            u
-            for u in ai.units({U.ZERGLING, U.BANELING}).ready
-            if u.tag not in self.picked and u.is_idle and u.tag not in ai.unit_tags_received_action
-        ]
-        if not group:
-            return
-        attacker = next(
-            (
-                e
-                for e in ai.enemy_units
-                if e.is_visible
-                and not e.is_flying
-                and any(dist(e.position, h.position) < 17 for h in ai.townhalls)
-            ),
-            None,
-        )
-        if attacker:
-            self.fight(group, attacker.position)
-        elif len(group) >= 12:
-            self.fight(group, ai.combat_manager.attack_target)
+            kind, _, lings = self.reinforcement()
+            if kind == "BANELING":
+                ling = next(
+                    (u for u in lings if u.is_idle and u.tag not in ai.unit_tags_received_action),
+                    None,
+                )
+                if ling:
+                    self.morph = ling.tag
+                    ai.register_behavior(self)
 
-    def execute(self, ai, config, mediator):
-        if (
-            not self.zerg
-            or not (ai.opening.end_reason or self.training)
-            or not ai.structures(U.SPAWNINGPOOL).ready
-        ):
-            return False
+    def direct_squad(self, loop, troops, visible, destination):
+        squad = self.ground_squad
+        squad.advance(loop, troops, visible, destination)
+        for tag in self.picked - squad.tags:
+            if tag in self.ai.unit_tag_dict:
+                self.ai.mediator.assign_role(tag=tag, role=UnitRole.ATTACKING)
+        self.picked = squad.tags.copy()
+        if self.started is not None and not self.picked:
+            self.finished = True
+
+    async def zerg_turn(self, loop):
+        """The opening and the continuation have exclusive control of their own fighters."""
+        ai = self.ai
+        squad = self.ground_squad
+        visible = [
+            e
+            for pool in (ai.enemy_units, ai.enemy_structures)
+            for e in pool
+            if targetable(e) and not e.is_hallucination
+        ]
+        troops = self.troops()
+        if not ai.opening.end_reason:
+            changing = {
+                j.actor
+                for j in ai.opening.book.jobs
+                if j.kind == "BANELING" and j.actor is not None and j.done is None
+            }
+            troops = [u for u in troops if u.tag not in changing]
+        self.gathering.clear()
+        if squad.tags:
+            destination = (
+                self.advance([u for u in troops if u.tag in squad.tags])
+                if self.started is not None and not self.finished
+                else self.destination
+            )
+            self.direct_squad(loop, troops, visible, destination)
+        waiting = self.intent == "speed" and self.started is None
+        if self.pressure:
+            if waiting:
+                self.gathering = {
+                    u.tag
+                    for u in troops
+                    if u.type_id.name in MELEE and u.tag not in self.pressure.committed
+                }
+            if await self.pressure.follow(loop) and not waiting:
+                return
+        else:
+            self.support_queens()
+
+        busy = self.picked | reserved_tags(ai.combat) | ai.unit_tags_received_action
+        if self.pressure:
+            busy |= (
+                ai.replay_production.reserved_tags | self.pressure.held | self.pressure.committed
+            )
+        if not ai.opening.end_reason:
+            busy |= morph_parents(
+                ai.opening.book.jobs, [u for u in troops if u.tag not in busy], self.home
+            )
+        if self.morph is not None:
+            busy.add(self.morph)
+        free = [
+            u
+            for u in troops
+            if u.tag not in busy and not u.is_transforming and not incapacitated(u)
+        ]
+        if not waiting and not self.pressure and ai.opening.end_reason:
+            flyers = [u for u in free if u.type_id == U.MUTALISK and u.is_idle]
+            if len(flyers) >= 3:
+                self.fight(flyers, ai.combat_manager.attack_target)
+        # A speed opening owns the selected ground types until it departs. A
+        # continuation can still reserve morph parents, transports and riders.
+        eligible = MELEE if waiting else GROUND
+        ground = [u for u in free if u.type_id.name in eligible]
+        gathered = squad.stage(loop, ground, visible)
+        if waiting:
+            # A disrupted opening cannot reserve a whole army indefinitely.
+            if ai.opening.end_reason and loop >= max(ai.opening.end_loop, self.dispatch) + 35 * FPS:
+                self.finished = True
+                self.intent = None
+                self.gathering.clear()
+                return
+            group = self.speed_group(gathered)
+            if not group or not self.ready():
+                return
+            self.started = loop
+            self.emit(
+                "wave",
+                intent=self.intent,
+                tags=sorted(u.tag for u in group),
+                rally=tuple(squad.rally),
+            )
+            reason = "opening"
+            destination = self.advance(group)
+        else:
+            if self.pressure or not ai.opening.end_reason or not ai.townhalls:
+                return
+            target = follow_up(ai.supply_workers, len(ai.townhalls.ready))
+            group = assemble(gathered, target)
+            if not group:
+                return
+            reason = "follow_up"
+            self.destination = destination = ai.combat_manager.attack_target
+        squad.launch(loop, group, reason)
+        self.picked = squad.tags.copy()
+        for tag in self.picked:
+            ai.mediator.assign_role(tag=tag, role=UnitRole.CONTROL_GROUP_NINE)
+        self.direct_squad(loop, group, visible, destination)
+
+    def reinforcement(self):
+        ai = self.ai
         available = [u for u in ai.larva if u.tag not in ai.unit_tags_received_action]
-        lings = [u for u in ai.units(U.ZERGLING).ready if u.tag not in self.picked]
+        busy = self.picked | reserved_tags(ai.combat)
+        lings = [u for u in ai.units(U.ZERGLING).ready if u.tag not in busy]
         kind = reinforcements(
             workers=ai.supply_workers,
             minerals=ai.minerals,
@@ -637,7 +792,17 @@ class Movement:
             banes=len(ai.units({U.BANELING, U.BANELINGCOCOON})),
             nest=bool(ai.structures(U.BANELINGNEST).ready),
         )
-        if kind == "ZERGLING":
+        return kind, available, lings
+
+    def execute(self, ai, config, mediator):
+        if (
+            not self.zerg
+            or not (ai.opening.end_reason or self.training)
+            or not ai.structures(U.SPAWNINGPOOL).ready
+        ):
+            return False
+        kind, available, lings = self.reinforcement()
+        if kind == "ZERGLING" and not ai.opening.end_reason:
             larva = available[0]
             if larva(A.LARVATRAIN_ZERGLING, subtract_cost=True, subtract_supply=True):
                 self.emit("reinforcement", kind=kind, actor=larva.tag)
@@ -645,6 +810,8 @@ class Movement:
         if kind == "BANELING":
             data = ai.game_data.abilities
             for u in lings:
+                if self.morph is not None and u.tag != self.morph:
+                    continue
                 if not u.is_idle or u.tag in ai.unit_tags_received_action:
                     continue
                 links = {a: data[a.value].link_name for a in u.abilities if a.value in data}
@@ -654,12 +821,52 @@ class Movement:
                     return True
         return False
 
+    async def rally_ground(self):
+        """Pick the walkable side of a new producer before the first unit pops."""
+        ai = self.ai
+        for building in ai.structures({U.GATEWAY, U.ROBOTICSFACILITY, U.BARRACKS, U.FACTORY}).ready:
+            if building.type_id == U.GATEWAY and UpgradeId.WARPGATERESEARCH in ai.state.upgrades:
+                # The automatic transition to Warp Gate rejects rally orders.
+                continue
+            site = (building.tag, building.position)
+            if site in self.rallied or building.tag in ai.unit_tags_received_action:
+                continue
+            self.rallied.add(site)
+            # Mirroring a wall also mirrors the open side. A default spawn
+            # to the south can be completely cut off on the second spawn.
+            origin = building.position
+            natural = ai.mediator.get_own_nat
+            center = ai.game_info.map_center
+            anchors = (natural.towards(center, n) for n in (6, 9, 12, 16))
+            goal = next((p for p in anchors if ai.in_map_bounds(p) and ai.in_pathing_grid(p)), None)
+            if goal is None:
+                return
+            tiles = [
+                p
+                for x in range(-2, 3)
+                for y in range(-2, 3)
+                if max(abs(x), abs(y)) == 2
+                and ai.in_map_bounds(p := origin.offset((x, y)))
+                and ai.in_pathing_grid(p)
+            ]
+            if tiles:
+                routes = await ai.client.query_pathings([[tile, goal] for tile in tiles])
+                target = rally_exit(tiles, routes)
+                if target is not None and building(A.RALLY_BUILDING, target):
+                    self.emit("rally", producer=building.tag, target=target)
+            return
+
     async def update(self):
         ai = self.ai
         loop = ai.state.game_loop
         if loop < self.next:
             return
         self.next = loop + 12
+        if self.zerg:
+            await self.zerg_turn(loop)
+            return
+        if self.pressure:
+            await self.rally_ground()
         if self.intent and self.started is None and self.ready():
             squad = self.squad()
             if squad:
@@ -667,17 +874,10 @@ class Movement:
                 self.picked = {u.tag for u in squad}
                 if self.intent in ("oracle", "banshee"):
                     self.flank = self.approach(squad[0])
-                if self.zerg:
-                    for tag in self.picked:
-                        ai.mediator.assign_role(tag=tag, role=UnitRole.CONTROL_GROUP_NINE)
                 self.emit("wave", intent=self.intent, tags=sorted(self.picked))
         if self.started is not None and not self.finished:
             if loop - self.started >= round(100 * FPS):
                 self.finished = True
-                if self.zerg:
-                    for tag in self.picked:
-                        if tag in ai.unit_tag_dict:
-                            ai.mediator.assign_role(tag=tag, role=UnitRole.ATTACKING)
                 self.picked.clear()
             else:
                 group = [u for u in self.troops() if u.tag in self.picked]
@@ -692,7 +892,8 @@ class Movement:
                     self.proxy(group)
                 else:
                     self.fight(group, self.advance(group))
-        if self.zerg:
-            self.support_queens()
+        if self.pressure:
+            if not await self.pressure.follow(loop):
+                self.defense()
         else:
             self.defense()

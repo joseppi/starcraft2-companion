@@ -1,4 +1,4 @@
-"""All game I/O lives in one worker. The UI can request only restart or stop."""
+"""All game I/O lives in one worker. The UI sends control requests without accessing SC2."""
 
 from threading import Event
 from time import perf_counter as now
@@ -8,6 +8,7 @@ from websockets.exceptions import ConnectionClosed
 
 from . import queenbot, replay_match
 from .client import configuration, sc, session
+from .simulation import Simulation
 from .telemetry import Tracker, unit_names
 
 
@@ -17,7 +18,7 @@ class Worker(QThread):
     frame = Signal(int, int, float, object)
     failed = Signal(str)
 
-    def __init__(self, spec, folder, parent=None, *, targets=()):
+    def __init__(self, spec, folder, parent=None, *, targets=(), prepare=None):
         super().__init__(parent)
         self.spec = spec
         self.folder = folder
@@ -25,6 +26,8 @@ class Worker(QThread):
         self.stop_requested = Event()
         self.retry_requested = Event()
         self.opening_result = None
+        self.prepare = prepare
+        self.simulation = Simulation(getattr(spec, "paced", False))
 
     def collect(self, result):
         # Practice reads this only from the QThread.finished handler.
@@ -34,6 +37,10 @@ class Worker(QThread):
         before = None
         self.playing = False
         try:
+            if self.prepare and not self.stop_requested.is_set():
+                self.spec = self.prepare(self.spec)
+            if self.stop_requested.is_set():
+                return
             before = configuration()
             args = self.spec, self.folder, self.stage.emit, self.stop_requested.is_set
             attempt = 1
@@ -80,6 +87,7 @@ class Worker(QThread):
 
     def play(self, game, attempt, monitor=None):
         tracker = Tracker(game.player, unit_names(game, targets=self.targets, race=self.spec.human))
+        self.simulation.reset()
         self.bindings.emit(self.key_labels(game))
         while not self.stop_requested.is_set():
             if self.retry_requested.is_set():
@@ -102,7 +110,11 @@ class Worker(QThread):
                     monitor(sample.loop if sample else 0)
                 else:
                     monitor()
-            self.stop_requested.wait(max(0, 0.10 - (now() - start)))
+            if self.simulation.enabled:
+                if self.simulation.wait(self.stop_requested, self.retry_requested):
+                    game.advance_one()
+            else:
+                self.stop_requested.wait(max(0, 0.10 - (now() - start)))
         return False
 
     @staticmethod

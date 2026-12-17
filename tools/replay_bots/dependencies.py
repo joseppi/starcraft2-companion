@@ -2,15 +2,19 @@
 
 from math import dist
 
-from companion.opponents.rules import LAB, PRODUCER, RESEARCH
+from companion.opponents.rules import ADVANCED_TRAIN, LAB, PRODUCER, RESEARCH, RESEARCH_TECH
 from companion.opponents.tracker import GAS, structure_kind
 from companion.opponents.zerg import REQUIRES
 
 TECH = {
     **REQUIRES,
+    **RESEARCH_TECH,
     "BARRACKS": "SUPPLYDEPOT",
     "FACTORY": "BARRACKS",
     "STARPORT": "FACTORY",
+    "ARMORY": "FACTORY",
+    "FUSIONCORE": "STARPORT",
+    **{kind: tech for kind, (_, tech) in ADVANCED_TRAIN.items()},
     "ORBITALCOMMAND": "BARRACKS",
     "BUNKER": "BARRACKS",
     "GATEWAY": "PYLON",
@@ -20,6 +24,7 @@ TECH = {
     "SENTRY": "CYBERNETICSCORE",
     "ROBOTICSFACILITY": "CYBERNETICSCORE",
     "STARGATE": "CYBERNETICSCORE",
+    "FLEETBEACON": "STARGATE",
     "TWILIGHTCOUNCIL": "CYBERNETICSCORE",
     "WARPGATE": "WARPGATERESEARCH",
 }

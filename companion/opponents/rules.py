@@ -59,13 +59,14 @@ BUILDINGS = {
 TRAIN = {
     "COMMANDCENTER": {"SCV": 272},
     "BARRACKS": {"MARINE": 400, "REAPER": 720, "MARAUDER": 480, "GHOST": 640},
-    "FACTORY": {"HELLION": 480, "SIEGETANK": 720, "WIDOWMINE": 480, "CYCLONE": 720},
+    "FACTORY": {"HELLION": 480, "SIEGETANK": 720, "WIDOWMINE": 480, "CYCLONE": 720, "THOR": 960},
     "STARPORT": {
         "MEDIVAC": 672,
         "VIKINGFIGHTER": 672,
         "LIBERATOR": 960,
         "BANSHEE": 960,
         "RAVEN": 768,
+        "BATTLECRUISER": 1440,
     },
     "NEXUS": {"PROBE": 272},
     "GATEWAY": {
@@ -76,7 +77,7 @@ TRAIN = {
         "HIGHTEMPLAR": 880,
         "DARKTEMPLAR": 880,
     },
-    "STARGATE": {"PHOENIX": 560, "ORACLE": 832, "VOIDRAY": 960},
+    "STARGATE": {"PHOENIX": 560, "ORACLE": 832, "VOIDRAY": 960, "TEMPEST": 960},
     "ROBOTICSFACILITY": {
         "OBSERVER": 480,
         "WARPPRISM": 800,
@@ -86,9 +87,27 @@ TRAIN = {
     },
 }
 PRODUCER = {kind: name for name, items in TRAIN.items() for kind in items}
-LAB = {"SIEGETANK", "CYCLONE", "MARAUDER", "GHOST", "BANSHEE", "RAVEN"}
+LAB = {"SIEGETANK", "CYCLONE", "MARAUDER", "GHOST", "BANSHEE", "RAVEN", "THOR", "BATTLECRUISER"}
+ADVANCED_TRAIN = {
+    "THOR": ("BUILDTHOR", "ARMORY"),
+    "TEMPEST": ("TRAINTEMPEST", "FLEETBEACON"),
+    "BATTLECRUISER": ("TRAINBATTLECRUISER", "FUSIONCORE"),
+}
+ADVANCED_RESEARCH = {
+    # The long opening must contain the command as well as a completion.
+    # Durations bound the search across patches and Protoss acceleration.
+    "HIGHCAPACITYBARRELS": ("FACTORYTECHLAB", 1760, "ResearchInfernalPreIgniter"),
+    "CYCLONELOCKONDAMAGEUPGRADE": ("FACTORYTECHLAB", 2240, "ResearchCycloneLockOnDamageUpgrade"),
+    "DRILLCLAWS": ("FACTORYTECHLAB", 1760, "ResearchDrillingClaws"),
+    "BANSHEESPEED": ("STARPORTTECHLAB", 2240, "ResearchBansheeSpeed"),
+    "PSISTORMTECH": ("TEMPLARARCHIVE", 1760, "ResearchPsiStormTech"),
+    "TEMPESTGROUNDATTACKUPGRADE": ("FLEETBEACON", 2240, "ResearchGravitySling"),
+    "BATTLECRUISERENABLESPECIALIZATIONS": ("FUSIONCORE", 2240, "ResearchWeaponRefit"),
+}
+RESEARCH_TECH = {"DRILLCLAWS": "ARMORY"}
 # Tracker names mapped to their actual SC2 upgrade and producer.
 RESEARCH = {
+    **{kind: (producer, duration) for kind, (producer, duration, _) in ADVANCED_RESEARCH.items()},
     "STIMPACK": ("BARRACKSTECHLAB", 2240),
     "SHIELDWALL": ("BARRACKSTECHLAB", 1760),
     "PUNISHERGRENADES": ("BARRACKSTECHLAB", 960),

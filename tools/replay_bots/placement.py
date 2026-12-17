@@ -17,12 +17,14 @@ from companion.opponents.tracker import BASES, FPS
 from tools.replay_bots.schedule import (
     awaiting_lift,
     blocking_minerals,
+    departing_footprint,
     first_lifts,
     fits_formation,
     incoming_pads,
     independent_sites,
     nearby_miner,
     probe_predecessor,
+    recovery_builder,
     replaces_lost_base,
     requires_pad,
 )
@@ -176,6 +178,29 @@ class ResourceManager(BaseResourceManager):
             or ai.rejected.blocked(ai.state.game_loop, ai.gas_type, target_position.position)
         ):
             return None
+        if (
+            force_close
+            and not args
+            and not kwargs
+            and target_position is not None
+            and getattr(ai, "director", None)
+            and ai.director.goal
+            and not any(h.is_ready and not h.is_flying for h in ai.townhalls)
+        ):
+            # Ares usually chooses a miner assigned to a patch. When the last
+            # base dies, even idle workers can lose their patch assignment.
+            gatherers = self.manager_mediator.get_units_from_role(
+                role=UnitRole.GATHERING, unit_type=ai.worker_type
+            )
+            worker = recovery_builder(
+                gatherers,
+                target_position.position,
+                set(self.manager_mediator.get_building_tracker_dict) | ai.unit_tags_received_action,
+            )
+            if worker:
+                self.remove_worker_from_mineral(worker.tag)
+                self._remove_worker_from_vespene(worker.tag)
+            return worker
         if force_close and not args and not kwargs and ai.opening and not ai.opening.end_reason:
             target = target_position.position
             # Ares normally searches townhalls with eight patches first.
@@ -575,6 +600,16 @@ class Placement:
     async def place(self, j, *, extra=False):
         ai = self.ai
         if not extra and awaiting_lift(j, self.jobs, ai.state.game_loop):
+            return False
+        if (
+            not extra
+            and self.lifts
+            and ai.director
+            and ai.race.name == "Terran"
+            and departing_footprint(
+                j, self.jobs, ai.opening.link, ai.unit_tag_dict, ai.state.game_loop
+            )
+        ):
             return False
         kind = U[j.kind]
         site = Point2(j.site)

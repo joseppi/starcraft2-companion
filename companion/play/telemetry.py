@@ -14,6 +14,7 @@ from companion.planning.spec import LOOPS
 from companion.research import RESEARCH
 
 from .timing import HOME_BASE
+from .training_data import ATTACHED, Catalogue, TrainingData, TrainingTracker
 
 ALIASES = {
     "SupplyDepot": "Supply Depot",
@@ -62,6 +63,8 @@ class Sample:
     events: tuple[Event, ...]
     result: str = ""
     tracked: frozenset[str] = REQUIRED
+    mineral_costs: tuple[tuple[str, int], ...] = ()
+    training: TrainingData | None = None
 
     @property
     def seconds(self):
@@ -80,6 +83,42 @@ class UnitNames(dict):
     home = "Command Center"
     egg = 0
     overlord_ability = 0
+    mineral_costs = ()
+    training = None
+
+
+def mineral_costs(data, names, race):
+    """The amount paid at the start, using this match's catalogue once per attempt."""
+    prices = {}
+    raw_cost = {
+        u.name: getattr(u, "mineral_cost", 0)
+        for u in data.units
+        if u.name in {"Drone", "CommandCenter", "Overlord"}
+    }
+    for unit in data.units:
+        if unit.unit_id in names.transformed:
+            continue
+        name = names.get(unit.unit_id)
+        cost = getattr(unit, "mineral_cost", 0)
+        if not name or not cost:
+            continue
+        # SC2 includes the consumed Drone or the existing base in the unit value.
+        if race == "Zerg" and unit.name != "NydusCanal":
+            cost -= raw_cost.get("Drone") or 50
+        elif name in {"Orbital Command", "Planetary Fortress"}:
+            cost -= raw_cost.get("CommandCenter") or 400
+        if cost > 0:
+            prices[name] = cost
+    if race == "Zerg" and raw_cost.get("Overlord"):
+        prices["Overlord"] = raw_cost["Overlord"]
+    upgrades = {uid: name for uid, _, name in names.research}
+    if names.stim_upgrade:
+        upgrades[names.stim_upgrade] = "Stimpack"
+    if upgrades:
+        for upgrade in data.upgrades:
+            if upgrade.upgrade_id in upgrades and upgrade.mineral_cost:
+                prices[upgrades[upgrade.upgrade_id]] = upgrade.mineral_cost
+    return tuple(prices.items())
 
 
 def other_structures(data, race):
@@ -113,8 +152,14 @@ def other_structures(data, race):
 
 def unit_names(game, *, targets=(), race="Terran"):
     data = game.request("data", unit_type_id=True, upgrade_id=True)
-    if race != "Terran":
-        return other_structures(data, race)
+    names = terran_structures(data, targets) if race == "Terran" else other_structures(data, race)
+    names.mineral_costs = mineral_costs(data, names, race)
+    if race == "Terran" and ATTACHED in targets:
+        names.training = Catalogue(data)
+    return names
+
+
+def terran_structures(data, targets):
     result = UnitNames()
     types = dict(OPENING_TYPES)
     optional = (*STRUCTURES, "Starport Reactor", "Starport Tech Lab")
@@ -200,6 +245,7 @@ class Tracker:
         self.upgrades = {}
         self.home_seen = False
         self.counts = {self.names.home: 1}
+        self.training = TrainingTracker(self.names.training) if self.names.training else None
         self.last = None
 
     def _record(self, events, loop, records, tag, name, complete):
@@ -238,6 +284,8 @@ class Tracker:
             raise ValueError("Game time rewound. Start a fresh attempt.")
         loop = obs.game_loop
         events = []
+        own = []
+        researching = False
         if self.names.stim_upgrade and self.names.stim_upgrade in obs.raw_data.player.upgrade_ids:
             self._record(events, loop, self.upgrades, "Stimpack", "Stimpack", True)
         for uid, _, name in self.names.research:
@@ -252,6 +300,8 @@ class Tracker:
                 or not u.tag
             ):
                 continue
+            if self.training and u.HasField("build_progress") and 0 <= u.build_progress <= 1:
+                own.append(u)
             if self.names.egg and u.unit_type == self.names.egg:
                 # The initial Overlord and completed births are never evidence of a start.
                 if progressing(u, self.names.overlord_ability):
@@ -278,10 +328,16 @@ class Tracker:
             if name == "Command Center" and upgrading_base(u, self.names.planetary_ability):
                 self._record(events, loop, self.upgrades, u.tag, "Planetary Fortress", False)
             if name == "Barracks Tech Lab" and progressing(u, self.names.stim_ability):
+                researching = True
                 self._record(events, loop, self.upgrades, "Stimpack", "Stimpack", False)
             for _, ability, upgrade in self.names.research:
                 if progressing(u, ability):
                     self._record(events, loop, self.upgrades, upgrade, upgrade, False)
+        if self.training and not researching and "Stimpack" in self.upgrades:
+            name, number, done = self.upgrades["Stimpack"]
+            if not done:
+                events.append(Event(loop, name, number, "interrupted"))
+                del self.upgrades["Stimpack"]
         for tag in obs.raw_data.event.dead_units:
             morph = self.upgrades.pop(tag, None)
             if morph and not morph[2]:
@@ -299,5 +355,7 @@ class Tracker:
             tuple(events),
             result,
             self.tracked,
+            self.names.mineral_costs,
+            self.training.read(own, obs, self.counts) if self.training else None,
         )
         return self.last

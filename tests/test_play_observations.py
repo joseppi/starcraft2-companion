@@ -44,6 +44,72 @@ def catalog(types=TYPES, tech=True):
     return names
 
 
+@pytest.mark.parametrize(
+    ("race", "types", "expected"),
+    [
+        (
+            "Terran",
+            {
+                "SupplyDepot": 100,
+                "Refinery": 75,
+                "Barracks": 150,
+                "CommandCenter": 400,
+                "OrbitalCommand": 550,
+                "PlanetaryFortress": 550,
+                "BarracksTechLab": 50,
+                "BarracksFlying": 300,
+            },
+            {
+                "Supply Depot": 100,
+                "Refinery": 75,
+                "Barracks": 150,
+                "Command Center": 400,
+                "Orbital Command": 150,
+                "Planetary Fortress": 150,
+                "Barracks Tech Lab": 50,
+                "Stimpack": 100,
+            },
+        ),
+        (
+            "Zerg",
+            {
+                "Drone": 50,
+                "Hatchery": 325,
+                "Lair": 475,
+                "Extractor": 75,
+                "SpawningPool": 250,
+                "Overlord": 100,
+                "NydusCanal": 75,
+            },
+            {
+                "Hatchery": 275,
+                "Extractor": 25,
+                "Spawning Pool": 200,
+                "Overlord": 100,
+                "Nydus Worm": 75,
+            },
+        ),
+        (
+            "Protoss",
+            {"Nexus": 400, "Pylon": 100, "Gateway": 150, "WarpGate": 500},
+            {"Nexus": 400, "Pylon": 100, "Gateway": 150},
+        ),
+    ],
+)
+def test_practice_uses_the_minerals_paid_at_construction_start(race, types, expected):
+    data = sc.ResponseData()
+    for uid, (name, cost) in enumerate(types.items(), 1):
+        data.units.add(unit_id=uid, name=name, mineral_cost=cost, available=True)
+    data.upgrades.add(upgrade_id=15, name="Stimpack", ability_id=730, mineral_cost=100)
+    game = Mock()
+    game.request.return_value = data
+    names = unit_names(game, race=race, targets=expected)
+    tracker = Tracker(1, names)
+    assert dict(tracker.read(frame(10)).mineral_costs) == expected
+    assert tracker.read(frame(20)).mineral_costs is names.mineral_costs
+    game.request.assert_called_once_with("data", unit_type_id=True, upgrade_id=True)
+
+
 def unit(tag, kind, progress=1, orders=(), **kw):
     return raw.Unit(
         tag=tag,

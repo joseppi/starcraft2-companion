@@ -12,8 +12,8 @@ from hashlib import sha256
 from pathlib import Path
 from threading import Barrier, BrokenBarrierError, Event
 
-from companion.opponents import controller
-from companion.opponents.tickets import atomic, digest, encode
+from companion.opponents import continuation, controller
+from companion.opponents.tickets import atomic, bounded, digest, encode
 from companion.opponents.tracker import FPS
 from companion.play import bot_pipe, client, ownership, queenbot
 from companion.play import replay_match as match
@@ -250,8 +250,33 @@ def seat_mirror(sides, plan, orientation):
         sides[0].game, sides[1].game = sides[1].game, sides[0].game
 
 
+def strategies(root, pair, plans, through, passive):
+    """Long practice runs always require two active sides and two verified inputs."""
+    if through is None:
+        return [None, None]
+    if passive or type(through) is not int or not 1 <= through <= 2700:
+        raise ValueError("Choose two active players and a duration of at most 45 minutes.")
+    inputs = []
+    for i, plan in enumerate(plans, 1):
+        if round(through * FPS) <= plan["cutoff"]:
+            raise ValueError("The simulation must continue beyond both openings.")
+        data = json.loads(bounded(root / "continuations" / f"{pair}-{i}.json", 2 * 1024 * 1024))
+        continuation.validate(data, plan)
+        inputs.append(data)
+    return inputs
+
+
 def play(
-    root, pair, attempt, passive=0, step=4, tail=105, seed=None, host_slot=1, orientation=None
+    root,
+    pair,
+    attempt,
+    passive=0,
+    step=4,
+    tail=105,
+    seed=None,
+    host_slot=1,
+    orientation=None,
+    through=None,
 ):
     if not all(re.fullmatch(r"[a-z0-9-]{1,48}", s) for s in (pair, attempt)):
         raise ValueError("Invalid trial ID.")
@@ -277,6 +302,9 @@ def play(
         for n, p in enumerate(plans, 1)
         if n != passive
     ) + round(tail * FPS)
+    profiles = strategies(root, pair, plans, through, passive)
+    if through:
+        last = round(through * FPS)
     # SC2 can report different initial frame offsets for the two clients.
     # Stop in the same step interval, including when the cutoff is mid-step.
     last = ((last + step - 1) // step) * step
@@ -311,6 +339,8 @@ def play(
         "plans": [digest(encode(p)) for p in plans],
     }
     sides = []
+    if through:
+        result["continuations"] = [digest(encode(profile)) for profile in profiles]
     for i, plan in enumerate(plans, 1):
         # Keep the immutable inputs even if a port or worker fails before join.
         write(here / str(i) / "plan.json", plan)
@@ -318,7 +348,7 @@ def play(
     def cancelled():
         return (
             stop.is_set()
-            or time.monotonic() - start > 1200
+            or time.monotonic() - start > max(1200, 2 * (through or 0))
             or (root / "stop").exists()
             or (here / "stop").exists()
         )
@@ -347,7 +377,15 @@ def play(
                     else:
                         processes.append(
                             workers.enter_context(
-                                match.worker(folder, plan, pool, cancelled, stepped=True, step=step)
+                                match.worker(
+                                    folder,
+                                    plan,
+                                    pool,
+                                    cancelled,
+                                    stepped=True,
+                                    step=step,
+                                    continuation=profiles[i - 1],
+                                )
                             )
                         )
                 result["discarded_joins"] = []
@@ -509,6 +547,11 @@ if __name__ == "__main__":
     parser.add_argument("--passive", choices=(0, 1, 2), type=int, default=0)
     parser.add_argument("--step", type=int, default=4)
     parser.add_argument("--tail", type=int, default=105)
+    parser.add_argument(
+        "--through",
+        type=int,
+        help="Test both continuations through this many game seconds. No opening certification.",
+    )
     parser.add_argument("--seed", type=int)
     parser.add_argument("--host-slot", type=int, choices=(1, 2), default=1)
     parser.add_argument(

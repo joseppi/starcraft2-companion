@@ -115,6 +115,7 @@ def approximate(archive):
     if not objects or len(objects) > 12 * 1024 * 1024:
         raise ValueError("Missing or oversized object list.")
     starts, minerals, gas = [], [], []
+    rich_geysers = set()
 
     def level(p):
         return levels[int(p[1]) * w + int(p[0])]
@@ -143,6 +144,8 @@ def approximate(archive):
                 minerals.append(p)
         elif "Geyser" in kind:
             gas.append(p)
+            if kind == "RichVespeneGeyser":
+                rich_geysers.add(p)
             block(p, 3, 3)
         elif "Unbuildable" in kind:
             block(p, 2, 2, pathing=False)
@@ -188,6 +191,7 @@ def approximate(archive):
         tuple(minerals),
         tuple(gas),
         bounds,
+        rich_geysers=frozenset(rich_geysers),
     )
 
 

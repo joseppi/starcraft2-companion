@@ -828,13 +828,16 @@ def test_only_the_opponent_endpoint_accepts_bot_setup():
 def test_replay_retry_creates_a_new_opponent_for_each_attempt(monkeypatch, tmp_path):
     monkeypatch.setattr(replay_match, "check", lambda *a: None)
     spec = replay_match.ReplayMatch({"map_name": "Test"}, b"map", False)
-    worker = runner.Worker(spec, tmp_path)
+    prepared = replace(spec, continuation={"pid": 2})
+    prepare = Mock(return_value=prepared)
+    worker = runner.Worker(spec, tmp_path, prepare=prepare)
     worker.play = Mock(side_effect=[True, False])
     monkeypatch.setattr(runner, "configuration", dict)
     stages = []
 
     @contextmanager
     def fresh(*args):
+        assert args[0] is prepared
         assert worker.opening_result is None
         stages.append("start")
         yield (len(stages), None)
@@ -844,9 +847,28 @@ def test_replay_retry_creates_a_new_opponent_for_each_attempt(monkeypatch, tmp_p
     monkeypatch.setattr(replay_match, "session", fresh)
     monkeypatch.setattr(queenbot, "session", lambda *a: pytest.fail("wrong preset"))
     worker.run()
+    prepare.assert_called_once_with(spec)
     assert stages == ["start", "end", "start", "end"]
     assert worker.play.call_args_list == [call(1, 1, None), call(3, 2, None)]
     assert worker.opening_result == replay_match.OpeningResult(3, 4, 2240, None)
+
+
+def test_stop_during_preparation_does_not_open_a_game(monkeypatch, tmp_path):
+    monkeypatch.setattr(replay_match, "check", lambda *a: None)
+    spec = replay_match.ReplayMatch({"map_name": "Test"}, b"map", False)
+    configure = Mock()
+    connect = Mock()
+    monkeypatch.setattr(runner, "configuration", configure)
+    monkeypatch.setattr(replay_match, "session", connect)
+
+    def prepare(current):
+        worker.stop_requested.set()
+        return current
+
+    worker = runner.Worker(spec, tmp_path, prepare=prepare)
+    worker.run()
+    configure.assert_not_called()
+    connect.assert_not_called()
 
 
 def test_optional_research_uses_local_ids_and_self_progress_only():

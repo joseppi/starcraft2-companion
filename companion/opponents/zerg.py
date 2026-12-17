@@ -9,6 +9,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, replace
 from math import dist, floor
 
+from . import continuation, game5
 from .tracker import FPS, PATCHES, participants, structure_kind
 
 FOUNDATIONS = frozenset(
@@ -22,13 +23,25 @@ FOUNDATIONS = frozenset(
         "SPINECRAWLER",
         "SPORECRAWLER",
         "HYDRALISKDEN",
+        "LURKERDENMP",
+        "ULTRALISKCAVERN",
         "INFESTATIONPIT",
         "SPIRE",
         "NYDUSNETWORK",
     }
 )
 EGGS = frozenset(
-    {"DRONE", "OVERLORD", "ZERGLING", "ROACH", "HYDRALISK", "INFESTOR", "MUTALISK", "CORRUPTOR"}
+    {
+        "DRONE",
+        "OVERLORD",
+        "ZERGLING",
+        "ROACH",
+        "HYDRALISK",
+        "INFESTOR",
+        "MUTALISK",
+        "CORRUPTOR",
+        "SWARMHOSTMP",
+    }
 )
 MORPHS = {
     "BANELINGCOCOON": "BANELING",
@@ -37,7 +50,13 @@ MORPHS = {
     "OVERLORDCOCOON": "OVERSEER",
 }
 # Game command and duration in Faster game loops on the supported builds.
+ADVANCED_RESEARCH = {
+    "TUNNELINGCLAWS": ("EvolveTunnelingClaws", 1760),
+    "EVOLVEGROOVEDSPINES": ("ResearchEvolveGroovedSpines", 1120),
+    "EVOLVEMUSCULARAUGMENTS": ("ResearchEvolveMuscularAugments", 1440),
+}
 RESEARCH = {
+    **ADVANCED_RESEARCH,
     "ZERGLINGMOVEMENTSPEED": ("EvolveMetabolicBoost", 1760),
     "OVERLORDSPEED": ("Researchoverlordspeed", 960),
     "BURROW": ("ResearchBurrow", 1600),
@@ -49,11 +68,12 @@ RESEARCH = {
 }
 LAIR_LOOPS = 1279
 QUEEN_LOOPS = 800
-SUPPORTED = FOUNDATIONS | EGGS | set(MORPHS.values()) | RESEARCH.keys() | {"QUEEN", "LAIR"}
+SUPPORTED = FOUNDATIONS | EGGS | set(MORPHS.values()) | RESEARCH.keys() | {"QUEEN", "LAIR", "HIVE"}
 REQUIRES = {
     "QUEEN": "SPAWNINGPOOL",
     "ZERGLING": "SPAWNINGPOOL",
     "LAIR": "SPAWNINGPOOL",
+    "HIVE": "INFESTATIONPIT",
     "ZERGLINGMOVEMENTSPEED": "SPAWNINGPOOL",
     "ROACHWARREN": "SPAWNINGPOOL",
     "BANELINGNEST": "SPAWNINGPOOL",
@@ -61,10 +81,16 @@ REQUIRES = {
     "SPORECRAWLER": "SPAWNINGPOOL",
     "ROACH": "ROACHWARREN",
     "GLIALRECONSTITUTION": "ROACHWARREN",
+    "TUNNELINGCLAWS": "ROACHWARREN",
+    "EVOLVEGROOVEDSPINES": "HYDRALISKDEN",
+    "EVOLVEMUSCULARAUGMENTS": "HYDRALISKDEN",
     "BANELING": "BANELINGNEST",
     "CENTRIFICALHOOKS": "BANELINGNEST",
     "HYDRALISKDEN": "LAIR",
     "HYDRALISK": "HYDRALISKDEN",
+    "LURKERDENMP": "HYDRALISKDEN",
+    "ULTRALISKCAVERN": "HIVE",
+    "SWARMHOSTMP": "INFESTATIONPIT",
     "INFESTATIONPIT": "LAIR",
     "INFESTOR": "INFESTATIONPIT",
     "OVERLORDTRANSPORT": "LAIR",
@@ -95,7 +121,7 @@ class Goal:
     site: Point | None = None
 
 
-def foundation_xy(name, event, commands, *, computer=False):
+def foundation_xy(name, event, commands, *, computer=False, extended=False):
     """Match the exact command to its tracker tile. Towers have even footprints."""
     x, y = event.location[:2]
     offset = 0 if name in {"SPINECRAWLER", "SPORECRAWLER", "SPIRE"} else 0.5
@@ -109,7 +135,12 @@ def foundation_xy(name, event, commands, *, computer=False):
         for command in reversed(commands.get(action, ())):
             if command.frame > event.frame:
                 continue
-            if event.frame - command.frame > 448:
+            # A distant Drone may take over 20s to arrive. Allow up to
+            # 25s only for the explicit build order at the exact site.
+            explicit = (
+                extended and action == ability and getattr(command, "ability_name", None) == ability
+            )
+            if event.frame - command.frame > (560 if explicit else 448):
                 break
             if tuple(command.location[:2]) == expected:
                 return expected
@@ -218,7 +249,7 @@ def standard_start(replay, zerg):
     return zerg.pid in players and players[zerg.pid].play_race == "Zerg"
 
 
-def compile_opening(replay, seconds, *, pid=None):
+def compile_opening(replay, seconds, *, pid=None, source_digest=None):
     """Include births, morphs and upgrades finished by the cutoff.
 
     Foundations begun by the cutoff qualify if the replay later confirms their
@@ -230,6 +261,8 @@ def compile_opening(replay, seconds, *, pid=None):
         if pid not in players or players[pid].play_race != "Zerg":
             raise ValueError("Select the Zerg participant by player ID.")
         builds.update(PATCHES)
+        if game5.matches(replay.release_string, source_digest, replay.map_hash):
+            builds.add(game5.PATCH)
     if replay.release_string not in builds or replay.speed != "Faster":
         raise ValueError("Check patch-specific costs, durations and match speed")
     limit = floor(seconds * FPS + 0.5)
@@ -270,11 +303,18 @@ def compile_opening(replay, seconds, *, pid=None):
                 previous = e
                 last_target = e.frame
     computer = pid is not None and getattr(zerg, "is_human", None) is False and not commands
+    extended = (
+        not computer
+        and pid is not None
+        and (getattr(getattr(replay, "date", None), "year", None) in continuation.YEARS)
+    )
     completed = {e.unit_id: e.frame for e in replay.tracker_events if e.name == "UnitDoneEvent"}
     owned = set()
     halls = {}
     eggs = {}
     cocoons = {}
+    hosts = set()
+    locusts = set()
     births = defaultdict(Counter)
     goals = []
     excluded = Counter()
@@ -296,13 +336,17 @@ def compile_opening(replay, seconds, *, pid=None):
                 if tag not in completed:
                     excluded[kind] += 1
                     continue
-                if kind not in FOUNDATIONS:
+                if kind not in FOUNDATIONS or (
+                    kind in {"LURKERDENMP", "ULTRALISKCAVERN"} and not extended
+                ):
                     raise ValueError(f"Unsupported foundation {kind}")
-                xy = foundation_xy(kind, e, commands, computer=computer)
+                xy = foundation_xy(kind, e, commands, computer=computer, extended=extended)
                 goals.append(Goal(kind, e.frame, completed[tag], site=xy))
                 if kind == "HATCHERY":
                     halls[tag] = xy
             elif kind in EGGS:
+                if kind == "SWARMHOSTMP" and (not extended or not commands["MorphSwarmHost"]):
+                    raise ValueError(f"Unsupported birth {kind}")
                 creator = getattr(e, "producer_id", None)
                 if creator is None and pid is not None and kind == "ROACH":
                     creator = _zero_index_roach(replay, pid, e, eggs)
@@ -311,6 +355,21 @@ def compile_opening(replay, seconds, *, pid=None):
                         f"Missing Egg creator for {kind} at loop {e.frame}. Choose an earlier cutoff."
                     )
                 births[creator][kind, e.frame] += 1
+                if kind == "SWARMHOSTMP":
+                    hosts.add(tag)
+            elif (
+                kind in {"LOCUSTMP", "LOCUSTMPFLYING"} and getattr(e, "producer_id", None) in hosts
+            ):
+                # The free temporary summons are not separate Larva orders.
+                locusts.add(tag)
+                excluded[kind] += 1
+            elif kind == "LOCUSTMPPRECURSOR" and getattr(e, "producer_id", None) in locusts:
+                excluded[kind] += 1
+            elif kind == "BANELING" and replay.release_string == game5.PATCH:
+                source = getattr(e, "producer_id", None)
+                if source not in cocoons or cocoons[source] != (kind, e.frame - 320):
+                    raise ValueError(f"Unverified Baneling morph at loop {e.frame}.")
+                goals.append(Goal(kind, cocoons.pop(source)[1], e.frame))
             elif kind == "QUEEN":
                 creator = getattr(e, "producer_id", None)
                 if creator not in halls:
@@ -337,12 +396,23 @@ def compile_opening(replay, seconds, *, pid=None):
                     raise ValueError("Unverified Lair morph")
                 goals.append(Goal(kind, start, e.frame, site=halls[tag]))
             elif kind == "HIVE":
-                raise ValueError("Hive is beyond the trial opening")
+                if not extended:
+                    raise ValueError("Hive is beyond the trial opening")
+                start = e.frame - 1599
+                if (
+                    not any(abs(c.frame - start) <= 2 for c in commands["UpgradeToHive"])
+                    or tag not in halls
+                ):
+                    raise ValueError("Unverified Hive morph")
+                goals.append(Goal(kind, start, e.frame, site=halls[tag]))
         elif e.name == "UpgradeCompleteEvent" and e.pid == zerg.pid and e.frame:
             name = e.upgrade_type_name.upper()
             if name.startswith(("SPRAY", "REWARDDANCE", "GAMEHEART")):
                 continue
-            if name not in RESEARCH:
+            if name not in RESEARCH or (
+                name in ADVANCED_RESEARCH
+                and getattr(getattr(replay, "date", None), "year", None) not in continuation.YEARS
+            ):
                 raise ValueError(f"Unsupported research {name}")
             start = _research_start(name, e.frame, commands, replay=replay, pid=pid)
             goals.append(Goal(name, start, e.frame))
@@ -383,7 +453,7 @@ def orient(plan, start, expansions=()):
             dx, dy = dy, dx
         sx, sy = plan.get("signs", (-1, -1))
         result = (other[0] + sx * dx, other[1] + sy * dy)
-        if plan["swap"] and kind in {"HATCHERY", "QUEEN", "LAIR"} and expansions:
+        if plan["swap"] and kind in {"HATCHERY", "QUEEN", "LAIR", "HIVE"} and expansions:
             nearest = min(expansions, key=lambda xy: dist(result, xy))
             if dist(result, nearest) < 3.5:
                 return tuple(nearest)
@@ -413,8 +483,8 @@ def validate(goals):
         requirement = REQUIRES.get(goal.kind)
         if requirement and not supply[requirement]:
             raise ValueError(f"{goal.kind} needs {requirement}")
-        if goal.kind == "CENTRIFICALHOOKS" and not supply["LAIR"]:
-            raise ValueError("CENTRIFICALHOOKS needs LAIR")
+        if goal.kind in {"CENTRIFICALHOOKS", "TUNNELINGCLAWS", "HIVE"} and not supply["LAIR"]:
+            raise ValueError(f"{goal.kind} needs LAIR")
         if parent := MORPH_FROM.get(goal.kind):
             if not supply[parent]:
                 raise ValueError(f"Missing morph source {parent}")

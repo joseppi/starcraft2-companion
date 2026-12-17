@@ -334,6 +334,22 @@ def replay(data, *, folder=None):
     return builds
 
 
+def is_practice_match(game):
+    """Use recorded game type and participants, never a filename or a player's name."""
+    return bool(
+        getattr(game, "tracker_only", False)
+        or getattr(game, "practice", False)
+        or getattr(game, "computers", ())
+    )
+
+
+def require_opening_source(game):
+    if is_practice_match(game):
+        raise ValueError(
+            "Practice games are for review only. Choose a replay between two human players."
+        )
+
+
 def replay_builds(game, data):
     # Practice uses a Terran perspective but eligibility is a property of the match.
     from .browsing.extract import verified_players

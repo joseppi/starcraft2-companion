@@ -45,6 +45,8 @@ def timing_notes(library, proof, score):
 
 def install(trial, slot, maps, library):
     game = load(trial / "result.json")
+    if "continuations" in game:
+        raise ValueError("A long practice simulation cannot verify an opening.")
     if slot not in (1, 2) or game.get("build") != SUPPORTED_BUILD or game["passive"] == slot:
         raise ValueError("This is not a controlled participant on the supported client.")
     if (

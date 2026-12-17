@@ -5,16 +5,20 @@ from dataclasses import dataclass
 from hashlib import sha256
 from math import dist
 
+from . import continuation, game5
 from .layout import map_layout
 from .moves import recorded_move, selected_commands
 from .rules import (
     ADDONS,
+    ADVANCED_RESEARCH,
+    ADVANCED_TRAIN,
     BUILDINGS,
     EVEN,
     FLYERS,
     PRODUCER,
     PRODUCTION,
     RESEARCH,
+    RESEARCH_TECH,
     TAGS,
     TRAIN,
     VERSION,
@@ -39,6 +43,7 @@ TEMPORARY = {
     "POINTDEFENSEDRONE",
 }
 RESEARCH_COMMANDS = {
+    **{kind: command for kind, (_, _, command) in ADVANCED_RESEARCH.items()},
     "WARPGATERESEARCH": "ResearchWarpGate",
     "BLINKTECH": "ResearchBlink",
     "STIMPACK": "ResearchStimpack",
@@ -160,6 +165,55 @@ def landing_site(
     raise ValueError(f"Unresolved add-on landing for {kind}.")
 
 
+def archon_pair(replay, commands, goals, start, end):
+    """Only credit a merge confirmed by both paid Templars disappearing together."""
+    if end - start != 192 or not any(
+        0 <= start - c.frame <= 3 * FPS for c in commands["ARCHONWARPSELECTION"]
+    ):
+        raise ValueError("Unverified Archon merge.")
+    ready = {
+        g["tag"] for g in goals if g["kind"] in {"HIGHTEMPLAR", "DARKTEMPLAR"} and g["end"] <= start
+    }
+    spent = {
+        e.unit_id
+        for e in replay.tracker_events
+        if e.frame == end
+        and e.name == "UnitDiedEvent"
+        and e.unit_id in ready
+        and e.killer_pid is None
+        and not e.killing_unit_id
+    }
+    if len(spent) != 2:
+        raise ValueError("Cannot verify both Templars for this Archon.")
+    return sorted(spent)
+
+
+def queued_cruiser(replay, pid, producer, start, goals):
+    """A second ship can be queued on the same Starport before the first completes."""
+    earlier = next(
+        (
+            g
+            for g in reversed(goals)
+            if g["kind"] == "BATTLECRUISER"
+            and g["producer"] == producer
+            and abs(g["end"] - start) <= 2
+        ),
+        None,
+    )
+    if earlier is None:
+        return None
+    for event, units in selected_commands(replay, pid, earlier["end"]):
+        if units is None:
+            break
+        if (
+            earlier["start"] < event.frame
+            and getattr(event, "ability_name", None) == "TrainBattlecruiser"
+            and any(u.id == producer for u in units)
+        ):
+            return earlier["end"]
+    return None
+
+
 def production(replay, player, limit):
     """Recover completed products, addon pad ownership and confirmed landings."""
     pid, race = player.pid, player.play_race
@@ -253,9 +307,25 @@ def production(replay, player, limit):
                 elif kind in TRAIN["GATEWAY"]:
                     if end <= limit:
                         goal("warp", kind, at, end, tag, site=center(e, kind))
+                elif (
+                    kind == "ARCHON"
+                    and race == "Protoss"
+                    and (getattr(getattr(replay, "date", None), "year", None) in continuation.YEARS)
+                ):
+                    if end <= limit:
+                        first, second = archon_pair(replay, commands, goals, at, end)
+                        goal("merge", kind, at, end, tag, first)
+                        goals[-1]["partner"] = second
                 else:
                     raise ValueError(f"Unsupported construction {kind}.")
             elif kind in PRODUCER:
+                advanced = ADVANCED_TRAIN.get(kind)
+                if (
+                    advanced
+                    and getattr(getattr(replay, "date", None), "year", None)
+                    not in continuation.YEARS
+                ):
+                    raise ValueError(f"Unsupported army unit {kind}.")
                 parent = getattr(e, "producer_id", None)
                 if parent not in active:
                     raise ValueError(f"Missing producer for {kind}.")
@@ -267,7 +337,25 @@ def production(replay, player, limit):
                     skipped[kind] += 1
                     continue
                 duration = TRAIN[producer][kind]
-                goal("train", kind, at - duration, at, tag, parent)
+                start = at - duration
+                if advanced:
+                    command, tech = advanced
+                    # A boosted Stargate can finish much earlier. Require a real
+                    # command and the side's own completed technology in scope.
+                    candidates = [
+                        event.frame
+                        for event in commands[command]
+                        if 0.6 * duration <= at - event.frame <= duration + 32
+                        and any(g["kind"] == tech and g["end"] <= event.frame for g in goals)
+                    ]
+                    if not candidates and kind == "BATTLECRUISER":
+                        queued = queued_cruiser(replay, pid, parent, start, goals)
+                        if queued is not None:
+                            candidates.append(queued)
+                    if not candidates:
+                        raise ValueError(f"Unverified {kind} training order.")
+                    start = min(candidates, key=lambda t: abs(t - start))
+                goal("train", kind, start, at, tag, parent)
             elif kind in ARMY:
                 raise ValueError(f"Unsupported army unit {kind}.")
             elif kind not in {"MINERALFIELD", "RICHMINERALFIELD"}:
@@ -309,14 +397,33 @@ def production(replay, player, limit):
             kind = e.upgrade_type_name.upper()
             if kind.startswith(("SPRAY", "REWARDDANCE", "GAMEHEART")):
                 continue
-            if kind not in RESEARCH:
+            if kind not in RESEARCH or (
+                kind in ADVANCED_RESEARCH
+                and getattr(getattr(replay, "date", None), "year", None) not in continuation.YEARS
+            ):
                 raise ValueError(f"Unsupported research {kind}.")
             duration = RESEARCH[kind][1]
+            if kind == "STIMPACK" and replay.release_string == game5.PATCH:
+                duration = 2720
             candidates = [
                 c.frame
                 for c in commands[RESEARCH_COMMANDS.get(kind, "").upper()]
                 if 0 < at - c.frame <= duration + 160
             ]
+            if kind in ADVANCED_RESEARCH:
+                # With Chrono Boost or a changed patch the nominal duration
+                # alone cannot tell us when the player began the upgrade.
+                tech = RESEARCH_TECH.get(kind)
+                candidates = [
+                    t
+                    for t in candidates
+                    if at - t >= 0.6 * duration
+                    and (not tech or any(g["kind"] == tech and g["end"] <= t for g in goals))
+                ]
+                if not candidates:
+                    raise ValueError(f"Unverified research {kind}.")
+                last = max(candidates)
+                candidates = [t for t in candidates if last - t <= FPS]
             goal("research", kind, min(candidates, default=at - duration), at)
 
     if len(halls) != 1:
@@ -412,26 +519,49 @@ def inject_sites(replay, pid, limit):
     return sites
 
 
+class EmptyOpening(ValueError):
+    """No qualifying production by this cutoff."""
+
+
+class UnsupportedOpening(ValueError):
+    """The recording can be studied but this opponent cannot be compiled."""
+
+
+def require_support(replay, digest):
+    if replay.release_string not in PATCHES and not game5.matches(
+        replay.release_string, digest, replay.map_hash
+    ):
+        raise UnsupportedOpening(
+            f"Companion Bot cannot verify production on replay patch {replay.release_string}. "
+            "Choose another opponent or practice your opening against Built-in AI."
+        )
+
+
 def compile_player(replay, digest, pid, seconds, map_data, *, style=None):
     """Only allow data from an identified participant on the verified map bytes."""
     players = participants(replay)
     if pid not in players:
         raise ValueError("Select one of the replay participants.")
-    if replay.release_string not in PATCHES:
-        raise ValueError(f"Replay patch {replay.release_string} has not been validated.")
+    require_support(replay, digest)
+    if replay.release_string == game5.PATCH:
+        replay = game5.recover(replay, digest, pid)
     limit = round(FPS * seconds)
     if not 0 < limit <= min(LIMIT, replay.frames):
         raise ValueError("Opening must finish by 7:30 and within the replay.")
     p = players[pid]
     enemy = next(o for i, o in players.items() if i != pid)
     if p.play_race == "Zerg":
-        opening = compile_opening(replay, seconds, pid=pid)
+        opening = compile_opening(replay, seconds, pid=pid, source_digest=digest)
         opening["injects"] = inject_sites(replay, pid, limit)
     else:
         opening = production(replay, p, limit)
     opening.update(map_layout(opening, map_data))
-    if not 0 < len(opening["goals"]) <= 512:
-        raise ValueError("No compatible opening within the selected time.")
+    if not opening["goals"]:
+        raise EmptyOpening(
+            "No compatible steps yet. Choose a longer opening to include a unit or building."
+        )
+    if len(opening["goals"]) > 512:
+        raise ValueError("Too many production steps. Choose a shorter opening.")
     for start in [opening["origin"], opening["other"]]:
         if p.play_race == "Zerg":
             validate(orient(opening, start))

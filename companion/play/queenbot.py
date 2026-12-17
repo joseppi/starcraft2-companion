@@ -184,20 +184,25 @@ def start(player, bot, data, ports, pool, human="Terran"):
     verify(player, bot, human)
 
 
-def relay(bot, process):
-    """Serve the worker through its own Zerg endpoint. It never receives the human socket."""
+def relay(bot, process, *, pacing=None):
+    """Serve only the worker's own endpoint. It never receives the human socket."""
     bot_pipe.write(process.stdin, sc.ResponseJoinGame(player_id=bot.player).SerializeToString())
     while bot.status == sc.in_game:
         request = sc.Request.FromString(bot_pipe.read(process.stdout))
         name = request.WhichOneof("request")
-        if (
+        if name == "step" and pacing is not None:
+            response = pacing.batch(bot, request.step)
+        elif (
             name
             not in {"ping", "data", "observation", "game_info", "action", "query", "leave_game"}
             or request.observation.disable_fog
             or any(not action.HasField("action_raw") for action in request.action.actions)
         ):
             raise ValueError("Unexpected QueenBot command.")
-        response = bot._exchange(name, getattr(request, name))
+        else:
+            response = bot._exchange(name, getattr(request, name))
+            if pacing is not None and name == "observation" and bot.status == sc.in_game:
+                pacing.observed(bot.player, response.observation)
         bot_pipe.write(process.stdin, response.SerializeToString())
 
 

@@ -16,7 +16,7 @@ from companion.browsing.openings import Card, Recording, Step
 from companion.browsing.store import BrowseStore
 from companion.map_preview import Preview as MapPreview
 from companion.opponents.sources import ShorterOpening
-from companion.opponents.tickets import Ticket
+from companion.opponents.tickets import MapUnavailable, Ticket
 from companion.opponents.tracker import FPS
 from companion.play import hud, map_mode, replay_match, screen
 from companion.play.map_routes import Leg, Routes
@@ -417,6 +417,37 @@ def test_saved_replay_roles_tooltip_customize_and_independent_setup(
     )
 
 
+@pytest.mark.parametrize("custom", [False, True])
+def test_practice_prepares_only_the_selected_opponent_on_the_game_worker(
+    app, play, monkeypatch, custom
+):
+    click_replay(play)
+    finished(app, play)
+    if custom:
+        play.replay.customize.click()
+        finished(app, play)
+    bot = play.state.match.bot
+    loaded = object()
+    resolve = Mock(return_value=SimpleNamespace(loaded=loaded))
+    compile_profile = Mock(return_value={"pid": bot.pid})
+    monkeypatch.setattr(play.originals, "for_side", resolve)
+    monkeypatch.setattr("companion.opponents.strategy.compile_strategy", compile_profile)
+    play.start_button.click()
+    # The fixture prevents QThread.start. Nothing expensive ran on the UI.
+    resolve.assert_not_called()
+    spec = play.worker.spec
+    assert spec.plan["pid"] == bot.pid and spec.continuation is None
+    prepared = play.worker.prepare(spec)
+    resolve.assert_called_once_with(bot, play.provider)
+    compile_profile.assert_called_once_with(loaded, spec.plan)
+    assert prepared == replace(spec, continuation={"pid": bot.pid})
+    assert prepared.plan is spec.plan and spec.continuation is None
+    # A cached, prepared opening remains playable if its source was removed.
+    resolve.side_effect = MissingReplay(bot, "Source missing")
+    assert play.worker.prepare(spec) is spec
+    compile_profile.assert_called_once()
+
+
 def test_session_overlay_restart_and_review_preserve_zerg_and_target_loops(play, app, monkeypatch):
     click_replay(play)
     play.replay.sides[1].play.click()
@@ -633,9 +664,9 @@ def test_invalid_map_file_is_not_accepted_and_cannot_switch_the_replay_map(
     def with_map(side, seconds, map_file, tickets):
         seen.append(map_file)
         if not map_file:
-            raise ValueError("Exact map unavailable. Select the original .SC2Map or .s2ma file.")
+            raise MapUnavailable("The original map is missing.")
         if map_file.name == "wrong.s2ma":
-            raise ValueError("That file isn't the map edition in this replay.")
+            raise MapUnavailable("That file isn't the map edition in this replay.")
         return compiled(side, seconds)
 
     monkeypatch.setattr(play.originals, "opponent", with_map)

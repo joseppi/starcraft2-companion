@@ -31,7 +31,7 @@ With the optional bot runtime, choose **Companion Bot** to [practice against a r
 
 **From Replay** keeps the original map. Search for a game or open a local `.SC2Replay`, then choose either player. Companion Bot takes the other side. **Customize matchup** transfers both openings and their roles into Custom Match. You can change the opponent’s **Opening** duration independently of the unit counts shown on the tickets.
 
-Both modes use real time, normal fog and your saved SC2 display settings. To play borderless, choose **Windowed (Fullscreen)** in SC2 before starting practice.
+Both setups default to real time, normal fog and your saved SC2 display settings. To play borderless, choose **Windowed (Fullscreen)** in SC2 before starting practice.
 
 Check map compatibility separately from **Experimental** or **Verified** status. **Needs retest** preserves the previous result when the bot or its dependencies change. Hover for the recorded move or milestone and the largest individual step difference. **Verified** requires a matching local game on this controller.
 
@@ -41,13 +41,39 @@ Play uses the local SC2 API only for a match it launches. Only the opponent’s 
 
 If SC2 closes during startup, check that your monitor is connected and awake. Open SC2 normally to check the display and any pending game updates, then close it and retry **Start practice**.
 
+### Train ByuN’s 2-1-1
+
+Select the original **ByuN vs Dark · Game 5** opening as Terran, either from the saved build or the replay. Use the menu beside **Show build overlay** to change coaching for this session. The trainer needs the original timings through the drop at 4:33.5. Shorter openings and other builds keep their usual timing strip.
+
+- **Assisted** is the default. The game keeps running while the strip waits for a key action. A confirmed order releases the instruction. **ORDERED** means the start time is still pending. If the order disappears or construction is interrupted, the step reopens.
+- **Guided** adds a ten-game-second grace period after a missed milestone. By default it shows the delay and lets you keep playing. Automatic pauses require stepped play and proof that a new key order can be seen during a manual pause in this attempt.
+- **Challenge** keeps ByuN’s schedule and hides hints, checks and live timing scores. Turn off **Show build overlay** to play from memory. You still get a review.
+
+The nine milestones are the first Depot, Barracks and Refinery, the second Command Center and Barracks, the Factory, starting Stim, the Starport and attaching a Reactor to it. Building the Reactor directly and swapping it from another building both count. Later Depots and individual production cycles never hold the strip.
+
+After each milestone, the next target moves by the difference between your start and ByuN’s. If your Factory is 25 seconds late and your Starport is 15 seconds late, you recover ten seconds. Early starts can move the targets forward. The trainer remembers out-of-order starts, so placing the Starport before Stim still earns credit. **Skip step** in Play or **Ctrl+Alt+F9** on a held instruction lets you continue. Finishing a skipped step later earns credit and keeps the skip in your review.
+
+**Last match** compares actual starts with the original targets. It shows milestone progress, skipped steps, Guided pauses and one suggestion. The drop goal counts all 16 Marines and two Medivacs produced, including units later lost. Loaded Marines keep their identity. Production continues counting after the strip ends. The separate survivor and loss counts describe the most recent observation. Restarting clears the attempt.
+
+### Test a controlled clock
+
+**Real time** keeps SC2 in charge of the simulation. **Stepped 1×** is an explicit input test available before launch against Built-in AI or a replay opponent. The original QueenBot preset uses real time. Stepped play requests one game loop at a time, targeting 22.4 loops per second. It may affect input responsiveness. Choose **Real time** before the next game if you notice lag.
+
+Use **Pause** or **Resume** in Play, or **Ctrl+Alt+F8** while the practice game has focus. Guided can pause once per milestone when the overlay is visible, the required resources and tech are available, no matching order is pending and recent observations show no disruption. A matching native order, Skip or changing modes releases an automatic pause. Hiding the overlay, losing focus or losing reliable samples also releases it. If frozen input stops working, play resumes after 15 real seconds and Guided falls back to delay indicators.
+
+The default shortcuts above follow the start/pause, reset and visibility bindings in Settings. Play keeps its coaching choices separate from saved openings, Game Plan and multiplayer.
+
 ## Overlay and automatic practice
 
-Both strips outline the next action. Green **READY** appears five game seconds before the target. Amber **NOW** marks the moment to start. The green line marks the current game time. In multiplayer, focus advances on schedule. **NOW** stays on the previous icon for one second, then a blue check marks it as passed. The multiplayer clock cannot verify construction, so this strip never shows a delay.
+The green line marks the current position in the opening. The left edge of an icon reaches the line at its scheduled start. The scroll speed setting controls the distance between icons in pixels per game second.
 
-In **Play**, a tracked step stays marked **NOW** until construction starts or the icon scrolls off. If you're late, a timer counts up above the icon. Starting construction freezes the delay and adds a blue check. **+0.8s** means eight tenths of a second late against your opening. Early and on-time starts get no number. Actions without a reliable game signal follow the schedule. Use **Alt+Tab** to compare the observed starts in Play, including early results. Restarting clears the attempt.
+In **Play**, the next icon counts down over the last three game seconds. Blue means the price is unknown or something is missing. **NEED 80 M** means you need 80 more minerals. Green is advance notice. Amber **NOW** requires a confirmed game loop at or beyond the target and enough minerals. The ByuN trainer also checks gas and prerequisites for key steps. You still choose a valid site. Challenge hides these signals.
 
-Play compares game loops before rounding. The first observation of construction can trail the actual start by a polling interval, typically around 0.1 seconds. Each observed foundation counts in order, even if construction is later cancelled. Buildings already complete when first seen and extra buildings without a replay target get no timing score.
+If you're late on a tracked step, a timer counts up above the icon. Starting construction freezes the delay and adds a blue check. **+0.8s** means eight tenths of a second late against your opening. Early and on-time starts get no number. Actions without a reliable game signal follow the schedule. Use **Alt+Tab** to compare the observed starts in Play, including early results. Restarting clears the attempt.
+
+In **multiplayer**, green **READY** appears five game seconds before the target based on the clock alone. Focus advances on schedule. Amber **NOW** stays on the previous icon for one second, then a blue check marks it as passed. The multiplayer clock cannot verify construction, so this strip never shows a delay.
+
+Play reads the human client’s game loop and divides by 22.4 for Faster seconds. It compares loops before rounding and smooths movement only between confirmed samples. The separate multiplayer poller uses Blizzard’s local `/game` display clock and stands down during Play. The first observation of construction can trail the start by a polling interval, typically around 0.1 seconds. Outside the trainer, each observed foundation counts in order even if later cancelled. Already complete buildings and extra buildings without a target get no timing score.
 
 **Before your first match**, open **Settings → Customization → In-game overlay** and choose **Customize in-game overlay**. The timing strip and loading picker previews use the bundled ByuN opening, even with an empty Library. Settings stays above the moving ByuN sample, which starts at 2:03 and plays for 20 seconds. Selecting a layer keeps the desktop test running while you arrange it.
 

@@ -36,6 +36,16 @@ Extract a release ZIP outside the checkout. Run its executable with `--smoke` an
 
 For live acceptance, start a Faster practice game, compare the strip with the game clock, pause, Alt-Tab, restart, and check that the strip hides at cutoff and on the score screen.
 
+### Play timing and input
+
+Use an isolated profile, local maps and an idle SC2 installation. Keep the saved ByuN vs Dark opening and Game Plan unchanged.
+
+1. Run focused tests in `tests/test_play_clock.py`, `tests/test_play_training.py`, `tests/test_play_pacing.py`, `tests/test_play_paired.py`, `tests/test_play.py` and `tests/test_zerg_squads.py`. Check the first Depot at loop 382. A repeated loop 380 or 381 must never show **NOW**. Verify countdown, insufficient resources, cancelled orders, out-of-order steps, late credit after Skip and production after cutoff.
+2. Compare the selected opening and HUD at 1080p, 1440p and 4K. Record human-client loops, receipt and render times at 1:00, 3:00 and 5:00. Check for early cues and accumulating drift. Check the separate multiplayer display clock in an ordinary match. Do not mix it into Play timing.
+3. Before changing the real-time default, compare native selection, rapid hotkeys, group recall, camera panning and repeated orders in foreground real-time and stepped matches on the same map with the same profile. A stable sampling rate alone does not establish input responsiveness. Check Built-in AI, then a replay opponent. Verify both clocks agree, a held pause advances zero loops, resume has no burst and restarting clears every score and pause. Test closing each client, including during a hold.
+4. With Guided selected, pause manually and issue a key order. If a valid order never appears while loops are frozen, automatic pauses must remain off. Otherwise test the ten-second grace period, combat suppression, Skip, manual resume and loss of focus.
+5. In private trials of the same verified 12-Drone Zerg recording on both spawns, inspect `squad` events for tags, spread, first contact, arrivals in four seconds, withdrawals and local defense. Check reachability, a deliberate small raid, morph reservations and a failed lane. Keep trial recordings and personal icons local.
+
 With macro cycles on, check the default six-second reminder and its moving line at cutoff and again 30 game seconds later. Verify that hiding the strip preserves reminders, that Alt-Tab suppresses sound and that the score screen ends reminders.
 
 For a real-time diagnostic, run `uv run --locked python -m tools.benchmark` from the project root. Allow about five minutes. It uses a temporary library and the local pack, checks pause and retry, then paints the 816 × 300 strip offscreen for all 275 seconds. It measures each first painted crossing against elapsed time from the restart request, reports the independent Windows tick count at cutoff, and checks restart after completion. CPU percentages refer to one logical core. This measures Qt painting, excluding monitor presentation, game load and foreground switching. The diagnostic is separate from the packaged app.

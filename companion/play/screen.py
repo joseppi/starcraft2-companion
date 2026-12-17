@@ -29,7 +29,8 @@ from companion.widgets import Toggle, box, button, card, label, row
 from . import profiles, queenbot, replay_match, shared
 from .choices import CYCLONE_NOTE, adaptive_card, describe, summary, timing_warning
 from .client import SUPPORTED_BUILD, MatchSpec, documents, ensure_idle, locate, map_bytes
-from .hud import PracticeHud, show_game
+from .guidance import Guidance
+from .hud import PracticeHud, game_area, show_game
 from .importer import ImportOpponent
 from .jobs import Latest
 from .map_routes import MapReader
@@ -39,6 +40,8 @@ from .session import Opening, PlaySession, Replay
 from .setup import CustomPane, ReplayPane, Terrain, divider, participant, segmented
 from .ticket_art import PlayArt, symbol
 from .timing import clock_text, coaching_build, difference
+from .trainer import MILESTONES, Attempt
+from .training_view import CoachingOptions, MatchControls, TrainingPanel
 
 LOADING = (
     "Loading map",
@@ -71,6 +74,8 @@ class Practice(QWidget):
         self.worker = None
         self.paused_clock = None
         self.hud = PracticeHud(host, self.build)
+        self.training = None
+        self.guidance = Guidance(None)
         self.attempt = 0
         self.close_after = False
         self.error = ""
@@ -143,6 +148,7 @@ class Practice(QWidget):
         self.key_note = OpeningTitle("hint")
         self.overlay = Toggle("Show build overlay")
         self.overlay.setChecked(True)
+        self.coaching = CoachingOptions()
         self.message = OpeningTitle("hint")
         self.problem = label("", "warn", True)
         self.problem.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -183,9 +189,10 @@ class Practice(QWidget):
                 None,
                 self.status,
                 self.elapsed,
+                self.coaching,
                 self.overlay,
                 self.keys,
-                gap=15,
+                gap=10,
             )
         )
         inside.addWidget(divider())
@@ -214,6 +221,10 @@ class Practice(QWidget):
         self.again = button("Start practice", self.launch, "primary")
         summary_box.addWidget(self.coach_map)
         summary_box.addWidget(self.coach_terrain, 1)
+        self.progress = TrainingPanel()
+        self.controls = MatchControls(self)
+        summary_box.addWidget(self.progress)
+        summary_box.addWidget(self.controls)
         summary_box.addWidget(self.again)
         panels.addWidget(left, 9)
         self.live, results = card(14, 8)
@@ -294,6 +305,7 @@ class Practice(QWidget):
             control.currentTextChanged.connect(self.opponent_changed)
         self.keys.toggled.connect(self.choose_hotkeys)
         self.overlay.toggled.connect(self.overlay_toggled)
+        self.coaching.changed.connect(self.mode_changed)
         self.host.browsing.images_ready.connect(self.update_art)
 
     @property
@@ -328,18 +340,21 @@ class Practice(QWidget):
         self.row_keys = {}
         self.target_rows = {}
         self.table.setRowCount(0)
-        self.table.setRowCount(len(self.hud.targets))
+        targets = self.hud.review_targets
+        self.table.setRowCount(len(targets))
         self.table.setColumnHidden(
-            1, not any(cue.supply is not None for cue, _ in self.hud.targets.values())
+            1, not any(cue.supply is not None for cue, _ in targets.values())
         )
-        for i, ((name, number), (cue, target)) in enumerate(self.hud.targets.items()):
+        for i, ((name, number), (cue, target)) in enumerate(targets.items()):
             key = name if number == 1 else f"{name} #{number}"
             self.row_keys[name, number] = key
             self.target_rows[key] = i
             cell = QWidget()
             cell.setObjectName("actionCell")
             cell.setStyleSheet("QWidget#actionCell {background:transparent;}")
-            text = OpeningTitle("")
+            text = OpeningTitle(
+                "good" if self.hud.supported and (name, number) in MILESTONES else ""
+            )
             text.setText(key)
             text.setToolTip(cue.label)
             box(cell, 2, 7, h=True).addLayout(row(self.icon(cue.structure, 28), text, gap=8))
@@ -417,7 +432,9 @@ class Practice(QWidget):
             return
         race = getattr(self.build, "race", "Terran")
         pack = (
-            self.art.coaching(self.build, race) if hasattr(self.build, "race") else self.host.pack
+            self.art.coaching(self.hud.review_build, race)
+            if hasattr(self.build, "race")
+            else self.host.pack
         )
         self.hud.pack = pack
         for name, image in self.icons:
@@ -439,7 +456,13 @@ class Practice(QWidget):
             getattr(self.timeline, "build", None) is not self.build
             or self.timeline.pack is not pack
         ):
-            self.timeline.load(self.build, pack, self.host.service.settings)
+            self.timeline.load(
+                self.build,
+                pack,
+                self.host.service.settings,
+                practice=True,
+                schedule=self.hud.review_build,
+            )
             self.timeline.set_zoom(1, force_fit=True)
             self.timeline.setAccessibleName(self.build.name + " timing overview")
 
@@ -750,6 +773,7 @@ class Practice(QWidget):
         self.compare_rows()
         self.load_icons()
         self._selected = human
+        self.show_options()
 
     def invalidate(self):
         self.library_job.cancel()
@@ -864,6 +888,7 @@ class Practice(QWidget):
         bot = self.state.match.bot
         ticket = self.ticket
         ai = self.state.against_ai
+        self.show_options()
         race = self.state.ai.opponent if ai else bot.race if bot else ""
         details = f"{human.race} vs {race}" if human and race else ""
         self.enemies.map_changed(self.state.custom.map_id)
@@ -1031,7 +1056,7 @@ class Practice(QWidget):
         )
         self.start_button.setEnabled(self.ready)
         self.again.setEnabled(self.ready)
-        self.message.setText("Real time   ·   Normal fog" if self.ready else note)
+        self.message.setText(self.clock_note() if self.ready else note)
         if self.adaptive and self.map_mode.adaptation.pattern.shifted:
             self.problem_notice("An isolated supply Pylon moves home. Timing may change.")
         elif self.ticket and not self.adaptive:
@@ -1101,6 +1126,11 @@ class Practice(QWidget):
 
     def clear(self):
         self.return_button.hide()
+        self.training = None
+        self.guidance = Guidance(None)
+        self.progress.hide()
+        self.controls.hide()
+        self.show_comparison(True)
         self.starts = {}
         self.latest = None
         self.elapsed.clear()
@@ -1143,6 +1173,7 @@ class Practice(QWidget):
             w.setEnabled(not on)
         self.host.setAcceptDrops(not on)
         self.show_results(on or bool(self.attempt))
+        self.show_options()
         self.keys.setEnabled(not on and bool(self.profile_name))
         self.start_button.setVisible(not on)
         self.end_button.setVisible(on)
@@ -1195,6 +1226,15 @@ class Practice(QWidget):
             data = self.catalog.map_data(adaptation.target)
         return replay_match.ReplayMatch(plan, data, keys, adaptation, human)
 
+    def show_options(self, *, watching=False):
+        match = self.state.match
+        self.coaching.configure(
+            bool(match.human and self.hud.supported),
+            bool(match.human and (self.state.against_ai or (match.bot and not match.bot.preset))),
+            busy=self.busy,
+            watching=watching,
+        )
+
     def launch(self):
         if self.busy or not self.ready:
             return
@@ -1213,8 +1253,19 @@ class Practice(QWidget):
         except (ValueError, OSError, RuntimeError, KeyError, TypeError) as exc:
             self.blocked(str(exc))
             return
+        prepare = (
+            partial(self.originals.strategy, self.state.match.bot, self.provider)
+            if isinstance(spec, replay_match.ReplayMatch)
+            else None
+        )
+        if self.coaching.paced:
+            spec = replace(spec, paced=True)
         self.worker = Worker(
-            spec, self.host.service.folder, self, targets=(k[0] for k in self.hud.targets)
+            spec,
+            self.host.service.folder,
+            self,
+            targets=(k[0] for k in self.hud.review_targets),
+            prepare=prepare,
         )
         self.worker.stage.connect(self.changed)
         self.worker.bindings.connect(self.checked_keys)
@@ -1250,7 +1301,10 @@ class Practice(QWidget):
         if attempt > self.attempt:
             self.attempt = attempt
             self.clear()
-            self.hud.begin(pid)
+            if sample.training and self.hud.supported:
+                self.training = Attempt(self.coaching.mode)
+            self.guidance = Guidance(getattr(self.worker, "simulation", None))
+            self.hud.begin(pid, self.training)
             self.restart_button.show()
             self.restart_button.setEnabled(True)
             self.return_button.show()
@@ -1259,7 +1313,10 @@ class Practice(QWidget):
             if self.host.isActiveWindow() and pid:
                 self.focus_game()
         self.elapsed.setText(stamp(sample.seconds))
-        self.timeline.seek(min(sample.seconds, self.build.cutoff))
+        if self.training:
+            self.training.observe(sample)
+        self.hud.update(sample, received)
+        self.timeline.seek(min(self.hud.end, self.build.cutoff))
         for value, text in zip(
             self.values,
             [sample.minerals, sample.gas, f"{sample.used}/{sample.cap}", sample.workers],
@@ -1273,7 +1330,7 @@ class Practice(QWidget):
             if event.state == "started":
                 self.latest = event
                 key = self.row_keys.get((event.name, event.number))
-                if key and key not in self.starts:
+                if key and key not in self.starts and not self.training:
                     self.starts[key] = event.loop
                     self.recorded[key].setText(t)
                     self.table.scrollTo(self.table.model().index(self.target_rows[key], 0))
@@ -1285,7 +1342,109 @@ class Practice(QWidget):
             self.recent.setText(
                 f"{t}   ·   {event.name} #{event.number}   ·   {event.state.capitalize()}"
             )
-        self.hud.update(sample, received)
+        if self.training:
+            self.update_comparison()
+            visible = (
+                self.overlay.isChecked()
+                and not sample.result
+                and now() - received <= 0.3
+                and bool(pid and game_area(pid))
+            )
+            self.guidance.update(self.training, received, visible)
+        self.update_assistance()
+
+    def show_comparison(self, show):
+        for column in (3, 4):
+            self.table.setColumnHidden(column, not show)
+        self.recent.setVisible(show)
+
+    def update_comparison(self):
+        attempt = self.training
+        for step, (_, target) in self.hud.review_targets.items():
+            key = self.row_keys[step]
+            started = attempt.actual.get(step)
+            if started is not None:
+                if self.starts.get(key) == started:
+                    continue
+                self.starts[key] = started
+                text = clock_text(started)
+                diff, color = difference(started, target)
+                if attempt.adaptive and self.busy:
+                    self.table.scrollTo(self.table.model().index(self.target_rows[key], 0))
+            else:
+                self.starts.pop(key, None)
+                text = "—"
+                if step in attempt.actual:
+                    text = "Present"
+                elif step in attempt.pending:
+                    text = "Ordered"
+                elif step in attempt.skipped:
+                    text = "Skipped"
+                if self.recorded[key].text() == text:
+                    continue
+                diff, color = "—", "#9eafc6"
+            self.recorded[key].setText(text)
+            self.recorded[key].setToolTip(
+                "Skipped, then completed"
+                if step in attempt.skipped and step in attempt.actual
+                else text
+            )
+            self.differences[key].setText(diff)
+            self.differences[key].setStyleSheet(f"color:{color};font-weight:600")
+
+    def update_assistance(self):
+        if not self.busy or self.stage != "Playing":
+            return
+        self.hud.paused = self.guidance.paused
+        self.controls.display(self.training, self.guidance, self.host.service.settings.keys)
+        if self.training:
+            self.show_comparison(self.training.adaptive)
+            self.progress.show_attempt(
+                self.training, review=False, guided=self.guidance.interactive
+            )
+
+    def mode_changed(self):
+        attempt = self.training
+        if not self.busy and self.ready and not self.attempt and not self.error:
+            self.message.setText(self.clock_note())
+        if not self.busy or not attempt or self.stage != "Playing" or not self.hud.sample:
+            return
+        if attempt.mode == self.coaching.mode:
+            return
+        self.guidance.release()
+        attempt.mode = self.coaching.mode
+        self.hud.load()
+        self.hud.update(self.hud.sample, self.hud.received)
+        self.update_assistance()
+
+    def clock_note(self):
+        clock = "Stepped 1× (input test)" if self.coaching.paced else "Real time"
+        return f"{clock}   ·   Normal fog"
+
+    def skip_step(self):
+        if self.busy and self.stage == "Playing" and self.training and self.training.skip():
+            self.guidance.release()
+            self.hud.update(self.hud.sample, self.hud.received)
+            self.update_comparison()
+            self.update_assistance()
+
+    def toggle_pause(self):
+        if self.busy and self.stage == "Playing" and self.guidance.toggle():
+            self.update_assistance()
+
+    def shortcut(self, action):
+        # Reuse the existing configurable controls only for our foreground match.
+        if not self.hud.pid or self.stage != "Playing" or not game_area(self.hud.pid):
+            return
+        if action == "toggle":
+            self.toggle_pause()
+        elif (
+            action == "reset"
+            and self.overlay.isChecked()
+            and self.training
+            and self.training.holding
+        ):
+            self.skip_step()
 
     def focus_game(self):
         if self.busy and self.stage == "Playing" and not show_game(self.hud.pid):
@@ -1295,6 +1454,7 @@ class Practice(QWidget):
         self.replay.panel.human_title.setText("Your overlay" if enabled else "You")
         self.custom.human_label.setText("Your overlay" if enabled else "You")
         if self.busy and not enabled:
+            self.guidance.release()
             self.hud.hide()
 
     def retry(self):
@@ -1360,6 +1520,9 @@ class Practice(QWidget):
             return
         self.refresh_keys()
         self.hud.reset()
+        self.controls.hide()
+        self.show_comparison(True)
+        self.progress.show_attempt(self.training, review=True)
         if self.error:
             self.problem_notice(self.error, check=True)
             if self.adaptive:
@@ -1387,7 +1550,10 @@ class Practice(QWidget):
         if not self.error and self.stage == "Playing" and self.hud.sample:
             note = "In game" if self.hud.sample.loop else "Countdown"
             if t - self.hud.received > 1:
+                self.guidance.release()
                 note = "Waiting for SC2"
+            elif self.guidance.paused:
+                note = "Paused"
             elif self.hud.sample.loop and t - self.hud.anchor > 0.6:
                 note = "Clock stopped"
             self.status.setText(f"Attempt {self.attempt}   ·   {note}")

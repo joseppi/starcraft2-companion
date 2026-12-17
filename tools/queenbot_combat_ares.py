@@ -247,7 +247,10 @@ class ReplayCombat:
         group = [u for u in self.ai.units if u.tag in wave.tags]
         before = wave.phase
         if wave.phase != "return":
-            wave.advance(loop, group, not wave.raid and self.outmatched(group, enemies))
+            recorded = getattr(self.ai, "director", None) and wave.dispatch
+            wave.advance(
+                loop, group, not recorded and not wave.raid and self.outmatched(group, enemies)
+            )
         if wave.phase == "rally":
             for unit in group:
                 self.order(unit, "move", self.rally())
@@ -331,6 +334,6 @@ class ReplayCombat:
             return
         self.next_update = loop + 6
         enemies = [e for e in chain(self.ai.enemy_units, self.ai.enemy_structures) if visible(e)]
-        if end is None or loop - end < WINDOW:
+        if not getattr(self.ai, "director", None) and (end is None or loop - end < WINDOW):
             self.guard(loop, enemies)
         await self.attack(loop, enemies)

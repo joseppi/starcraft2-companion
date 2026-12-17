@@ -1,18 +1,23 @@
 """Shared in-game strip. Ordinary matches supply a clock, Play adds observed starts."""
 
 from dataclasses import dataclass, field
+from math import ceil
 
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 
 from .model import loop_tenths
+from .planning.spec import LOOPS
 
 READY = "#63ee99"
+NEXT = "#79c6ff"
 LATER = "#91afc8"
 DONE = "#80b9e6"
 LATE = "#ffca77"
 LEAD = 5
+PRACTICE_LEAD = 3
 NOW_SECONDS = 1.0
+ACTIVE_COLORS = {"next": NEXT, "ready": READY, "now": LATE}
 
 
 @dataclass
@@ -21,35 +26,89 @@ class CueHighlights:
     tracked: dict[int, int] = field(default_factory=dict)
     observed: dict[int, int | None] = field(default_factory=dict)
     sample_loop: int = 0
+    # None means clock-only play. An empty set means no cue can be funded.
+    affordable: set[int] | None = None
+    missing_minerals: dict[int, int] = field(default_factory=dict)
+    # Practice may hold or rebase the strip. The raw clock still scores starts.
+    adjusted: int | None = None
+    offset: int = 0
+    focus: object | None = None
+    challenge: bool = False
+    pending: set[int] = field(default_factory=set)
+    skipped: set[int] = field(default_factory=set)
+    blocked: dict[int, str] = field(default_factory=dict)
+
+    @property
+    def coached(self):
+        return self.adjusted is not None or self.challenge
+
+    @property
+    def presentation_loop(self):
+        return self.adjusted if self.adjusted is not None else self.sample_loop
+
+    def remaining(self, cue, now):
+        # Play's icons may still be moving between two observations. Only the
+        # confirmed loop can start a countdown, release a cue or signal NOW.
+        if self.affordable is None:
+            return cue.at - now
+        return (round(cue.at * LOOPS) - self.presentation_loop) / LOOPS
 
     def done(self, cue, now):
         # A first sighting of an already complete structure resolves the cue
         # but provides no start time from which to calculate a delay.
         key = id(cue)
+        if self.coached:
+            return not self.challenge and key in self.observed
         if key in self.observed:
             return True
-        return key not in self.tracked and now >= cue.at
+        return key not in self.tracked and self.remaining(cue, now) <= 0
 
     def state(self, cue, now, focus):
+        if self.challenge or id(cue) in self.skipped:
+            return "later"
+        if id(cue) in self.pending:
+            return "ordered"
+        funded = self.affordable is None or id(cue) in self.affordable
+        remaining = self.remaining(cue, now)
         if self.done(cue, now):
             # The next step can be highlighted immediately in clock-only matches.
             # Leave a brief start signal on the scheduled icon as it passes.
             if (
-                id(cue) not in self.tracked
+                funded
+                and id(cue) not in self.tracked
                 and id(cue) not in self.observed
-                and 0 <= now - cue.at < NOW_SECONDS
+                and -NOW_SECONDS < remaining <= 0
             ):
                 return "now"
             return "done"
-        if cue is focus and now >= cue.at - LEAD:
-            return "now" if now >= cue.at else "ready"
-        return "later"
+        lead = PRACTICE_LEAD if self.affordable is not None else LEAD
+        if cue is not focus or remaining > lead:
+            return "later"
+        if not funded:
+            return "next"
+        return "now" if remaining <= 0 else "ready"
+
+    def badge(self, cue, state, now):
+        if state == "ordered":
+            return "ORDERED"
+        if state not in ACTIVE_COLORS:
+            return ""
+        if self.affordable is None or state == "now":
+            return state.upper()
+        remaining = self.remaining(cue, now)
+        countdown = f"IN {ceil(remaining)}s" if remaining > 0 else ""
+        missing = self.missing_minerals.get(id(cue))
+        if missing:
+            return f"{countdown} · NEED {missing} M" if countdown else f"NEED {missing} M"
+        if id(cue) in self.blocked:
+            return countdown or self.blocked[id(cue)]
+        return countdown or "NEXT"
 
     def delay(self, cue, focus):
         key = id(cue)
-        if key not in self.tracked:
+        if self.challenge or key not in self.tracked:
             return None
-        when = self.observed.get(key, self.sample_loop if cue is focus else None)
+        when = self.observed.get(key, self.sample_loop - self.offset if cue is focus else None)
         if when is not None:
             # Use a confirmed sample, never the interpolated rendering clock.
             tenths = loop_tenths(when - self.tracked[key])
@@ -66,24 +125,24 @@ def draw_cursor(painter, x, height):
 def draw_icon(painter, rect, image, state, focused):
     painter.save()
     painter.setRenderHint(QPainter.Antialiasing)
-    active = state in ("ready", "now")
+    active = state in ACTIVE_COLORS
     if focused or active:
         edge = QRectF(rect).adjusted(-2, -2, 2, 2)
-        color = QColor({"ready": READY, "now": LATE}.get(state, LATER))
+        color = QColor(ACTIVE_COLORS.get(state, LATER))
         if active:
             glow = QColor(color)
             glow.setAlpha(50)
             painter.setBrush(Qt.NoBrush)
             painter.setPen(QPen(glow, 5))
             painter.drawRoundedRect(edge, 8, 8)
-        shade = {"ready": "#0b3325", "now": "#452b0f"}.get(state, "#112232")
+        shade = {"ready": "#0b3325", "now": "#452b0f", "next": "#0b2b48"}.get(state, "#112232")
         background = QColor(shade)
         background.setAlpha(220 if active else 176)
         painter.setBrush(background)
         painter.setPen(QPen(color, 2 if active else 1))
         painter.drawRoundedRect(edge, 7, 7)
-    opacity = {"ready": 1.0, "now": 1.0, "later": 0.80 if focused else 0.60, "done": 0.48}
-    painter.setOpacity(opacity[state])
+    opacity = {"later": 0.80 if focused else 0.60, "done": 0.48, "ordered": 0.75}
+    painter.setOpacity(1.0 if active else opacity[state])
     painter.drawImage(rect, image)
     if state == "done":
         painter.setOpacity(1)
@@ -110,9 +169,9 @@ def cue_badges(sprites, highlights, focus, now, width, lane_height, measure):
     for cue, rect, _ in sprites:
         state = highlights.state(cue, now, focus)
         delay = highlights.delay(cue, focus)
-        text = delay or {"now": "NOW", "ready": "READY"}.get(state)
-        if delay and state == "now":
-            text = f"NOW  {delay}"
+        text = highlights.badge(cue, state, now)
+        if delay:
+            text = f"{text}  {delay}" if text else delay
         if not text:
             continue
         size = measure(text) + 10
@@ -137,7 +196,7 @@ def draw_badges(painter, sprites, highlights, focus, now, width, lane_height):
         sprites, highlights, focus, now, width, lane_height, measure
     ):
         ink = QColor("#08131f")
-        color = QColor(READY if state == "ready" else LATE)
+        color = QColor(NEXT if state == "ordered" else ACTIVE_COLORS.get(state, LATE))
         filled = state != "done"
         painter.setPen(QPen(color, 0.8))
         painter.setBrush(color if filled else ink)
