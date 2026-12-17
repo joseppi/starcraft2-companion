@@ -8,15 +8,18 @@ from unittest.mock import Mock
 
 import pytest
 from PySide6.QtCore import QRect, Qt, QTime
+from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QToolTip
 
 from companion.browsing.openings import Card, Recording, Step
 from companion.browsing.store import BrowseStore
+from companion.map_preview import Preview as MapPreview
 from companion.opponents.sources import ShorterOpening
 from companion.opponents.tickets import Ticket
 from companion.opponents.tracker import FPS
 from companion.play import hud, map_mode, replay_match, screen
+from companion.play.map_routes import Leg, Routes
 from companion.play.roster import (
     LocalGame,
     MissingReplay,
@@ -299,6 +302,37 @@ def click_replay(page):
     view = page.replay.list.list
     rect = view.visualRect(view.rows.index(0))
     QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=rect.center())
+
+
+def test_custom_map_guide_tracks_side_switch_and_clears_on_failure(app, play, monkeypatch):
+    image = QImage(128, 128, QImage.Format_RGB32)
+    image.fill(Qt.black)
+    info = MapPreview(image, 128, 128, 2, 0, "100")
+    leg = (Leg(100, ((10.5, 10.5), (110.5, 10.5))),)
+    routes = Routes((0, 0, 128, 128), leg, leg, leg, leg)
+    custom = Mock(return_value=(info, routes))
+    monkeypatch.setattr(play.map_reader, "read", custom)
+    monkeypatch.setattr(screen, "render", lambda _: info)
+    click_replay(play)
+    finished(app, play)
+    assert play.panel.terrain.guide is None
+    custom.assert_not_called()
+    play.replay.customize.click()
+    finished(app, play)
+    guide = play.panel.terrain.guide
+    assert guide.isVisible() and play.ready and "Marine" in guide.toolTip()
+    before = replace(play.state.match)
+    play.panel.expansions.click()
+    assert "SCV" in guide.note and play.state.match == before
+    play.custom.swap.click()
+    finished(app, play)
+    assert "Drone" in guide.note and play.ready
+    custom.side_effect = ValueError("No map thumbnail")
+    play.refresh_map()
+    finished(app, play)
+    assert play.panel.size_note.text() == "No preview"
+    assert not guide.isVisible() and not play.panel.terrain.toolTip()
+    assert play.ready and play.start_button.isEnabled()
 
 
 def test_saved_replay_roles_tooltip_customize_and_independent_setup(

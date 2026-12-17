@@ -127,6 +127,11 @@ def terrain(info, minimap, objects):
 
 
 def render(data):
+    return load(data)[0]
+
+
+def load(data):
+    """Return the preview and its validated archive for optional terrain analysis."""
     from sc2reader.objects import MapInfo
 
     if not data.startswith(b"MPQ\x1a") or len(data) > map_depot.MAX_MAP:
@@ -138,7 +143,7 @@ def render(data):
     objects = mpq.read_file("Objects")
     if not info or not objects or len(objects) > 12 * 1024 * 1024:
         raise ValueError("Missing melee map data")
-    return terrain(MapInfo(info), mpq.read_file("Minimap.tga") or b"", objects)
+    return terrain(MapInfo(info), mpq.read_file("Minimap.tga") or b"", objects), mpq
 
 
 def cached_preview(path):

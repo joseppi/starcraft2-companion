@@ -32,6 +32,7 @@ from .client import SUPPORTED_BUILD, MatchSpec, documents, ensure_idle, locate, 
 from .hud import PracticeHud, show_game
 from .importer import ImportOpponent
 from .jobs import Latest
+from .map_routes import MapReader
 from .roster import Catalog, Originals, ReadOnlyTickets, Roster
 from .runner import Worker
 from .session import Opening, PlaySession, Replay
@@ -96,6 +97,7 @@ class Practice(QWidget):
         self.prepare_job = Latest(self)
         self.library_job = Latest(self)
         self.preview_job = Latest(self)
+        self.map_reader = MapReader()
         self.shorter = None
         self.missing = None
         self.art = None
@@ -401,6 +403,9 @@ class Practice(QWidget):
         if self.host.pack.folder and self.host.native and browser.installed is None:
             browser.load_icons()
         self.art = PlayArt(self.host.pack, browser.installed, paint_icon=shared.paint_icon)
+        guide = self.custom.panel.terrain.guide
+        guide.art = self.art
+        guide.update()
         if self._selected:
             self.load_icons()
         self.bind_lists()
@@ -765,6 +770,11 @@ class Practice(QWidget):
         self.clear()
         self.show_results(False)
         self.panel.terrain.image = None
+        if self.panel.terrain.guide:
+            self.panel.terrain.guide.clear()
+        self.panel.terrain.setToolTip("")
+        self.panel.terrain.setAccessibleDescription("")
+        self.panel.size_note.setToolTip("")
         self.panel.terrain.update()
         self.panel.size_note.clear()
         self.panel.compatibility.clear()
@@ -1031,17 +1041,29 @@ class Practice(QWidget):
                 self.problem_notice(self.message.text())
 
     def preview(self, data):
-        self.preview_job.start(partial(render, data), self.preview_ready)
+        reader = render if self.state.from_replay else self.map_reader.read
+        self.preview_job.start(partial(reader, data), self.preview_ready)
 
     def preview_ready(self, info, error):
         if error:
             self.panel.size_note.setText("No preview")
             return
+        if not self.state.from_replay:
+            info, routes = info
         self.panel.terrain.image = info.image
         self.panel.terrain.update()
         size = f"{info.width} × {info.height}"
-        self.panel.size_note.setText(size)
-        self.panel.terrain.setToolTip(f"{size}  ·  {info.spawns} starting positions")
+        detail = f"{size}  ·  {info.spawns} starting positions"
+        if self.state.from_replay:
+            self.panel.size_note.setText(size)
+            self.panel.terrain.setToolTip(detail)
+        else:
+            towers = "1 watchtower" if info.towers == 1 else f"{info.towers} watchtowers"
+            facts = f"{info.size}  ·  {size}  ·  {info.spawns} starts  ·  {towers}"
+            self.panel.size_note.setText(facts)
+            self.panel.size_note.setToolTip(facts)
+            self.panel.terrain.setAccessibleDescription(f"{detail}  ·  {towers}")
+            self.panel.terrain.guide.bind(info, routes, self.state.match.human, self.art)
         if self.attempt or self.busy:
             self.coach_terrain.image = info.image
             self.coach_terrain.update()

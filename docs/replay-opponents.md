@@ -11,6 +11,16 @@ Close SC2 and open **Play**. Both ways to set up a match leave your saved openin
 
 The opponent’s **Opening** time defaults to its marked endpoint or 5:00. It can go up to 7:30 or the end of a shorter replay. **By** times on tickets describe cumulative production at that timestamp. They can differ from the bot duration and include units later lost or morphed. Hover over the ticket for details. Raid and push times mark recorded move orders. First contact depends on travel and resistance.
 
+### Read the Custom Match map
+
+**Main to main** compares the gold walking route with a direct flight in dashed blue. Change **Your opening** to compare units from its benchmark. If a ground or flying unit is missing, the preview uses an example for your race. Hover over the map for the examples and estimated arrivals if your units left at the benchmark time. On four-start maps, the times span all six pairs and the lines show the pair with the shortest walk.
+
+**Expansions** marks a candidate natural (2) and third (3) at each start. The two rows estimate worker travel from the main to the natural and from there to the third. Short and long refer to the outer thirds of the nine maps in the 5.0.17 ladder pool, using the median distance per map.
+
+These are estimates from starting terrain and base movement speeds. Loading a drop, boosts, upgrades, creep, traffic and cleared rocks can change the timing. A missing route estimate never blocks practice.
+
+### Start practice
+
 Check the preview and choose **Start practice**. Alt+Tab back to Play to compare observed starts with your opening. **Restart match** creates two fresh clients. **End practice** closes the match. **Last match** shows the last attempt while its selections are still active.
 
 After both clients close, the footer shows how many opponent production steps finished. If it switched to regular play, the footer shows when. A match stopped early shows the latest count and observation time. No opponent progress is displayed during play. This count cannot promote an experimental ticket.

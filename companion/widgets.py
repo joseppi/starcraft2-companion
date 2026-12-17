@@ -86,6 +86,12 @@ QToolTip {color:#ffffff;background:#213249;padding:4px;}
 """
 
 
+def art_scale(widget):
+    """Scale artwork in roomy windows. Qt already handles monitor DPI."""
+    window = widget.window()
+    return max(1.0, min(2.0, round(min(window.width() / 1600, window.height() / 960) * 20) / 20))
+
+
 def desktop_style(percent):
     if percent == 100:
         return STYLE

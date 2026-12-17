@@ -23,6 +23,7 @@ from companion.widgets import box, button, card, combo, label, row, set_badge
 from . import shared
 from .choices import Slot, Tray, tooltip
 from .client import LEVELS, RACES, MatchSpec
+from .map_guide import RouteSummary
 from .map_mode import MapMode
 from .ticket_art import ACCENT, COLORS, ArmyStrip, by_time, map_name, replay_time, symbol
 
@@ -140,10 +141,21 @@ class Duration(QWidget):
             )
 
 
+class MapFacts(OpeningTitle):
+    """Keep the map dimensions ahead of optional landmarks in narrow panels."""
+
+    def fitted(self):
+        body = self.text()
+        while "  ·  " in body and self.fontMetrics().horizontalAdvance(body) > self.width():
+            body = body.rsplit("  ·  ", 1)[0]
+        return self.font(), body
+
+
 class Terrain(QWidget):
     def __init__(self):
         super().__init__()
         self.image = None
+        self.guide = None
         self.setMinimumSize(85, 65)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setStyleSheet("background:transparent;")
@@ -157,6 +169,8 @@ class Terrain(QWidget):
                 rect.setSize(size)
                 rect.moveCenter(self.rect().center())
                 painter.drawImage(rect, self.image)
+                if self.guide:
+                    self.guide.paint_routes(painter, rect)
 
 
 class LaunchPanel(QFrame):
@@ -167,7 +181,7 @@ class LaunchPanel(QFrame):
         self.start.setIcon(symbol("play", "#102729"))
         self.start.setMinimumHeight(40)
         self.terrain = Terrain()
-        self.size_note = label("", "hint")
+        self.size_note = label("", "hint") if replay else MapFacts("hint")
         self.compatibility = label("", "good")
         self.compatibility.setStyleSheet("font:600 13px 'Segoe UI';color:#97e7d8;")
         self.compatibility.setAlignment(Qt.AlignCenter)
@@ -213,10 +227,30 @@ class LaunchPanel(QFrame):
             body.addWidget(self.mode)
             body.addWidget(self.fixed)
             body.addWidget(self.terrain, 1)
-            body.addLayout(row(self.size_note, None, self.random, gap=2))
+            facts = row(self.size_note, self.random, gap=2)
+            facts.setStretch(0, 1)
+            body.addLayout(facts)
+            self.main_route = button("Main to main")
+            self.expansions = button("Expansions")
+            controls = segmented(self.main_route, self.expansions, compact=True)
+            self.main_route.setChecked(True)
+            self.terrain.guide = RouteSummary(
+                self.terrain, controls, self.main_route, self.expansions
+            )
+            body.addWidget(controls)
+            body.addWidget(self.terrain.guide)
             body.addWidget(self.compatibility)
             body.addWidget(self.start)
             self.mode.hide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.terrain.guide:
+            self.terrain.guide.fit()
+            compact = self.height() < 560
+            self.layout().setSpacing(4 if compact else 9)
+            margin = 8 if compact else 13
+            self.layout().setContentsMargins(margin, margin, margin, margin)
 
     def set_status(self, status, note=""):
         self.verification.setText(status)
