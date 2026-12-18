@@ -14,7 +14,7 @@ Indexed **237** source modules across `companion/` and `tools/` (mapped against 
 | [`companion/browsing/engagements/`](#companionbrowsingengagements) | 7 | 2326 |
 | [`companion/opponents/`](#companionopponents) | 22 | 5196 |
 | [`companion/planning/`](#companionplanning) | 21 | 5082 |
-| [`companion/play/`](#companionplay) | 37 | 10652 |
+| [`companion/play/`](#companionplay) | 37 | 10658 |
 | [`tools/`](#tools) | 21 | 4868 |
 | [`tools/replay_bots/`](#toolsreplay_bots) | 32 | 11837 |
 
@@ -218,7 +218,7 @@ Indexed **237** source modules across `companion/` and `tools/` (mapped against 
 | `replay_viewer.py` | 185 | Play one original recording in a fresh, offline SC2 spectator client. | `ReplayViewer`, `unsupported`, `replay_map`, `prepare`, `play` | `test_replay_viewer.py` |
 | `roster.py` | 471 | Read the shared index and original replay sources without changing Library state. | `Catalog`, `Roster`, `ReadOnlyTickets`, `LocalGame`, `Preparation` +4 | `test_card_readiness.py`, `test_engagement_tickets.py`, `test_game5_practice.py` +6 |
 | `runner.py` | 135 | All game I/O lives in one worker. The UI sends control requests without accessing SC2. | `Worker` | `test_opponent_play.py`, `test_play.py`, `test_play_pacing.py` +1 |
-| `screen.py` | 1901 | Play a private match without changing Library, Discover or Game Plan selections. | `Practice`, `opening_summary` | `test_opponent_play.py`, `test_play.py`, `test_play_session.py` +1 |
+| `screen.py` | 1907 | Play a private match without changing Library, Discover or Game Plan selections. | `Practice`, `opening_summary` | `test_opponent_play.py`, `test_play.py`, `test_play_session.py` +1 |
 | `session.py` | 262 | Play selections are local to the window. No Library or Game Plan writes. | `Opening`, `Replay`, `Match`, `PlaySession`, `opening_seconds` +1 | `test_browsing.py`, `test_card_readiness.py`, `test_engagement_tickets.py` +6 |
 | `setup.py` | 575 | The two setup layouts. Both report choices to the same practice controller. | `BotInfo`, `Duration`, `MapFacts`, `Terrain`, `LaunchPanel` +8 | `test_bot_runtime.py`, `test_map_activation.py`, `test_map_drawing.py` +1 |
 | `shared.py` | 72 | Read-only boundary between practice sessions and the shared ticket browser. | `indexed`, `listing`, `preview`, `original` | `test_play_session.py` |

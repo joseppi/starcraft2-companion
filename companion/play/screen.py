@@ -174,6 +174,12 @@ class Practice(QWidget):
         self.download_runtime = button(
             "Download Experimental Bot Runtime", self.download_bot_runtime, "primary"
         )
+        self.download_runtime.setStyleSheet(
+            "QPushButton {background:#66e3c9; color:#09201e; border:1px solid #66e3c9;"
+            " font-weight:600; padding:6px 12px;}"
+            "QPushButton:hover {background:#94f3dc;}"
+            "QPushButton:disabled {background:#1b2532; color:#70839a; border-color:#263447;}"
+        )
         self.bot_downloader = bot_runtime.BotRuntimeDownloader(self, self.host.service.folder)
         self.bot_downloader.changed.connect(self._bot_runtime_changed)
         self.bot_downloader.finished.connect(self._bot_runtime_finished)
