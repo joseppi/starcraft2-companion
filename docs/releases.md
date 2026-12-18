@@ -61,6 +61,8 @@ The owner of `joseppi/starcraft2-companion` completes these steps once before pu
 
 ## Publish from main
 
+First, promote verified `develop` into `main`: merge (or fast-forward) `develop` into `main`, push `origin main`, and wait for [Windows CI](../.github/workflows/windows.yml) to pass on that exact commit.
+
 After the first reviewed commit has been pushed, preview the checks. Only include the two review switches once you have completed [both reviews](#release-checklist).
 
 ```powershell

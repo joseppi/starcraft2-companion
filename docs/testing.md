@@ -1,12 +1,12 @@
 # Testing on Windows
 
-Work directly on `main`. During development, run focused pytest cases alongside manual checks, lint and formatting. For example, use `uv run --locked pytest -q tests/test_producers.py` for production tracking. Run the full suite before an authorized push to `main` or when explicitly requested.
+Work directly on `develop`. During development, run focused pytest cases alongside manual checks, lint and formatting. For example, use `uv run --locked pytest -q tests/test_producers.py` for production tracking. Promote `develop` to `main` when ready to trigger Windows CI, and run the full local suite before an authorized merge/push to `main` or when explicitly requested.
 
 For routine UI review, show Josep one screenshot or short clip with local SC2 icons. Use the saved opening when possible. See [replay and visual references](references.md) for selecting a single game and for optional wider checks.
 
 Use the [first-session playtest](playtest.md) to observe a new player and record where the Getting Started checklist needs work.
 
-[Windows CI](../.github/workflows/windows.yml) runs Ruff and pytest on every push to `main`, including direct commits. The commands below cover the local checks and the separate packaging checks for releases.
+[Windows CI](../.github/workflows/windows.yml) runs Ruff and pytest on every push to `main` (not `develop`), including direct commits and merges from `develop`. The commands below cover the local checks and the separate packaging checks for releases.
 
 Use Windows x64, Python 3.12 and [uv](https://docs.astral.sh/uv/). Run these commands in PowerShell at the repository root. Quit any local build first.
 

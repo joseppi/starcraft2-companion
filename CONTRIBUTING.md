@@ -1,6 +1,6 @@
 # Contributing to SC2 Companion
 
-Work directly on `main` in the primary checkout. Check the current branch and working tree before editing, and keep unrelated changes out of your commit. See the [project workflow](AGENTS.md). Replace the example profile name below with a unique name for your task.
+Work directly on `develop` in the primary checkout. Check the current branch and working tree before editing, and keep unrelated changes out of your commit. See the [project workflow](AGENTS.md). Replace the example profile name below with a unique name for your task.
 
 Use Windows x64, Python 3.12 and [uv](https://docs.astral.sh/uv/). Start with an isolated profile so experiments cannot change your regular builds.
 
@@ -22,4 +22,4 @@ uv run --locked python launch.pyw
 
 Before sharing changes, review `git status --short --untracked-files=all` and the staged diff locally. Keep credentials in the OS credential store or environment. [Git ignores untracked paths](https://git-scm.com/docs/gitignore), so it cannot detect secrets pasted into source or protect a file already tracked. With [Gitleaks](https://github.com/gitleaks/gitleaks) installed, use `gitleaks git --staged --redact` before committing. Revoke any credential that has already been exposed.
 
-Run focused pytest cases, lint and manual checks for changed behavior during development. Run the full suite before an authorized push to `main` and report what you checked. [Windows CI](docs/testing.md) runs on every push to `main`. Maintainers handle [tagged releases](docs/releases.md) separately.
+Run focused pytest cases, lint and manual checks for changed behavior during development on `develop`. Daily commits on `develop` do not trigger Windows CI; promote `develop` into `main` when ready for full CI verification. Run the full local suite before an authorized merge/push to `main` and report what you checked. [Windows CI](docs/testing.md) runs on every push to `main`. Maintainers handle [tagged releases](docs/releases.md) separately.
