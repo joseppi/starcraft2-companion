@@ -15,18 +15,18 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from companion.browsing.engagements.presentation import PRACTICE_FILTERS, STYLES
 from companion.browsing.library import summary as card_summary
 from companion.browsing.openings import matches_players, search_terms, versus
 from companion.maps_ui import MIME
 from companion.model import stamp
-from companion.planning.catalog import TAGS
 from companion.replay_store import PAGE_SIZE
 from companion.sidebar import OpeningTitle
-from companion.widgets import box, button, combo, label, row, set_badge
+from companion.widgets import Toggle, art_scale, box, button, combo, label, row, set_badge
 
 from . import shared
 from .session import Replay
-from .ticket_art import COLORS, ArmyStrip, compact, panel, replay_ticket, symbol
+from .ticket_art import COLORS, ArmyStrip, by_time, compact, panel, replay_ticket, symbol
 
 OPPONENT_MIME = "application/x-sc2companion-opponent-id"
 CYCLONE_NOTE = "Cyclones now need a Tech Lab. The bot may add a Factory and run late."
@@ -81,15 +81,16 @@ def timing_warning(ticket):
     return f"{previous}  ·  {warning}  ·  {trial_marker(trial)}"
 
 
-def describe(ticket):
-    army = ", ".join(f"{n} × {name}" for name, n in ticket.army) or "No army units yet"
+def describe(ticket, point=None):
+    counts = point.counts if point else ticket.army
+    army = ", ".join(f"{n} × {name}" for name, n in counts) or "No army units yet"
     details = f"{ticket.player} vs {ticket.opponent}  ·  {ticket.matchup}  ·  {ticket.arena}"
     status = ticket.status
     if ticket.needs_retest:
         status += " · Needs retest\nEarlier controller"
     if ticket.proof:
         status += f" · {ticket.proof} against {ticket.against}"
-    timing = f"Production through {stamp(ticket.duration)}"
+    timing = point.caption if point else f"Production through {stamp(ticket.duration)}"
     if ticket.checkpoint:
         title, at = ticket.checkpoint
         timing += f"  ·  {title} at {stamp(at)} in the replay"
@@ -101,7 +102,9 @@ def describe(ticket):
                 details,
                 army,
                 timing,
-                "Counts include later losses and morphs. The first attack may use fewer units.",
+                point.hint
+                if point
+                else "Counts include later losses and morphs. The first attack may use fewer units.",
                 status,
                 trial_summary(ticket.trial),
                 note,
@@ -136,12 +139,19 @@ def summary(ticket):
 
 def tooltip(side, adaptive=False):
     if side.ticket:
-        return describe(adaptive_card(side.ticket) if adaptive else side.ticket)
+        return describe(adaptive_card(side.ticket) if adaptive else side.ticket, side.point)
     if side.card:
         return card_summary(side.card)
     if side.preset:
         return "Dark’s original QueenBot preset requires King Sejong Station LE."
-    return "\n".join(filter(None, [side.build.name, side.arena, side.tag]))
+    if side.point:
+        return "\n".join(
+            filter(
+                None, [side.build.name, side.arena, side.tag, side.point.details, side.point.hint]
+            )
+        )
+    units = ", ".join(f"{n} × {name}" for name, n in side.army)
+    return "\n".join(filter(None, [side.build.name, side.arena, side.tag, by_time(side), units]))
 
 
 class TicketRows(QAbstractListModel):
@@ -194,7 +204,9 @@ class TicketCard(QStyledItemDelegate):
         if self.browser:
             entry = self.view.entries.get(index.data(Qt.UserRole))
             if self.view.replays or (entry and entry.card):
-                return self.browser.sizeHint(option, index)
+                return self.browser.sizeHint(
+                    option, index, None if self.view.replays else entry.card
+                )
         return QSize(1, self.view.item_height)
 
     def paint(self, painter, option, index):
@@ -312,10 +324,9 @@ class Slot(QFrame):
         self.setMinimumWidth(140)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         content = box(self, 12, 3)
-        self.player = label("", "head")
-        self.player.setStyleSheet("font:600 21px 'Segoe UI';")
+        self.player = label("", "title")
         self.player.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
-        self.badge = label()
+        self.badge = label("", "hint")
         self.tag = label()
         self.clear_button = button("×", self.cleared.emit, "flat", f"Clear {heading.lower()}")
         self.clear_button.setFixedSize(24, 24)
@@ -359,14 +370,17 @@ class Slot(QFrame):
         else:
             self.player.setText(side.player)
             self.badge.setText(side.race)
-            self.badge.setStyleSheet(f"color:{COLORS[side.race][2]};font:600 12px 'Segoe UI';")
-            set_badge(self.tag, side.tag)
+            self.badge.setStyleSheet(f"color:{COLORS[side.race][2]};font-weight:600;")
+            if side.card:
+                set_badge(self.tag, side.card.badge, styles=STYLES)
+            else:
+                set_badge(self.tag, side.tag)
             self.title.setText(side.title)
             if side.card:
                 text = ""
             self.summary.setText(text)
             self.summary.setVisible(bool(text))
-            self.summary.setStyleSheet("font-size:12px;color:#e6edf7;")
+            self.summary.setStyleSheet("color:#e6edf7;")
             self.army.bind(side, art)
             self.setToolTip(note or tooltip(side))
         self.setAccessibleName(self.heading + (" · " + side.player if side else ""))
@@ -375,7 +389,14 @@ class Slot(QFrame):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.player.setMaximumWidth(max(50, self.width() - 187))
+        scale = art_scale(self)
+        size = round(24 * scale)
+        if size != self.clear_button.width():
+            self.clear_button.setFixedSize(size, size)
+            self.clear_button.setStyleSheet(
+                f"padding:0; font-size:{round(19 * scale)}px; min-height:0;"
+            )
+        self.player.setMaximumWidth(max(50, self.width() - round(187 * scale)))
 
     def border(self, hover=False):
         line = "dashed" if self.empty or hover else "solid"
@@ -455,13 +476,17 @@ class Tray(QWidget):
             top.setStretch(1, 57)
             layout.addLayout(top)
             self.race = combo(["All races", *COLORS])
-            self.style_filter = combo(["All strategies", *TAGS])
+            self.style_filter = combo(["All strategies", *PRACTICE_FILTERS])
             for box_, name in ((self.race, "race"), (self.style_filter, "strategy")):
                 box_.setAccessibleName(title + " " + name)
                 box_.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
                 box_.setMinimumWidth(75)
                 box_.currentIndexChanged.connect(self.filter)
             layout.addLayout(row(self.race, self.style_filter, gap=7))
+            self.defenses = Toggle("Include defenses")
+            self.defenses.setToolTip("Show openings recorded during a home defense.")
+            self.defenses.toggled.connect(self.filter)
+            layout.addWidget(self.defenses)
         self.source.currentIndexChanged.connect(self.filter)
         self.search.textChanged.connect(self.filter)
         self.list = Choices(OPPONENT_MIME if opponent else MIME, title, games=games)
@@ -499,13 +524,20 @@ class Tray(QWidget):
 
     def resize_list(self):
         scale = min(1.2, max(0.9, getattr(self.window(), "text_percent", 100) / 100))
+        scale = min(1.9, scale * max(1, min(art_scale(self), self.list.width() / 465)))
         height = max(1, self.list.viewport().height())
         # Shared tickets take their height from the browser delegate. Only older
         # practice builds and compiled opponents need a compact fallback row.
         per = max(1, height // round(90 * scale))
         item = round(232 * scale) if self.games else min(round(112 * scale), height // per)
         item = max(round(90 * scale), item)
-        if (item, scale) != (self.list.item_height, self.list.scale):
+        width = self.list.viewport().width()
+        if (item, scale, width) != (
+            self.list.item_height,
+            self.list.scale,
+            getattr(self, "_list_width", 0),
+        ):
+            self._list_width = width
             self.list.item_height, self.list.scale = item, scale
             self.list.doItemsLayout()
 
@@ -515,7 +547,10 @@ class Tray(QWidget):
     def filter(self, *_, reset=True):
         if reset:
             self.page = 0
-        self.list.entries = self.options if self.source.currentIndex() else self.saved
+        browsing = bool(self.source.currentIndex())
+        self.list.entries = self.options if browsing else self.saved
+        if not self.games:
+            self.defenses.setVisible(browsing)
         self.filtered = []
         words = search_terms(self.search.text())
         names = versus(self.search.text())
@@ -524,6 +559,13 @@ class Tray(QWidget):
                 if key == self.list.selected:
                     continue
                 if self.race.currentIndex() and self.race.currentText() != entry.race:
+                    continue
+                if (
+                    browsing
+                    and entry.card
+                    and entry.card.defending
+                    and not self.defenses.isChecked()
+                ):
                     continue
                 if (
                     self.style_filter.currentIndex()

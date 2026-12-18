@@ -8,6 +8,7 @@ from companion.model import ADDONS, loop_tenths, stamp
 from companion.planning.benchmarks import observed
 from companion.planning.reference import GAME5_DROP, GAME5_HASH, ROWS, is_game5
 from companion.planning.spec import LOOPS
+from companion.research import RESEARCH, RESEARCH_NAMES
 
 from . import shared
 
@@ -70,11 +71,9 @@ def coaching_build(side):
             continue
         supply = int(step.supply) if step.supply is not None and step.sample == step.frame else None
         cues.extend(RecordedStart(step.frame / LOOPS, step.name, supply) for _ in range(step.count))
-    if not cues:
-        raise ValueError("No recorded construction starts for this opening.")
-    # This reviewed participant has known order times. A research completion in a
-    # generic recording is never a substitute for the start of the upgrade.
     card = recording.card
+    # The order can be within the selected duration even if its completion isn't.
+    orders = {order.name: order.frame for order in getattr(card, "research", None) or ()}
     game5 = (
         side.origin == card.origin == GAME5_HASH
         and side.pid == card.pid == 1
@@ -83,12 +82,23 @@ def coaching_build(side):
         and not getattr(card, "practice_match", False)
     )
     if game5:
+        # Also support reviewed openings saved before research orders were recorded.
         for loop, _, kind, *_ in ROWS:
             if loop >= side.duration * LOOPS:
                 break
-            if kind in {"Orbital Command", "Stimpack"}:
+            if kind == "Orbital Command":
                 cues.append(RecordedStart(loop / LOOPS, kind, None))
-        cues.sort(key=lambda c: c.at)
+            elif kind in RESEARCH:
+                orders[kind] = loop
+    cues.extend(
+        RecordedStart(loop / LOOPS, name, None)
+        for name, loop in orders.items()
+        if loop < side.duration * LOOPS
+    )
+    if not cues:
+        raise ValueError("No recorded construction or research starts for this opening.")
+    # Give the upgrade the first hint on simultaneous construction and research.
+    cues.sort(key=lambda c: (c.at, c.structure not in RESEARCH_NAMES))
     return SessionBuild(
         side.title,
         side.player,

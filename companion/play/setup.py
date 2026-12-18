@@ -1,10 +1,9 @@
 """The two setup layouts. Both report choices to the same practice controller."""
 
-from dataclasses import replace
-
 from PySide6.QtCore import QRect, QSignalBlocker, Qt, QTime, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QButtonGroup,
     QFrame,
     QPushButton,
@@ -14,14 +13,15 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from companion.artwork import GOLD
+from companion.browsing.engagements.presentation import STYLES
 from companion.map_depot import LADDER
 from companion.map_hover import MapButton
 from companion.model import stamp
 from companion.opponents.tracker import FPS
 from companion.sidebar import OpeningTitle
-from companion.widgets import box, button, card, combo, label, row, set_badge
+from companion.widgets import art_scale, box, button, card, combo, label, row, set_badge
 
-from . import shared
 from .choices import Slot, Tray, tooltip
 from .client import LEVELS, RACES, MatchSpec
 from .map_guide import RouteSummary
@@ -32,7 +32,7 @@ from .ticket_art import ACCENT, COLORS, ArmyStrip, by_time, map_name, replay_tim
 def flat(text, action=None):
     control = button(text, action, "flat")
     control.setStyleSheet("""
-        QPushButton#flat {color:#81e8d5; padding:3px 5px; font-size:13px;}
+        QPushButton#flat {color:#81e8d5; padding:3px 5px;}
         QPushButton#flat:hover, QPushButton#flat:focus {background:#203c46; border-color:#417d80;}
         QPushButton#flat:disabled {color:#70839a;}
     """)
@@ -49,7 +49,7 @@ def segmented(*buttons, compact=False):
         QPushButton:checked {background:#1b403f;border-color:#427f7c;color:#8ff6df;}
         QPushButton:hover,QPushButton:focus {border-color:#75cecb;}
     """
-        + ("QPushButton {font:600 12px 'Segoe UI';padding:3px 6px;}" if compact else "")
+        + ("QPushButton {padding:3px 6px;}" if compact else "")
     )
     group = QButtonGroup(frame)
     layout = box(frame, 4, 2, h=True)
@@ -111,10 +111,11 @@ class Duration(QWidget):
         self.end.setDisplayFormat("m:ss")
         self.end.setAccessibleName("Companion Bot opening duration")
         self.end.setToolTip("Change how long Companion Bot follows this opening.")
-        self.end.setFixedWidth(64)
+        self.end.setMinimumWidth(64)
+        self.end.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.end.setAlignment(Qt.AlignCenter)
         self.end.setStyleSheet("""
-            QTimeEdit {font:600 13px 'Segoe UI'; color:#e7fbff; background:#192536;
+            QTimeEdit {font-weight:600; color:#e7fbff; background:#192536;
               border-radius:6px; border:1px solid #3c526a; padding:4px;}
             QTimeEdit:focus {border-color:#69e3cb;}
             QTimeEdit::up-button,QTimeEdit::down-button {width:0;border:none;margin:0;}
@@ -193,14 +194,21 @@ class LaunchPanel(QFrame):
         self.start = button("Start practice", style="primary")
         self.start.setIcon(symbol("play", "#102729"))
         self.start.setMinimumHeight(40)
+        self.watch = button("Watch bots")
+        self.watch.setIcon(symbol("watch"))
+        self.watch.setMinimumHeight(40)
+        self.watch.setEnabled(False)
+        self.actions = row(self.start, self.watch, gap=7)
+        for i, control in enumerate((self.start, self.watch)):
+            control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            self.actions.setStretch(i, 1)
         self.terrain = Terrain()
         self.size_note = label("", "hint") if replay else MapFacts("hint")
         self.compatibility = label("", "good")
-        self.compatibility.setStyleSheet("font:600 13px 'Segoe UI';color:#97e7d8;")
+        self.compatibility.setStyleSheet("font-weight:600;color:#97e7d8;")
         self.compatibility.setAlignment(Qt.AlignCenter)
         self.duration = Duration()
         self.verification = label()
-        self.verification.setStyleSheet("font:600 12px 'Segoe UI';color:#ffcb84;")
         if replay:
             layout = box(self, 12, 16, h=True)
             layout.addWidget(self.terrain, 35)
@@ -215,14 +223,13 @@ class LaunchPanel(QFrame):
             self.bot = label()
             self.info = BotInfo()
             self.info.setStyleSheet(
-                "text-align:left;background:transparent;border:0;padding:0;"
-                "font-size:13px;color:#c4d7ed;"
+                "text-align:left;background:transparent;border:0;padding:0;color:#c4d7ed;"
             )
             self.info.clicked.connect(self.info.explain)
             details.addLayout(row(self.human_title, None, self.human, gap=3))
             details.addLayout(row(self.info, None, self.bot, gap=3))
             details.addLayout(row(self.verification, None, self.duration, gap=4))
-            details.addWidget(self.start)
+            details.addLayout(self.actions)
             layout.addLayout(details, 65)
         else:
             body = box(self, 13, 9)
@@ -253,7 +260,7 @@ class LaunchPanel(QFrame):
             body.addWidget(controls)
             body.addWidget(self.terrain.guide)
             body.addWidget(self.compatibility)
-            body.addWidget(self.start)
+            body.addLayout(self.actions)
             self.mode.hide()
 
     def resizeEvent(self, event):
@@ -264,12 +271,15 @@ class LaunchPanel(QFrame):
             self.layout().setSpacing(4 if compact else 9)
             margin = 8 if compact else 13
             self.layout().setContentsMargins(margin, margin, margin, margin)
+        needed = max(self.start.sizeHint().width(), self.watch.sizeHint().width())
+        vertical = self.actions.geometry().width() < 2 * needed + self.actions.spacing()
+        self.actions.setDirection(QBoxLayout.TopToBottom if vertical else QBoxLayout.LeftToRight)
 
     def set_status(self, status, note=""):
         self.verification.setText(status)
         self.verification.setToolTip(note)
         color = "#ffcb84" if status == "Experimental" else ACCENT
-        self.verification.setStyleSheet(f"font:600 12px 'Segoe UI'; color:{color};")
+        self.verification.setStyleSheet(f"font-weight:600; color:{color};")
 
 
 class CustomPane(QWidget):
@@ -351,9 +361,15 @@ class CustomPane(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        height = min(150, max(127, round(self.height() * 0.215)))
+        height = min(round(170 * art_scale(self)), max(127, round(self.height() * 0.215)))
         for slot in (self.you, self.enemy):
             slot.setFixedHeight(height)
+        # The compact mode buttons must still fit beside the Opponent heading.
+        roomy = self.width() >= 1350
+        if roomy != getattr(self, "_roomy", None):
+            self._roomy = roomy
+            for control in (self.bot, self.builtin):
+                control.setStyleSheet("" if roomy else "font-size:12px;")
         self.columns.setSpacing(9 if self.width() < 950 else 16)
         self.enemy_label.setVisible(self.width() >= 900)
 
@@ -387,11 +403,11 @@ class ReplaySide(QFrame):
         self.tag = label()
         layout.addLayout(row(self.race, None, self.tag))
         self.player = OpeningTitle("title")
-        self.title = OpeningTitle("")
-        self.title.setStyleSheet("font:600 15px 'Segoe UI';")
+        self.title = OpeningTitle("head")
         self.production = label("", "hint")
         self.clock = label()
-        self.clock.setFixedWidth(13)
+        self.clock.setScaledContents(True)
+        self.clock.setFixedSize(13, 13)
         self.army = ArmyStrip(names=True)
         layout.addWidget(self.player)
         layout.addWidget(self.title)
@@ -412,23 +428,25 @@ class ReplaySide(QFrame):
             QPushButton:checked {{background:#d6fff5;color:#0a2529;border-color:{ACCENT};}}
         """)
         self.race.setText(side.race)
-        self.race.setStyleSheet(f"font:600 13px 'Segoe UI';color:{light};")
-        set_badge(self.tag, side.tag)
+        self.race.setStyleSheet(f"font-weight:600;color:{light};")
+        if side.card:
+            set_badge(self.tag, side.card.badge, styles=STYLES)
+        else:
+            set_badge(self.tag, side.tag)
         self.title.setText(side.title)
         self.player.setText(side.player)
-        if side.card:
-            point = shared.benchmarks.benchmark(side.card, replay=True)
-            side = replace(side, army=point.counts, counted_at=point.frame)
-            self.production.setText(point.caption)
-            self.production.setToolTip(point.hint)
+        if side.point:
+            self.production.setText(side.point.caption)
+            self.production.setToolTip(side.point.hint)
         else:
             self.production.setText(
                 "Produced by " + stamp(side.counted_at / FPS) if by_time(side) else ""
             )
             self.production.setToolTip("")
-        self.production.setStyleSheet(f"font:600 12px 'Segoe UI';color:{light};")
+        color = GOLD if side.point and side.point.label in {"Order", "Ready"} else light
+        self.production.setStyleSheet(f"font-weight:600;color:{color};")
         self.clock.setVisible(bool(side.counted_at))
-        self.clock.setPixmap(symbol("clock", light).pixmap(13, 13))
+        self.clock.setPixmap(symbol("clock", color).pixmap(48, 48))
         self.army.bind(side, art)
         text = "Play as " + side.player
         self.play.setText(("✓  " if active else "") + text.replace("&", "&&"))
@@ -438,6 +456,8 @@ class ReplaySide(QFrame):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        size = round(13 * art_scale(self))
+        self.clock.setFixedSize(size, size)
         self.layout().setSpacing(2 if self.height() < 310 else 5)
 
 
@@ -461,8 +481,7 @@ class ReplayPane(QWidget):
         body.addWidget(self.empty, 69)
         self.detail = QWidget()
         details = box(self.detail, gap=10)
-        self.heading = OpeningTitle("head")
-        self.heading.setStyleSheet("font:600 20px 'Segoe UI';")
+        self.heading = OpeningTitle("title")
         self.subtitle = OpeningTitle("hint")
         title = box(gap=1)
         title.addWidget(self.heading)

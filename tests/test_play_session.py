@@ -15,10 +15,11 @@ from PySide6.QtWidgets import QToolTip
 from companion.browsing.openings import Card, Recording, Step
 from companion.browsing.store import BrowseStore
 from companion.map_preview import Preview as MapPreview
+from companion.opponents.compiler import UnsupportedOpening
 from companion.opponents.sources import ShorterOpening
 from companion.opponents.tickets import MapUnavailable, Ticket
 from companion.opponents.tracker import FPS
-from companion.play import hud, map_mode, replay_match, screen
+from companion.play import hud, map_mode, replay_match, screen, spectate, watch
 from companion.play.map_routes import Leg, Routes
 from companion.play.roster import (
     LocalGame,
@@ -129,6 +130,22 @@ def test_zero_duration_study_game_does_not_hide_the_other_play_choices(tmp_path)
     assert list(result.games) == list(result.saved_games) == [game.origin]
     assert len(result.openings) == 2
     assert len(store.summaries()) == 4
+
+
+def test_switching_opponents_can_leave_the_previous_map_outside_the_eligible_pool(monkeypatch):
+    ticket = SimpleNamespace(map_id="second", arena="New map", original_only=False)
+    catalog = Mock()
+    catalog.resolve.return_value = ({"pid": 2}, b"new")
+    catalog.map_data.return_value = b"new"
+    monkeypatch.setattr(map_mode.controller, "current", lambda: "worker")
+    monkeypatch.setattr(map_mode.replay_match, "check", Mock())
+    args = (catalog, Mock(), (), ticket, "first", (), None)
+    previous = map_mode.prepare(*args)
+    assert previous.selected is None and "selected opening" in previous.error
+    catalog.map_data.assert_not_called()
+    another = map_mode.prepare(*args, another=True)
+    assert another.selected.digest == ticket.map_id and not another.error
+    catalog.map_data.assert_called_once_with(ticket.map_id)
 
 
 def test_replay_needs_two_distinct_players_in_same_game():
@@ -261,6 +278,7 @@ def play(app, service, monkeypatch, tmp_path):
         lambda _, t: (
             {
                 "map_name": t.arena,
+                "map_sha256": t.map_id,
                 "race": t.race,
                 "replay_sha256": game.origin,
                 "pid": int(t.key[0]),
@@ -333,6 +351,163 @@ def test_custom_map_guide_tracks_side_switch_and_clears_on_failure(app, play, mo
     assert play.panel.size_note.text() == "No preview"
     assert not guide.isVisible() and not play.panel.terrain.toolTip()
     assert play.ready and play.start_button.isEnabled()
+
+
+@pytest.mark.parametrize("custom, swap", [(False, False), (True, False), (True, True)])
+def test_watch_uses_both_recordings_without_running_the_hud_or_changing_a_selection(
+    app, play, service, custom, swap, monkeypatch
+):
+    click_replay(play)
+    finished(app, play)
+    play.play_as(1)
+    finished(app, play)
+    if custom:
+        play.replay.customize.click()
+        finished(app, play)
+        if swap:
+            play.custom.swap.click()
+            finished(app, play)
+    left, right = ("Second", "First") if custom and not swap else ("First", "Second")
+    expected = (5, 2) if custom and not swap else (2, 5)
+    selection = replace(play.state.match)
+    before = (service.selected, service.active, service.presets.model_dump_json())
+    assert play.panel.watch.isEnabled() and play.ready
+    gate = Gate()
+    calls = []
+
+    def fake(first, second, folder, progress, cancelled, *, record_only, feed, on_clock):
+        assert not first.use_hotkeys and not second.use_hotkeys
+        assert (first.plan["pid"], second.plan["pid"]) == expected
+        assert first.data == second.data == b"map"
+        assert not cancelled()
+        assert feed is not None
+        feed.pid = 482
+        feed.bounds = (0, 0, 144, 144)
+        progress("Watching match")
+        calls.append(record_only)
+        assert gate.wait(4)
+        return watch.Result(folder / "test.SC2Replay", 1, 362)
+
+    save = Mock(return_value="f" * 64)
+    focus = Mock(return_value=True)
+    monkeypatch.setattr(spectate, "show_game", focus)
+    monkeypatch.setattr(play.host, "isActiveWindow", lambda: True)
+    monkeypatch.setattr(Originals, "strategy", lambda self, side, tickets, spec: spec)
+    monkeypatch.setattr(watch, "run", fake)
+    monkeypatch.setattr(spectate, "keep_match", save)
+    monkeypatch.setattr(play.host, "show_tickets", Mock())
+    try:
+        play.panel.watch.click()
+        assert not play.busy and not calls
+        assert play.spectator.live.isVisible() and play.spectator.record.isVisible()
+        assert play.spectator.live.text() == "Watch live in SC2"
+        assert left in play.spectator.note.text()
+        play.spectator.dismiss.click()
+        assert play.spectator.isHidden() and not play.busy
+        play.panel.watch.click()
+        play.spectator.live.click()
+        wait_for(app, lambda: not play.busy or play.battlefield.isVisible())
+        assert play.busy and calls == [False]
+        assert play.coach.isHidden() and play.hud.sample is None and service.playing_offline
+        assert not play.tabs.isEnabled() and not play.overlay.isEnabled()
+        assert play.battlefield.isVisible() and play.battlefield.timer.isActive()
+        assert tuple(s.player for s in play.battlefield.camera.sides) == (left, right)
+        focus.assert_called_once_with(482)
+        assert play.spectator.focus.isVisible()
+        play.spectator.focus.click()
+        assert focus.call_count == 2 and focus.call_args.args == (482,)
+        assert not play.replay.isVisible() and not play.custom.isVisible()
+        play.battlefield.more.click()
+        assert play.battlefield.camera.zoom > 1
+        play.battlefield.fit.click()
+        assert play.battlefield.camera.zoom == 1
+        play.launch()
+        play.launch_watch()
+        assert calls == [False]
+    finally:
+        gate.set()
+        wait_for(app, lambda: not play.busy)
+    assert not play.battlefield.timer.isActive() and play.battlefield.isHidden()
+    assert play.keys.isVisible() and play.overlay.isVisible() and play.tabs.isVisible()
+    assert f"{left} won" in play.spectator.note.text()
+    assert play.spectator.focus.isHidden() and play.state.match == selection
+    assert play.spectator.review.isVisible() and not service.playing_offline
+    assert play.panel.watch.isEnabled() and play.start_button.isEnabled()
+    assert before == (service.selected, service.active, service.presets.model_dump_json())
+    save.assert_called_once()
+    assert save.call_args.args[0] is service.practice_history
+    play.spectator.review.click()
+    play.host.show_tickets.assert_called_once_with(True, replays=True, key="f" * 64, history=True)
+
+
+def test_recording_is_an_explicit_new_match_after_map_failure(play, app, monkeypatch):
+    click_replay(play)
+    finished(app, play)
+    attempts = []
+    gate = Gate()
+
+    def fake(first, second, folder, progress, cancelled, *, record_only, feed, on_clock):
+        attempts.append((folder, record_only))
+        if not record_only:
+            raise watch.ObserverUnavailable("No display.")
+        progress("Recording match")
+        on_clock(135, 4.62)
+        assert feed is None
+        assert gate.wait(4)
+        assert cancelled()
+        return watch.Result(folder / "test.SC2Replay", None, 18, stopped=True)
+
+    monkeypatch.setattr(Originals, "strategy", lambda self, side, tickets, spec: spec)
+    monkeypatch.setattr(watch, "run", fake)
+    monkeypatch.setattr(spectate, "keep_match", Mock(side_effect=ValueError("No final score")))
+    play.launch_watch(record_only=True)
+    assert not play.busy
+    play.panel.watch.click()
+    play.spectator.live.click()
+    wait_for(app, lambda: not play.busy)
+    assert play.spectator.record.isVisible()
+    assert len(attempts) == 1 and not attempts[0][1]
+    assert play.start_button.isEnabled() and "No display" in play.spectator.note.text()
+    try:
+        play.spectator.record.click()
+        wait_for(app, lambda: not play.busy or play.stage == "Recording match")
+        assert attempts[0][0] != attempts[1][0] and attempts[1][1]
+        assert play.spectator.title.text() == "Recording only"
+        wait_for(app, lambda: "4.6×" in play.spectator.note.text())
+        assert play.battlefield.isHidden() and play.spectator.focus.isHidden()
+        assert "2:15" in play.spectator.note.text() and "hidden" in play.spectator.note.text()
+        play.spectator.stop.click()
+        assert not play.spectator.stop.isEnabled()
+    finally:
+        gate.set()
+        wait_for(app, lambda: not play.busy)
+    assert play.spectator.title.text() == "Match stopped"
+    assert play.spectator.files.isVisible() and play.spectator.review.isHidden()
+    assert "No final score" in play.spectator.note.toolTip()
+    assert not play.spectator.record.isVisible()
+    play.play_as(1)
+    finished(app, play)
+    assert play.spectator.isHidden()
+
+
+def test_unsupported_second_bot_does_not_disable_playing_yourself(play, app, monkeypatch):
+    click_replay(play)
+    finished(app, play)
+    opening = play.state.match.human
+    monkeypatch.setattr(play.originals, "opponent", Mock(side_effect=ValueError("No producer")))
+    monkeypatch.setattr(watch, "run", Mock(side_effect=AssertionError))
+    play.panel.watch.click()
+    play.spectator.live.click()
+    wait_for(app, lambda: not play.busy)
+    assert "No producer" in play.spectator.note.text()
+    assert opening.player in play.spectator.note.text()
+    assert play.spectator.record.isHidden() and play.start_button.isEnabled()
+    watch.run.assert_not_called()
+    play.replay.customize.click()
+    finished(app, play)
+    play.builtin.click()
+    finished(app, play)
+    assert play.panel.watch.isHidden()
 
 
 def test_saved_replay_roles_tooltip_customize_and_independent_setup(
@@ -513,6 +688,105 @@ def test_stale_success_and_failure_cannot_restore_an_old_player(play, app, monke
     assert play.state.against_ai and play.ticket is None and not play.error
 
 
+@pytest.mark.parametrize("custom", [True, False])
+def test_unavailable_opponent_keeps_human_and_offers_explicit_ai_recovery(
+    play, app, monkeypatch, custom
+):
+    click_replay(play)
+    finished(app, play)
+    if custom:
+        play.replay.customize.click()
+        finished(app, play)
+    human = play.state.match.human
+    bot = play.state.match.bot
+    monkeypatch.setattr(
+        play.originals,
+        "opponent",
+        Mock(side_effect=UnsupportedOpening("Cannot verify production.")),
+    )
+    play.configure()
+    finished(app, play)
+    assert not play.ready and not play.start_button.isEnabled()
+    assert play.use_ai.isVisible() and not play.find_replay.isVisible()
+    assert not play.find_map.isVisible() and not play.check_button.isVisible()
+    assert play.panel.terrain.isAncestorOf(play.notice)
+    assert "Cannot verify production" in play.start_button.accessibleDescription()
+    play.indexed(None, "Background index refresh failed.")
+    assert play.use_ai.isVisible() and play.problem.text() == "Cannot verify production."
+    assert play.state.match.bot == bot and not play.state.against_ai
+    play.use_ai.click()
+    finished(app, play)
+    assert play.state.against_ai and play.state.match.human == human and play.ready
+    assert not play.notice.isVisible() and not play.panel.terrain.feedback.count()
+    assert not play.start_button.accessibleDescription()
+
+
+def test_missing_bot_runtime_can_fall_back_without_changing_the_human(play, app, monkeypatch):
+    monkeypatch.setattr(
+        replay_match, "check", Mock(side_effect=RuntimeError("Practice runtime is missing."))
+    )
+    click_replay(play)
+    finished(app, play)
+    human = play.state.match.human
+    assert not play.ready and play.use_ai.isVisible()
+    assert play.issue_title.text() == "Companion Bot unavailable"
+    assert not play.find_map.isVisible() and not play.find_replay.isVisible()
+    play.use_ai.click()
+    finished(app, play)
+    assert play.ready and play.state.against_ai and play.state.match.human == human
+
+
+def test_ladder_map_removed_after_preview_blocks_launch_and_can_retry(play, app, monkeypatch):
+    play.custom_tab.click()
+    play.builtin.click()
+    finished(app, play)
+    assert play.ready
+    human = play.state.match.human
+    monkeypatch.setattr(screen, "map_bytes", Mock(side_effect=ValueError("Gone")))
+    play.start_button.click()
+    assert not play.worker and not play.ready and play.check_button.isVisible()
+    assert play.arena.currentText() in play.problem.text()
+    assert "local SC2 cache" in play.problem.text()
+    assert not play.find_map.isVisible() and not play.find_replay.isVisible()
+    assert play.panel.terrain.isAncestorOf(play.notice)
+    monkeypatch.setattr(screen, "map_bytes", lambda *_: b"recovered")
+    play.check_button.click()
+    finished(app, play)
+    assert play.ready and not play.error and not play.notice.isVisible()
+    assert play.state.match.human == human and not play.start_button.toolTip()
+
+
+def test_custom_tickets_grow_with_logical_resolution_and_restore_at_compact_size(play, app):
+    click_replay(play)
+    finished(app, play)
+    play.replay.customize.click()
+    finished(app, play)
+    selected = play.state.custom.human, play.state.custom.bot
+    sizes = []
+    for width, height in ((1440, 900), (2560, 1440), (3840, 2160), (1020, 742)):
+        play.host.resize(width, height)
+        app.processEvents()
+        assert play.ready and (play.state.custom.human, play.state.custom.bot) == selected
+        assert play.custom.you.height() == play.custom.enemy.height()
+        assert play.start_button.isVisible() and play.start_button.isEnabled()
+        sizes.append((play.custom.width(), play.you.army.height(), play.library.list.scale))
+    for initial, qhd, uhd, small in zip(*sizes, strict=True):
+        assert small <= initial < qhd < uhd
+
+
+def test_start_failure_unlocks_controls_and_keeps_roles(play, app, monkeypatch):
+    click_replay(play)
+    finished(app, play)
+    human = play.state.match.human
+    monkeypatch.setattr(screen.Worker, "start", Mock(side_effect=RuntimeError("SC2 unavailable")))
+    play.start_button.click()
+    app.processEvents()
+    assert not play.worker and not play.host.service.playing_offline
+    assert play.problem.text() == "SC2 unavailable"
+    assert play.check_button.isVisible() and play.replay_tab.isEnabled()
+    assert play.state.match.human == human and play.host.maps_tab.isEnabled()
+
+
 def test_shorter_requires_acceptance_and_keeps_production_time(play, app, monkeypatch):
     def limited(side, seconds, *args):
         if seconds > 210:
@@ -531,7 +805,9 @@ def test_shorter_requires_acceptance_and_keeps_production_time(play, app, monkey
     assert "5:00" in play.replay.sides[1].production.text()
 
 
-def test_locating_a_missing_source_and_rejecting_another_game(play, app, monkeypatch, tmp_path):
+def test_locating_a_missing_source_and_rejecting_another_game(
+    play, app, monkeypatch, replay_picker
+):
     missing = example().sides[1]
     opened = []
 
@@ -552,12 +828,12 @@ def test_locating_a_missing_source_and_rejecting_another_game(play, app, monkeyp
     click_replay(play)
     finished(app, play)
     assert not play.ready and play.find_replay.isVisible()
+    picker, replay = replay_picker
     for name in ("wrong", "right"):
-        path = tmp_path / (name + ".SC2Replay")
-        monkeypatch.setattr(
-            screen.QFileDialog, "getOpenFileName", lambda *_, path=path: (str(path), "")
-        )
+        path = replay.with_stem(name)
+        picker.return_value = (str(path), "")
         play.find_replay.click()
+        assert picker.call_args.args[1:3] == ("Locate the original replay", str(replay.parent))
         finished(app, play)
         if name == "wrong":
             assert not play.ready and play.find_replay.isVisible() and not play.direct
@@ -628,16 +904,42 @@ def test_all_nine_pairs_reach_the_driver_with_independent_human_targets(play, ap
     assert not page.host.service.playing_offline
 
 
+def test_missing_dropped_file_explains_how_to_retry_without_showing_paths(
+    play, app, tmp_path, monkeypatch, replay_picker
+):
+    click_replay(play)
+    finished(app, play)
+    play.host.resize(1020, 742)
+    play.host.set_text_size(120)
+    app.processEvents()
+    play.read_file(tmp_path / "moved.SC2Replay")
+    finished(app, play)
+    assert play.replace_replay.isVisible() and not play.find_map.isVisible()
+    assert "moved or was removed" in play.problem.text()
+    assert str(tmp_path) not in play.problem.text()
+    for text in (play.issue_title, play.problem):
+        assert text.height() >= text.heightForWidth(text.width())
+    local = LocalGame(example(), Mock())
+    monkeypatch.setattr(play.originals, "open", Mock(return_value=local))
+    picker, replay = replay_picker
+    picker.return_value = (str(replay), "")
+    play.replace_replay.click()
+    assert picker.call_args.args[2] == str(replay.parent)
+    finished(app, play)
+    assert play.ready and not play.error and not play.notice.isVisible()
+
+
 def test_direct_file_does_not_save_or_override_sources_and_can_be_reselected(
-    play, app, tmp_path, monkeypatch
+    play, app, replay_picker, monkeypatch
 ):
     game = example()
     local = LocalGame(game, Mock())
-    path = tmp_path / "direct.SC2Replay"
+    picker, path = replay_picker
     opening = Mock(return_value=local)
     monkeypatch.setattr(play.originals, "open", opening)
-    monkeypatch.setattr(screen.QFileDialog, "getOpenFileName", lambda *_: (str(path), ""))
+    picker.return_value = (str(path), "")
     play.replay.open_file.click()
+    assert picker.call_args.args[1:3] == ("Open replay", str(path.parent))
     assert not play.start_button.isEnabled() and play.replay.empty.isVisible()
     finished(app, play)
     opening.assert_called_once_with(path, "", "")
@@ -651,13 +953,15 @@ def test_direct_file_does_not_save_or_override_sources_and_can_be_reselected(
     play.replay.open_file.click()
     finished(app, play)
     assert not play.ready and "12-worker" in play.error
+    assert play.replace_replay.isVisible() and not play.check_button.isVisible()
+    assert not play.find_replay.isVisible()
     click_replay(play)
     finished(app, play)
     assert play.ready and play.match_spec().human == "Zerg"
 
 
 def test_invalid_map_file_is_not_accepted_and_cannot_switch_the_replay_map(
-    play, app, tmp_path, monkeypatch
+    play, app, tmp_path, monkeypatch, replay_picker
 ):
     seen = []
 
@@ -673,17 +977,31 @@ def test_invalid_map_file_is_not_accepted_and_cannot_switch_the_replay_map(
     click_replay(play)
     finished(app, play)
     assert not play.ready and play.find_map.isVisible()
+    picker, _ = replay_picker
     for name in ("wrong", "right"):
         path = tmp_path / (name + ".s2ma")
-        monkeypatch.setattr(
-            screen.QFileDialog, "getOpenFileName", lambda *_, path=path: (str(path), "")
-        )
+        picker.return_value = (str(path), "")
         play.find_map.click()
+        assert picker.call_args.args[1:3] == ("Original map edition", "")
         finished(app, play)
         if name == "wrong":
             assert not play.ready and play.find_map.isVisible()
     assert play.ready and play.ticket.map_id == example().map_id
     assert seen == [None, tmp_path / "wrong.s2ma", tmp_path / "right.s2ma"]
+
+
+def test_failure_after_map_verification_does_not_request_the_map_again(
+    play, app, monkeypatch, tmp_path
+):
+    click_replay(play)
+    finished(app, play)
+    monkeypatch.setattr(
+        play.originals, "opponent", Mock(side_effect=ValueError("No compatible production steps."))
+    )
+    play.configure(map_file=tmp_path / "correct.s2ma")
+    finished(app, play)
+    assert not play.ready and not play.find_map.isVisible()
+    assert play.problem.text() == "No compatible production steps."
 
 
 def test_cached_cutoffs_share_one_participant_choice_and_two_seats():
@@ -883,6 +1201,20 @@ def test_indexed_original_is_verified_and_a_bad_match_is_never_cached(monkeypatc
     assert not originals.files and not originals.cache
     store.publish.assert_not_called()
     store.save.assert_not_called()
+
+
+def test_invalid_recording_does_not_offer_to_relocate_an_existing_file(monkeypatch):
+    game = example()
+    archive = replay_archive(game)
+    archive.original.return_value = b"existing, invalid recording"
+    reader = Originals(Mock())
+    monkeypatch.setattr(
+        "companion.play.roster.sources.inspect",
+        Mock(side_effect=ValueError("Both players need a verified 12-worker start.")),
+    )
+    result = reader.prepare(*game.sides, 300, ReadOnlyTickets(archive=archive), None, paired=True)
+    assert "12-worker" in result.error and result.missing is None and not result.retry_map
+    assert not result.ticket and not reader.cache
 
 
 def test_index_failure_preserves_a_saved_replay_without_individual_openings():

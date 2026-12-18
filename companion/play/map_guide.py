@@ -1,11 +1,13 @@
 """Map route overlays and their corresponding travel estimates in Custom Match."""
 
+from statistics import median
 from typing import NamedTuple
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
+from companion.ladder import map_medians
 from companion.map_preview import EDGE
 from companion.model import stamp
 from companion.opponents.tracker import FPS
@@ -89,7 +91,7 @@ def comparison(routes, walk, fly, opening):
         return "4 starts  ·  Shortest pair shown"
     ground, air = routes.ground[0].tiles, routes.air[0].tiles
     shortcut = round(100 * (1 - air / ground))
-    length = route_length(routes.ground, 166, 181) or "Typical"
+    length = route_length(routes.ground, "ground") or "Typical"
     army = dict(opening.army) if opening else {}
     if army.get(walk) and army.get(fly) and fly in ("Medivac", "Warp Prism"):
         saved = round(ground / GROUND[walk]) - round(air / AIR[fly])
@@ -151,7 +153,10 @@ class RouteSummary(QWidget):
                 speeds = (WORKER_SPEED, WORKER_SPEED)
                 self.note = expansion_note(routes, worker)
                 tip = "Estimated worker travel to a natural (2) and one possible third (3) at each start."
-                tip += "\nLadder median · 31 tiles to the natural, then 35 to the third."
+                tip += (
+                    f"\nLadder median · {median(map_medians('natural'))} tiles to the natural, "
+                    f"then {median(map_medians('third'))} to the third."
+                )
             else:
                 self.groups = routes.ground, routes.air
                 labels = ("Ground", "Air")
@@ -162,7 +167,10 @@ class RouteSummary(QWidget):
                 if self.info.spawns > 2:
                     tip += " Times cover every spawn pair. Both lines show the pair with the shortest walk."
                 else:
-                    tip += "\nLadder median · 173 tiles by ground, 135 by air."
+                    tip += (
+                        f"\nLadder median · {median(map_medians('ground'))} tiles by ground, "
+                        f"{median(map_medians('air'))} by air."
+                    )
             arrivals = []
             army = dict(self.opening.army) if self.opening else {}
             start = self.opening.counted_at / FPS if self.opening else 0
@@ -177,7 +185,7 @@ class RouteSummary(QWidget):
                 self.rows.append(Reading(label, unit, f"{tiles} tiles", f"≈{time}s", caption))
             if arrivals:
                 tip += f"\nIf leaving at {stamp(start)} → " + ", ".join(arrivals) + "."
-            tip += "\nShort and long compare the nine 5.0.17 ladder maps."
+            tip += "\nShort and long compare the current 1v1 melee maps."
             tip += "\nEstimates use base speeds and starting terrain."
             tip += "\nBoosts, upgrades, creep, traffic and loading can change these times."
         details = "\n".join(

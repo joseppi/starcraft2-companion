@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QWidget
 
 from companion.cue_highlights import CueHighlights
 from companion.planning.spec import ACTIONS, LOOPS
+from companion.research import RESEARCH_NAMES
 from companion.session import macro_window
 from companion.timeline import placement
 from companion.windows import bounds, find_game, owns, user
@@ -46,6 +47,16 @@ def regions(area, settings, track_height=150, *, hint=False):
     return main, readout
 
 
+def next_label(cue):
+    """Keep the level visible even in the narrow economy readout."""
+    name = cue.label
+    group, _, level = name.rpartition(" Level ")
+    if name in RESEARCH_NAMES and level.isdecimal():
+        group = group.removeprefix("Protoss ").removeprefix("Zerg ").replace(" and ", "/")
+        name = f"+{level} {group}"
+    return f"Next   {name}"
+
+
 class Readout(QWidget):
     """Draw the economy and, during training, one hint in the same 408px strip."""
 
@@ -67,7 +78,7 @@ class Readout(QWidget):
         self.shortcut = ""
 
     def set_sample(self, sample, upcoming, *, trainer=None, keys=(), paused=False):
-        msg = f"Next   {upcoming.label}" if upcoming else "Opening complete"
+        msg = next_label(upcoming) if upcoming else "Opening complete"
         hint = shortcut = ""
         if trainer and trainer.adaptive:
             msg = f"{trainer.count}/9   ·   {difference(trainer.offset, 0)[0]} vs ByuN"
@@ -77,7 +88,7 @@ class Readout(QWidget):
             if trainer.holding and keys:
                 shortcut = f"Skip  {keys[1]}"
             elif upcoming and trainer.next_step:
-                hint = f"Next   {upcoming.label}"
+                hint = next_label(upcoming)
         elif trainer:
             msg = "Challenge"
         if paused:

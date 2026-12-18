@@ -7,11 +7,14 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QP
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QFrame, QSizePolicy
 
+from companion.artwork import GOLD
+from companion.browsing.engagements.presentation import STYLES
 from companion.browsing.icons import BrowseArt
 from companion.browsing.openings import tournament
 from companion.model import stamp
 from companion.opponents.tracker import FPS
 from companion.planning.catalog import TAGS
+from companion.widgets import art_scale
 
 # Fill, border and secondary text. Both screen layouts use the same race palette.
 COLORS = {
@@ -30,6 +33,7 @@ SYMBOLS = {
     '<path d="M7 4v16M17 4v16M2 9h5m-5 6h5M17 9h5m-5 6h5"/>',
     "search": '<circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/>',
     "play": '<path d="M6 4v16l14-8z" fill="#102729"/>',
+    "watch": '<path d="M1.5 12Q12 -3 22.5 12Q12 27 1.5 12Z"/><circle cx="12" cy="12" r="3.5"/>',
     "swap": '<path d="M3 8h17l-4-4M21 16H4l4 4"/>',
     "random": '<path d="M3 6h3c5 0 7 12 12 12h3l-3-3m3 3-3 3M3 18h3q2 0 4-3'
     'M14 9q2-3 4-3h3l-3-3m3 3-3 3"/>',
@@ -56,17 +60,23 @@ def map_name(name):
 
 
 def by_time(side):
-    if side.count_label:
-        return side.count_label
+    if side.point:
+        return side.point.compact
     return f"By {stamp(side.counted_at / FPS)}" if side.counted_at else ""
 
 
 def draw_time(p, bounds, side, scale=1):
-    light = COLORS[side.race][2]
+    light = GOLD if side.point and side.point.label == "Ready" else COLORS[side.race][2]
     if not side.counted_at:
         line(p, bounds, side.race, round(12 * scale), light)
         return
     size = round(12 * scale)
+    text = bounds.adjusted(size + 5, 0, 0, 0)
+    value = by_time(side)
+    p.setFont(font(size, True))
+    if p.fontMetrics().horizontalAdvance(value) > text.width():
+        line(p, bounds, value, size, light, True)
+        return
     center = bounds.center().y()
     icon = QRect(bounds.x(), center - size // 2, size, size)
     p.save()
@@ -76,7 +86,7 @@ def draw_time(p, bounds, side, scale=1):
     p.drawLine(icon.center().x(), center - size // 4, icon.center().x(), center)
     p.drawLine(icon.center().x(), center, icon.center().x() + size // 4, center + size // 6)
     p.restore()
-    line(p, bounds.adjusted(size + 5, 0, 0, 0), by_time(side), size, light, True)
+    line(p, text, value, size, light, True)
 
 
 def replay_time(game):
@@ -133,10 +143,10 @@ def panel(p, rect, race, selected=False, hover=False):
     p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), 9, 9)
 
 
-def badge(p, bounds, tag, scale):
+def badge(p, bounds, tag, scale, *, styles=TAGS):
     if not tag:
         return 0
-    fg, bg, _ = TAGS[tag]
+    fg, bg, _ = styles[tag]
     p.setFont(font(round(11 * scale), True))
     width = p.fontMetrics().horizontalAdvance(tag) + 14
     r = QRect(bounds.right() - width, bounds.top(), width, round(21 * scale))
@@ -171,7 +181,7 @@ def army(p, bounds, side, art, *, names=False, scale=1):
         return
     width = bounds.width() // len(side.army)
     caption = round(20 * scale) if names else 0
-    size = min(bounds.height() - caption, width - 3, 74 if names else 53)
+    size = min(bounds.height() - caption, width - 3, round((126 if names else 91) * scale))
     if size < 8:
         return
     for i, (name, n) in enumerate(side.army):
@@ -184,21 +194,27 @@ def army(p, bounds, side, art, *, names=False, scale=1):
         else:
             image_at(p, icon, art.image(side.race, name))
             digits = QPainterPath()
-            digits.addText(0, 0, font(max(12, min(22, round(size * 0.40))), True), str(n))
+            number_size = max(12, min(60, round(size * 0.38)))
+            digits.addText(0, 0, font(number_size, True), str(n))
             area = digits.boundingRect()
             digits.translate(cx - area.center().x(), icon.bottom() - area.bottom() - 1)
-            p.setPen(QPen(QColor("#091526"), 3, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            p.setPen(
+                QPen(
+                    QColor("#091526"),
+                    max(2, number_size * 0.16),
+                    Qt.SolidLine,
+                    Qt.RoundCap,
+                    Qt.RoundJoin,
+                )
+            )
             p.setBrush(QColor(INK))
             p.drawPath(digits)
             p.fillPath(digits, QColor(INK))
         if names:
-            word = name if n == 1 or name.endswith("s") else name + "s"
-            if n > 1 and name == "Phoenix":
-                word = "Phoenixes"
             line(
                 p,
                 QRect(cx - width // 2, icon.bottom() + 2, width, caption),
-                word,
+                unit_label(name, n),
                 round(12 * scale),
                 INK,
                 True,
@@ -210,9 +226,9 @@ def compact(p, r, side, art, scale, *, pair=False):
     light = COLORS[side.race][2]
     text_size = round(12 * scale)
     count = len(side.army)
-    width = min(count * round(48 * scale), int(r.width() * 0.5))
+    width = min(count * round(66 * scale), int(r.width() * 0.50))
     if not pair:
-        padding = badge(p, r, side.tag, scale)
+        padding = badge(p, r, side.tag, scale, styles=STYLES if side.card else TAGS)
         line(
             p,
             QRect(r.x(), r.y(), r.width() - padding, round(22 * scale)),
@@ -232,7 +248,7 @@ def compact(p, r, side, art, scale, *, pair=False):
         line(p, lower, side.title, text_size, light)
     else:
         draw_time(p, lower, side, scale)
-    army(p, QRect(r.right() - width, r.y(), width, r.height()), side, art)
+    army(p, QRect(r.right() - width, r.y(), width, r.height()), side, art, scale=scale)
 
 
 def replay_ticket(p, rect, game, art, scale, selected, hover):
@@ -291,8 +307,9 @@ class ArmyStrip(QFrame):
     def bind(self, side, art):
         self.side, self.art = side, art
         units = ", ".join(f"{n} × {name}" for name, n in side.army) if side else ""
-        self.setAccessibleName(units)
-        self.setToolTip(units)
+        point = side.point if side else None
+        self.setAccessibleName(point.details if point else units)
+        self.setToolTip(f"{point.details}\n{point.hint}" if point else units)
         self.update()
 
     def paintEvent(self, event):
@@ -300,12 +317,18 @@ class ArmyStrip(QFrame):
             return
         with QPainter(self) as p:
             p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            scale = art_scale(self)
             if self.names:
-                army(p, self.rect(), self.side, self.art, names=True)
+                army(p, self.rect(), self.side, self.art, names=True, scale=scale)
                 return
             r = self.rect()
-            width = min(55 * len(self.side.army), round(r.width() * 0.59))
-            army(p, QRect(r.width() - width, 0, width, r.height()), self.side, self.art)
+            width = min(round(95 * scale) * len(self.side.army), round(r.width() * 0.59))
+            army(
+                p, QRect(r.width() - width, 0, width, r.height()), self.side, self.art, scale=scale
+            )
             x = r.width() - width - 3
-            line(p, QRect(0, r.bottom() - 38, x, 20), map_name(self.side.arena), 12)
-            draw_time(p, QRect(0, r.bottom() - 19, x, 20), self.side)
+            h = min(r.height() // 2, round(20 * scale))
+            line(
+                p, QRect(0, r.height() - 2 * h, x, h), map_name(self.side.arena), round(12 * scale)
+            )
+            draw_time(p, QRect(0, r.height() - h, x, h), self.side, scale)

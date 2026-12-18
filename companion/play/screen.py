@@ -6,10 +6,11 @@ from pathlib import Path
 from random import shuffle
 from time import perf_counter as now
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QBoxLayout,
     QFileDialog,
     QHeaderView,
     QMessageBox,
@@ -21,12 +22,23 @@ from PySide6.QtWidgets import (
 from companion.map_depot import LADDER, cache_file
 from companion.map_preview import render
 from companion.model import seed, stamp
-from companion.opponents.tickets import ordered
+from companion.opponents.tickets import MapUnavailable, ordered
 from companion.sidebar import OpeningTitle
 from companion.timeline import Timeline
-from companion.widgets import Toggle, box, button, card, label, row
+from companion.widgets import (
+    Toggle,
+    art_scale,
+    box,
+    button,
+    card,
+    choose_replay,
+    fit_ticket_page,
+    label,
+    row,
+)
 
-from . import profiles, queenbot, replay_match, shared
+from . import profiles, queenbot, replay_match, shared, spectate
+from .arena import Arena
 from .choices import CYCLONE_NOTE, adaptive_card, describe, summary, timing_warning
 from .client import SUPPORTED_BUILD, MatchSpec, documents, ensure_idle, locate, map_bytes
 from .guidance import Guidance
@@ -156,18 +168,29 @@ class Practice(QWidget):
         self.original_button = button("Use original map", self.use_original)
         self.shorten_button = button("", self.accept_shorter)
         self.find_replay = button("Locate replay…", self.locate_replay)
+        self.replace_replay = button("Choose another replay…", self.open_file)
         self.find_map = button("Locate map…", self.locate_map)
+        self.use_ai = button("Use Built-in AI", self.practice_against_ai)
+        self.use_ai.setToolTip("Keep your opening and use a ladder map in Custom Match.")
+        self.issue_title = label("", "head", True)
+        self.issue_title.setAlignment(Qt.AlignCenter)
+        self.issue_title.setStyleSheet("color:#ffcb84;")
         self.notice = QWidget()
         actions = box(self.notice, gap=6, h=True)
+        actions.addStretch(0)
+        actions.addWidget(self.issue_title)
         actions.addWidget(self.problem, 1)
         for control in (
+            self.use_ai,
             self.shorten_button,
             self.find_replay,
+            self.replace_replay,
             self.find_map,
             self.check_button,
             self.original_button,
         ):
             actions.addWidget(control)
+        actions.addStretch(0)
         self.notice.hide()
         self.restart_button = button("Restart match", self.retry)
         self.return_button = button("Return to game", self.focus_game, "primary")
@@ -176,7 +199,7 @@ class Practice(QWidget):
         self.end_button.hide()
         self.restart_button.hide()
         content = QWidget()
-        content.setMaximumSize(1460, 1010)
+        content.setMaximumSize(3000, 1960)
         content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         root = box(self, gap=0)
         root.addWidget(content)
@@ -198,10 +221,15 @@ class Practice(QWidget):
         inside.addWidget(divider())
         self.coach = QWidget()
         self.coach.hide()
-        for view in (self.custom, self.replay, self.coach):
+        self.battlefield = Arena()
+        for view in (self.custom, self.replay, self.coach, self.battlefield):
             inside.addWidget(view, 1)
         self.replay.hide()
-        inside.addWidget(self.notice)
+        self.footer = box(gap=0)
+        self.footer.addWidget(self.notice)
+        self.spectator = spectate.WatchStatus(self)
+        self.footer.addWidget(self.spectator)
+        inside.addLayout(self.footer)
         self._setup_views(False)
 
     def _coaching(self):
@@ -298,6 +326,7 @@ class Practice(QWidget):
         for panel in (self.replay.panel, self.custom.panel):
             panel.duration.changed.connect(self.duration_changed)
             panel.start.clicked.connect(self.launch)
+            panel.watch.clicked.connect(self.spectator.choose)
         self.custom.panel.random.clicked.connect(self.random_map)
         self.map_mode.changed.connect(self.change_map)
         self.map_mode.prepared.connect(self.adapted)
@@ -402,6 +431,19 @@ class Practice(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        fit_ticket_page(self)
+        size = round(16 * art_scale(self))
+        for control in (
+            self.custom_tab,
+            self.replay_tab,
+            self.custom.swap,
+            self.custom.panel.random,
+            self.custom.panel.start,
+            self.replay.panel.start,
+            self.custom.panel.watch,
+            self.replay.panel.watch,
+        ):
+            control.setIconSize(QSize(size, size))
         self.timeline.setVisible(self.height() >= 640 + max(0, self.host.text_percent - 100) * 3)
         self.timeline.setMinimumHeight(98 if self.height() < 720 else 134)
         self.key_note.setVisible(self.width() >= 930)
@@ -490,7 +532,6 @@ class Practice(QWidget):
             cached = [
                 name for name, key in LADDER.items() if (p := cache_file(key)) and p.is_file()
             ]
-            self.has_cache = bool(cached)
             if cached and self.arena.currentText() not in cached:
                 with QSignalBlocker(self.arena):
                     self.arena.setCurrentText(cached[0])
@@ -538,11 +579,18 @@ class Practice(QWidget):
                     self.configure()
 
     def prepared_side(self, ticket):
-        return Opening.prepared(ticket, self.catalog.identities.get(ticket.key))
+        return Opening.prepared(
+            ticket, self.catalog.identities.get(ticket.key), self.catalog.points.get(ticket.key)
+        )
 
     def bind_lists(self):
         saved, humans, bots, games = self.roster.merged(
-            self.builds, self.tickets, self.catalog.identities, self.direct, queenbot.installed()
+            self.builds,
+            self.tickets,
+            self.catalog.identities,
+            self.direct,
+            queenbot.installed(),
+            points=self.catalog.points,
         )
         self.library.bind(saved, humans, self.art)
         self.enemies.bind({k: v for k, v in saved.items() if v.can_control}, bots, self.art)
@@ -659,6 +707,19 @@ class Practice(QWidget):
             self.state.custom.swap()
             self.configure()
 
+    def practice_against_ai(self):
+        if self.busy or not self.state.match.human:
+            return
+        if self.state.from_replay:
+            self.state.customize()
+            self.state.builtin = True
+            with QSignalBlocker(self.builtin):
+                self.builtin.setChecked(True)
+            self.custom.ai(True)
+            self.custom_tab.setChecked(True)
+        else:
+            self.builtin.setChecked(True)
+
     def choose_opponent(self, builtin):
         if not self.busy:
             self.state.builtin = builtin
@@ -682,16 +743,12 @@ class Practice(QWidget):
             self.duration_changed(self.shorter)
 
     def open_file(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Open replay", "", "StarCraft II replay (*.SC2Replay)"
-        )
+        path = choose_replay(self)
         if path:
             self.read_file(Path(path))
 
     def locate_replay(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Locate the original replay", "", "StarCraft II replay (*.SC2Replay)"
-        )
+        path = choose_replay(self, "Locate the original replay")
         if path and self.missing:
             self.read_file(Path(path), self.missing)
 
@@ -714,7 +771,7 @@ class Practice(QWidget):
 
     def file_ready(self, expected, local, error):
         if error:
-            self.blocked(error, missing=expected)
+            self.blocked(error, missing=expected, bad_file=expected is None)
             return
         self.replay.empty.setText("Select a replay to practice either opening.")
         self.direct[local.game.origin] = local.game
@@ -775,21 +832,30 @@ class Practice(QWidget):
         self._selected = human
         self.show_options()
 
+    def clear_notice(self):
+        self.shorter = self.missing = None
+        self.notice.hide()
+        if self.footer.indexOf(self.notice) < 0:
+            self.footer.addWidget(self.notice)
+        self.start_button.setAccessibleDescription("")
+        self.start_button.setToolTip("")
+        self.problem.clear()
+
     def invalidate(self):
+        self.spectator.reset()
+        self.panel.watch.setEnabled(False)
         self.library_job.cancel()
         self.prepare_job.cancel()
         self.map_mode.setEnabled(True)
         self.preview_job.cancel()
         self.map_mode.cancel()
-        self.shorter = self.missing = None
-        self.notice.hide()
+        self.clear_notice()
         self.error = ""
         self.ready = False
         self.start_button.setEnabled(False)
         self.again.setEnabled(False)
         self.status.setStyleSheet("")
         self.message.setStyleSheet("")
-        self.problem.clear()
         self.attempt = 0
         self.clear()
         self.show_results(False)
@@ -869,6 +935,7 @@ class Practice(QWidget):
                 shorter=value.shorter,
                 missing=value.missing,
                 retry_map=value.retry_map,
+                unsupported=value.unsupported,
             )
             return
         self.apply_match()
@@ -889,6 +956,11 @@ class Practice(QWidget):
         ticket = self.ticket
         ai = self.state.against_ai
         self.show_options()
+        self.panel.watch.setVisible(not ai)
+        self.panel.watch.setToolTip(
+            spectate.reason(self.state.match)
+            or "Watch the left bot in SC2 or record both bots at full speed."
+        )
         race = self.state.ai.opponent if ai else bot.race if bot else ""
         details = f"{human.race} vs {race}" if human and race else ""
         self.enemies.map_changed(self.state.custom.map_id)
@@ -903,7 +975,7 @@ class Practice(QWidget):
                 self.art,
                 details,
                 summary(view) if view else "",
-                describe(view) if view else "",
+                describe(view, bot.point if bot else None) if view else "",
             )
             self.custom.panel.fixed.setVisible(bool(not ai and bot and bot.preset))
             self.custom.panel.fixed.setText(queenbot.ARENA)
@@ -917,7 +989,7 @@ class Practice(QWidget):
             )
         elif not ai and bot and bot.preset:
             status = "Custom"
-        self.panel.set_status(status, describe(view) if view else "")
+        self.panel.set_status(status, describe(view, bot.point if bot else None) if view else "")
         self.overlay_toggled(self.overlay.isChecked())
 
     def checking(self, note):
@@ -928,13 +1000,59 @@ class Practice(QWidget):
         self.ready = False
 
     def problem_notice(
-        self, text, *, original=False, check=False, missing=None, shorter=None, map_file=False
+        self,
+        text,
+        *,
+        original=False,
+        check=False,
+        missing=None,
+        shorter=None,
+        map_file=False,
+        title="",
+        unsupported=False,
+        bad_file=False,
     ):
+        # A late catalogue warning must not displace a blocked match's recovery button.
+        if self.error and not title:
+            return
+        # Put a blocking reason and its recovery action in the unused map area.
+        # Non-blocking warnings and match results still belong in the footer.
+        inline = bool(
+            title and self.coach.isHidden() and (not self.state.from_replay or self.state.game)
+        )
+        target = self.panel.terrain.feedback if inline else self.footer
+        if target.indexOf(self.notice) < 0:
+            target.addWidget(self.notice)
+        actions = self.notice.layout()
+        actions.setDirection(QBoxLayout.TopToBottom if inline else QBoxLayout.LeftToRight)
+        # Center with spacers so the wrapped text receives its full height for this width.
+        actions.setStretch(0, int(inline))
+        actions.setStretch(actions.count() - 1, int(inline))
+        actions.setStretch(actions.indexOf(self.problem), int(not inline))
+        actions.setSpacing(12 if inline else 6)
+        self.issue_title.setText(title)
+        self.issue_title.setVisible(inline)
+        self.problem.setAlignment(Qt.AlignCenter if inline else Qt.AlignLeft | Qt.AlignVCenter)
+        self.use_ai.setVisible(bool(unsupported and self.state.match.human))
+        if title:
+            self.start_button.setAccessibleDescription(f"{title}. {text}")
+            self.start_button.setToolTip(text)
         self.shorter = shorter
         self.missing = missing
         self.check_button.setVisible(check)
+        if original:
+            # Custom Match may have two different source maps. Name the one
+            # this action will select without disturbing either opening.
+            name = self.ticket.arena if self.ticket else ""
+            caption = f"Use {name}" if name else "Use original map"
+            self.original_button.setToolTip(caption)
+            metrics = self.original_button.fontMetrics()
+            if metrics.horizontalAdvance(caption) > 226 * art_scale(self):
+                caption = "Use opponent’s map"
+            self.original_button.setText(caption.replace("&", "&&"))
         self.original_button.setVisible(original)
         self.find_replay.setVisible(missing is not None)
+        self.replace_replay.setVisible(bad_file)
         self.find_map.setVisible(map_file)
         self.shorten_button.setVisible(bool(shorter))
         if shorter:
@@ -943,24 +1061,51 @@ class Practice(QWidget):
         self.problem.setToolTip(text)
         self.notice.setVisible(bool(text))
 
-    def blocked(self, error, *, original=False, shorter=None, missing=None, retry_map=False):
+    def blocked(
+        self,
+        error,
+        *,
+        original=False,
+        shorter=None,
+        missing=None,
+        retry_map=False,
+        unsupported=False,
+        bad_file=False,
+        title="Practice unavailable",
+    ):
+        error = error.strip() or "Match setup failed. Check both selections and try again."
         self.failure(error)
         self.ready = False
         self.start_button.setEnabled(False)
         self.again.setEnabled(False)
-        self.panel.compatibility.setText("Unavailable")
+        self.panel.compatibility.clear()
         if self.state.from_replay and not self.state.game:
             self.replay.empty.setText("Open another file or select a replay from the list.")
         if not self.state.against_ai and not self.ticket:
             self.custom.panel.random.setEnabled(False)
-        map_file = not self.state.against_ai and not original and (retry_map or ".s2ma" in error)
+        map_file = retry_map and not self.state.against_ai
+        if missing:
+            title = "Original replay needed"
+        elif bad_file:
+            title = "Cannot open this replay"
+        elif map_file:
+            title = "Original map needed"
+        elif original:
+            title = "Map incompatible"
+        elif unsupported:
+            title = "Companion Bot unavailable"
+        elif shorter:
+            title = "A shorter opening is available"
         self.problem_notice(
             error,
+            title=title,
+            unsupported=unsupported,
             original=original,
             shorter=shorter,
             missing=missing,
-            check=not (shorter or original or missing or map_file),
+            check=not (shorter or original or missing or map_file or unsupported or bad_file),
             map_file=map_file,
+            bad_file=bad_file,
         )
 
     def refresh_map(self, *, random=False):
@@ -995,6 +1140,10 @@ class Practice(QWidget):
             return
         try:
             locate()
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.blocked(str(exc), title="StarCraft II unavailable")
+            return
+        try:
             if self.ticket:
                 plan, data = self.catalog.resolve(self.ticket)
                 replay_match.check(plan, data)
@@ -1004,19 +1153,35 @@ class Practice(QWidget):
                 arena = queenbot.ARENA
             else:
                 arena = self.state.ai.arena
-                data = map_bytes(arena)
+                try:
+                    data = map_bytes(arena)
+                except (ValueError, KeyError, OSError) as exc:
+                    self.ladder_problem(arena, exc)
+                    return
             self.map_ready(data, arena)
-        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+        except MapUnavailable as exc:
+            self.blocked(str(exc), retry_map=True)
+        except RuntimeError as exc:
+            # The fixed preset reads a local map. It can be checked again after repair.
+            self.blocked(str(exc), unsupported=self.ticket is not None)
+        except (OSError, ValueError, KeyError, TypeError) as exc:
             self.blocked(str(exc))
-            if self.state.against_ai and isinstance(exc, ValueError):
-                if not self.has_cache:
-                    self.problem.setText(
-                        "No supported ladder maps found in the local SC2 cache. "
-                        "Open a ladder map in SC2 once, then close the game."
-                    )
-                self.message.setText(
-                    "Open the map in SC2 once, then close the game and check again."
-                )
+
+    def ladder_problem(self, arena, error):
+        alternatives = any(
+            name != arena and (path := cache_file(key)) and path.is_file()
+            for name, key in LADDER.items()
+        )
+        reason = (
+            f"{arena} is missing or changed. Choose another cached ladder map."
+            if alternatives
+            else f"{arena} is unavailable. No other ladder map was found in the local SC2 cache."
+        )
+        if isinstance(error, OSError):
+            reason = f"Could not read {arena}. Check access to the local SC2 cache."
+        action = "Open the map in SC2 once, then close the game and check again."
+        self.blocked(f"{reason} {action}", title="Ladder map unavailable")
+        self.problem.setToolTip(str(error))
 
     def adapted(self, layout, error):
         if self.busy or self.state.against_ai or self.state.from_replay:
@@ -1055,6 +1220,7 @@ class Practice(QWidget):
             "✓  " + note if self.ready else "Choose your opening" if not match.human else note
         )
         self.start_button.setEnabled(self.ready)
+        self.panel.watch.setEnabled(self.ready and not spectate.reason(match))
         self.again.setEnabled(self.ready)
         self.message.setText(self.clock_note() if self.ready else note)
         if self.adaptive and self.map_mode.adaptation.pattern.shifted:
@@ -1145,7 +1311,7 @@ class Practice(QWidget):
         if self.busy:
             self.hud.reset()
 
-    def lock(self, on):
+    def lock(self, on, *, watching=False):
         host = self.host
         with host.service.lock:
             host.service.playing_offline = on
@@ -1172,10 +1338,12 @@ class Practice(QWidget):
         ):
             w.setEnabled(not on)
         self.host.setAcceptDrops(not on)
-        self.show_results(on or bool(self.attempt))
-        self.show_options()
+        self.show_results(not watching and (on or bool(self.attempt)))
+        self.show_options(watching=watching and on)
         self.keys.setEnabled(not on and bool(self.profile_name))
+        self.overlay.setEnabled(not watching or not on)
         self.start_button.setVisible(not on)
+        self.panel.watch.setVisible(not on and not self.state.against_ai)
         self.end_button.setVisible(on)
         self.end_button.setEnabled(on)
         self.restart_button.hide()
@@ -1235,22 +1403,98 @@ class Practice(QWidget):
             watching=watching,
         )
 
+    def launch_watch(self, *, record_only=False):
+        if self.busy or not self.ready or self.state.against_ai:
+            return
+        if record_only and self.spectator.record.isHidden():
+            return
+        match = replace(self.state.match)
+        self.spectator.reset()
+        try:
+            if reason := spectate.reason(match):
+                raise ValueError(reason)
+            ensure_idle()
+            spec = self.match_spec()
+        except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
+            self.problem_notice(str(exc) or "Check both replay openings.", check=True)
+            return
+        prepare = partial(
+            spectate.prepare_pair,
+            self.originals,
+            self.provider,
+            match,
+            spec,
+            replay=self.state.game if self.state.from_replay else None,
+        )
+        self.worker = spectate.WatchWorker(
+            prepare,
+            self.host.service,
+            sides=spectate.watch_sides(self.state),
+            record_only=record_only,
+            parent=self,
+        )
+        self.worker.stage.connect(self.spectator.change)
+        self.worker.clock.connect(self.spectator.recording_clock)
+        self.worker.finished.connect(self.watch_finished)
+        self.error = ""
+        self.started = now()
+        self.clear_notice()
+        self.lock(True, watching=True)
+        self.spectator.change("Checking both openings")
+        try:
+            self.worker.start()
+        except (RuntimeError, OSError) as exc:
+            self.worker.error = str(exc) or "The match could not start."
+            self.watch_finished()
+
+    def watch_finished(self):
+        worker = self.worker
+        self.worker = None
+        worker.deleteLater()
+        self.battlefield.finish()
+        self.overlay.show()
+        self.keys.show()
+        self.lock(False, watching=True)
+        self.stage = ""
+        if self.host.closing:
+            return
+        self.spectator.finish(worker)
+        self.host.next_bounds = self.host.next_search = 0
+        self.host.last_status = None
+        self.host.tick()
+        if self.close_after:
+            QTimer.singleShot(0, self.host.close)
+
     def launch(self):
         if self.busy or not self.ready:
             return
+        self.spectator.reset()
         # Refuse before hiding an existing game's overlay. The worker checks again at launch.
         try:
             ensure_idle()
         except (RuntimeError, OSError) as exc:
             self.failure(str(exc))
-            self.problem_notice(str(exc))
+            self.problem_notice(str(exc), title="Cannot start practice", check=True)
             return
         self.message.setStyleSheet("")
         self.status.setStyleSheet("")
         self.refresh_keys()
+        if self.state.against_ai:
+            try:
+                # The map may have disappeared after the preview loaded.
+                map_bytes(self.state.ai.arena)
+            except (ValueError, KeyError, OSError) as exc:
+                self.ladder_problem(self.state.ai.arena, exc)
+                return
         try:
             spec = self.match_spec()
-        except (ValueError, OSError, RuntimeError, KeyError, TypeError) as exc:
+        except MapUnavailable as exc:
+            self.blocked(str(exc), original=self.adaptive, retry_map=not self.adaptive)
+            return
+        except RuntimeError as exc:
+            self.blocked(str(exc), unsupported=self.ticket is not None)
+            return
+        except (ValueError, OSError, KeyError, TypeError) as exc:
             self.blocked(str(exc))
             return
         prepare = (
@@ -1276,10 +1520,14 @@ class Practice(QWidget):
         self.attempt = 0
         self.started = now()
         self.clear()
-        self.notice.hide()
+        self.clear_notice()
         self.lock(True)
         self.changed("Starting SC2" if self.state.against_ai else "Starting opponent")
-        self.worker.start()
+        try:
+            self.worker.start()
+        except (RuntimeError, OSError) as exc:
+            self.failure(str(exc) or "The match could not start. Check again.")
+            self.finished()
 
     def changed(self, stage):
         if not self.busy or self.worker.stop_requested.is_set():
@@ -1472,6 +1720,10 @@ class Practice(QWidget):
         if not self.busy:
             return
         self.worker.stop_requested.set()
+        if isinstance(self.worker, spectate.WatchWorker):
+            self.stage = "Stopping"
+            self.spectator.stopping()
+            return
         if not self.hud.sample:
             self.elapsed.clear()
         self.stage = "Stopping"
@@ -1485,12 +1737,15 @@ class Practice(QWidget):
     def request_close(self):
         if self.close_after:
             return
+        watching = isinstance(self.worker, spectate.WatchWorker)
         if (
             self.stage == "Stopping"
             or QMessageBox.question(
                 self,
-                "End practice?",
-                "Close this practice match and exit Companion?",
+                "End bot match?" if watching else "End practice?",
+                "Stop the bot match and exit Companion?"
+                if watching
+                else "Close this practice match and exit Companion?",
                 QMessageBox.Yes | QMessageBox.Cancel,
                 QMessageBox.Cancel,
             )
@@ -1524,7 +1779,11 @@ class Practice(QWidget):
         self.show_comparison(True)
         self.progress.show_attempt(self.training, review=True)
         if self.error:
-            self.problem_notice(self.error, check=True)
+            self.problem_notice(
+                self.error,
+                check=True,
+                title="Practice stopped" if self.attempt else "Match failed to start",
+            )
             if self.adaptive:
                 self.ready = False
                 self.start_button.setEnabled(False)

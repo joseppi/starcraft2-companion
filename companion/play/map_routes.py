@@ -6,6 +6,7 @@ from heapq import heappop, heappush
 from math import dist, inf, sqrt
 from xml.etree import ElementTree
 
+from companion.ladder import distance_label
 from companion.map_preview import load
 from companion.opponents.atlas import approximate
 from companion.opponents.terrain import Point
@@ -251,23 +252,15 @@ def span(values):
     return str(low) if low == high else f"{low}–{high}"
 
 
-# Outer thirds of the nine 5.0.17 ladder maps. One median per map, rounded
-# to tiles. Leave ties that straddle a boundary (30 to the natural) unmarked.
-def route_length(legs, short, long):
-    distances = [round(leg.tiles) for leg in legs]
-    if max(distances) <= short:
-        return "Short"
-    if min(distances) >= long:
-        return "Long"
-    return ""
+def route_length(legs, metric):
+    """Only call out consistently short or long routes in the travel note."""
+    length = distance_label(metric, (round(leg.tiles) for leg in legs))
+    return length if length in ("Short", "Long") else ""
 
 
 def expansion_note(routes, worker):
-    for legs, low, high, site in (
-        (routes.natural, 29, 35, "natural"),
-        (routes.third, 32, 37, "third"),
-    ):
-        length = route_length(legs, low, high)
+    for legs, site in ((routes.natural, "natural"), (routes.third, "third")):
+        length = route_length(legs, site)
         if length:
             return f"{worker}  ·  {length} walk to {site}"
     return f"{worker} travel  ·  Possible bases"

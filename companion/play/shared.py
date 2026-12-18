@@ -21,7 +21,8 @@ __all__ = (
 def indexed(store):
     """Reuse the browser's pair validation and full search text without reading steps."""
     if hasattr(store, "summaries"):
-        deck = Deck.read(store, None, {}, saved=False)
+        # Keep the second player for From Replay even if their plan was disrupted.
+        deck = Deck.read(store, None, {}, saved=False, include_interrupted=True)
         for choice in deck.openings:
             yield choice.card, choice.text
         return

@@ -7,6 +7,7 @@ from companion.model import Build
 from companion.opponents.tickets import Ticket
 from companion.opponents.tracker import FPS, LIMIT
 from companion.planning.catalog import opening
+from companion.planning.readiness import REVIEWED, Benchmark, build_benchmark
 
 from . import queenbot, shared
 from .client import MatchSpec
@@ -17,6 +18,9 @@ MAX_SECONDS = round(LIMIT / FPS)
 
 def opening_seconds(card):
     """Whole seconds that the user can actually select on the Play duration control."""
+    if card.practice_match:
+        # Practice history is for reviewing previous attempts, never new targets.
+        return 0
     horizon = card.frames if card.frames is not None else card.end
     return min(MAX_SECONDS, int(horizon / FPS))
 
@@ -45,7 +49,7 @@ class Opening:
     saved: bool = False
     archived: bool = False
     search: str = ""
-    count_label: str = ""
+    point: Benchmark | None = None
 
     @property
     def duration(self):
@@ -81,17 +85,15 @@ class Opening:
             raise ValueError("This replay has no opening to practice.")
         name = shared.benchmarks.short_title(card)
         point = shared.benchmarks.benchmark(card)
-        army, frame = point.counts, point.frame
-        caption = shared.ticket_art.compact_time(point)
         return cls(
             card.id,
             card.player,
             card.race,
             name,
             card.map_name,
-            card.tag,
-            army,
-            frame,
+            card.badge,
+            point.counts,
+            point.frame,
             endpoint,
             maximum,
             card.origin,
@@ -101,12 +103,13 @@ class Opening:
             saved=saved,
             archived=archived,
             search=search,
-            count_label=caption,
+            point=point,
         )
 
     @classmethod
     def library(cls, key, build):
         info = opening(build)
+        point = build_benchmark(build, info)
         side = reviewed_side(build)
         if build.source == "Replay" and build.track:
             side = build.origin, build.track.pid
@@ -115,21 +118,24 @@ class Opening:
             key,
             build.player or "You",
             "Terran",
-            info.title,
+            point.title_for(info) if point else info.title,
             build.map_name,
             info.tag,
-            info.army,
-            info.ready or 0,
+            point.counts if point else info.army,
+            point.frame if point else 0,
             build.cutoff,
             origin=origin,
             pid=pid,
             build=build,
             saved=True,
+            point=point,
         )
 
     @classmethod
-    def prepared(cls, t, side=None):
+    def prepared(cls, t, side=None, point=None):
         origin, pid = side or ("", 0)
+        if not point and side and t.status != "Custom":
+            point = REVIEWED.get(side)
         return cls(
             f"{origin}:{pid}" if origin and pid else t.key,
             t.player,
@@ -137,12 +143,13 @@ class Opening:
             t.title,
             t.arena,
             t.style,
-            t.army,
-            round(t.duration * FPS),
+            point.counts if point else t.army,
+            point.frame if point else round(t.duration * FPS),
             t.duration,
             origin=origin,
             pid=pid,
             ticket=t,
+            point=point,
         )
 
     def recorded(self, recording):

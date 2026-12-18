@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 from companion.model import stamp
 from companion.opponents.sources import ShorterOpening, open_replay, prepare, sources
 from companion.sidebar import OpeningTitle
-from companion.widgets import Scrub, box, button, combo, label, row
+from companion.widgets import Scrub, box, button, choose_replay, combo, label, row
 
 
 class Result(QObject):
@@ -389,9 +389,7 @@ class ImportOpponent(QDialog):
             self.read(self.filtered[row_index])
 
     def browse(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Open local replay", "", "StarCraft II replay (*.SC2Replay *.sc2replay)"
-        )
+        path = choose_replay(self, "Open local replay")
         if path:
             self.read(Path(path))
 

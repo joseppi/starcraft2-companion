@@ -1,20 +1,59 @@
 """Read the shared index and original replay sources without changing Library state."""
 
-from collections import OrderedDict, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from companion.browsing.extract import extract
+from companion.browsing.estimates import estimate
+from companion.browsing.extract import extract, read_openings
 from companion.browsing.library import ERRORS as BROWSE_ERRORS
 from companion.browsing.openings import RACES
 from companion.opponents import sources, starts
 from companion.opponents.compiler import UnsupportedOpening
+from companion.opponents.tickets import UNIT_LABELS, MapUnavailable, Ticket
 from companion.opponents.tickets import Catalog as Opponents
-from companion.opponents.tickets import MapUnavailable, Ticket
+from companion.opponents.tracker import ARMY
 from companion.opponents.transfer import retain
+from companion.opponents.zerg import MORPH_FROM
+from companion.planning.readiness import ESTIMATED, PRODUCED, PRODUCTION_LIMIT, REVIEWED, Benchmark
 
 from . import queenbot, shared
 from .session import Opening, Replay, dark_preset, opening_seconds
+
+
+def prepared_point(plan):
+    """Prepared variants can outlive their replay. Only count completed goals."""
+    end = plan["cutoff"]
+    # A shorter rehearsal still belongs to the same reviewed replay participant.
+    if reviewed := REVIEWED.get((plan["replay_sha256"], plan["pid"])):
+        return reviewed
+    units = defaultdict(lambda: ([], []))
+    upgrades = {}
+    produced = Counter()
+    frame = min(PRODUCTION_LIMIT, end)
+    for goal in sorted(plan["goals"], key=lambda g: g["end"]):
+        kind, at, n = goal["kind"], goal["end"], goal["count"]
+        if kind == "BLINKTECH" and at <= end:
+            upgrades["Blink"] = at
+        if kind not in ARMY or not 1 <= n <= 200:
+            continue
+        if (parent := MORPH_FROM.get(kind)) in ARMY:
+            units[parent.title()][1].extend([goal["start"]] * n)
+        if at <= end:
+            name = UNIT_LABELS.get(kind, kind.title())
+            units[name][0].extend([at] * n)
+            if at <= frame:
+                produced[name] += n
+    for _, exits in units.values():
+        exits.sort()
+    if point := estimate(plan["race"], plan["style"], units, upgrades, losses={}):
+        return Benchmark(
+            point.frame,
+            ESTIMATED,
+            point.counts,
+            "Estimated from prepared completion times. Unit losses are unavailable.",
+        )
+    return Benchmark(frame, PRODUCED, tuple(produced.most_common(4)))
 
 
 class Catalog(Opponents):
@@ -23,6 +62,7 @@ class Catalog(Opponents):
     def __init__(self, *args):
         super().__init__(*args)
         self.identities = {}
+        self.points = {}
 
     def map_data(self, arena):
         try:
@@ -46,6 +86,7 @@ class Catalog(Opponents):
             if current is not None:
                 starts.require(self, plan)
             self.identities[key] = (plan["replay_sha256"], plan["pid"])
+            self.points[key] = prepared_point(plan)
         return ticket, plan
 
     def resolve(self, ticket):
@@ -63,7 +104,7 @@ class Roster:
     saved_games: dict = field(default_factory=dict)
     issue: str = ""
 
-    def merged(self, builds, tickets, identities, direct, preset):
+    def merged(self, builds, tickets, identities, direct, preset, *, points=None):
         """One choice per replay participant, independent of prepared durations."""
         saved = dict(self.saved)
         all_sides = dict(self.openings)
@@ -95,7 +136,9 @@ class Roster:
         prepared = {}
         pairs = defaultdict(dict)
         for ticket in tickets.values():
-            side = Opening.prepared(ticket, identities.get(ticket.key))
+            side = Opening.prepared(
+                ticket, identities.get(ticket.key), (points or {}).get(ticket.key)
+            )
             previous = prepared.get(side.identity)
             if previous and abs(previous.duration - 300) <= abs(side.duration - 300):
                 continue
@@ -109,6 +152,19 @@ class Roster:
                     games[origin] = Replay((a, b), a.ticket.map_id)
         for identity, side in prepared.items():
             all_sides.setdefault(identity, side)
+        # Keep the replay pair intact. A forced response cannot supply an
+        # independent plan unless the player deliberately kept that side.
+        disrupted = {
+            s.identity
+            for game in games.values()
+            for s in game.sides
+            if s.card and s.card.replay_only
+        }
+        for identity in disrupted:
+            if identity in self.saved:
+                all_sides[identity] = self.saved[identity]
+            else:
+                all_sides.pop(identity, None)
         humans = {s.key: s for s in all_sides.values() if s.can_play}
         bots = {s.key: s for s in all_sides.values() if s.can_control}
         if preset:
@@ -140,6 +196,7 @@ class ReadOnlyTickets:
         self.issue = issue
         self.archive = archive
         self._pair = {}
+        self._research = {}
 
     @classmethod
     def from_browser(cls, browser):
@@ -202,7 +259,33 @@ class ReadOnlyTickets:
             return side.recorded(self._pair[side.identity])
         if self.store is None:
             return side
-        return side.recorded(self.store.load(side.identity, saved=side.saved))
+        recording = self.store.load(side.identity, saved=side.saved)
+        if recording.card.research is None:
+            # Play can be opened before the Library worker refreshes an older save.
+            # Only read this selection and keep the result local to this session.
+            try:
+                recording = self._with_research(recording)
+            except BROWSE_ERRORS:
+                pass  # The recorded building starts are still usable without the source.
+        return side.recorded(recording)
+
+    def _with_research(self, recording):
+        card = recording.card
+        if card.id not in self._research:
+            if not (raw := self.original(card.origin)):
+                return recording
+            pair = read_openings(raw, card.origin, card.event)
+            self._research = {r.card.id: r.card for r in pair}
+        source = self._research.get(card.id)
+        if (
+            not source
+            or source.practice_match
+            or (source.team, source.matchup) != (card.team, card.matchup)
+            or card.frames not in (None, source.frames)
+        ):
+            return recording
+        updated = card.model_copy(update={"research": source.research, "frames": source.frames})
+        return recording.model_copy(update={"card": updated})
 
     def original(self, origin):
         if self.archive is not None:

@@ -11,7 +11,7 @@ from companion.opponents.rules import BUILDINGS
 from companion.opponents.tracker import structure_kind
 from companion.opponents.zerg import FOUNDATIONS
 from companion.planning.spec import LOOPS
-from companion.research import RESEARCH
+from companion.research import REPLAY_UPGRADES, RESEARCH_NAMES
 
 from .timing import HOME_BASE
 from .training_data import ATTACHED, Catalogue, TrainingData, TrainingTracker
@@ -152,7 +152,18 @@ def other_structures(data, race):
 
 def unit_names(game, *, targets=(), race="Terran"):
     data = game.request("data", unit_type_id=True, upgrade_id=True)
+    targets = frozenset(targets)
     names = terran_structures(data, targets) if race == "Terran" else other_structures(data, race)
+    # Stim has its own check for a completed Barracks Tech Lab.
+    research = (targets & RESEARCH_NAMES) - {"Stimpack"}
+    if research:
+        names.research = tuple(
+            (upgrade.upgrade_id, upgrade.ability_id, name)
+            for upgrade in getattr(data, "upgrades", ())
+            if (name := REPLAY_UPGRADES.get(upgrade.name.lower())) in research
+            and upgrade.upgrade_id
+            and upgrade.ability_id
+        )
     names.mineral_costs = mineral_costs(data, names, race)
     if race == "Terran" and ATTACHED in targets:
         names.training = Catalogue(data)
@@ -190,18 +201,6 @@ def terran_structures(data, targets):
                 result.stim_ability = upgrade.ability_id
                 result.stim_upgrade = upgrade.upgrade_id
                 break
-    research = {
-        record[2]: name
-        for name, record in RESEARCH.items()
-        if name in targets and name != "Stimpack"
-    }
-    if not research:
-        return result
-    result.research = tuple(
-        (upgrade.upgrade_id, upgrade.ability_id, research[upgrade.name])
-        for upgrade in getattr(data, "upgrades", ())
-        if upgrade.name in research and upgrade.upgrade_id and upgrade.ability_id
-    )
     return result
 
 
@@ -321,6 +320,11 @@ class Tracker:
                 self._record(events, loop, self.upgrades, u.tag, name, complete)
                 continue
             self._record(events, loop, self.seen, u.tag, name, complete)
+            # A Lair or Hive still researches upgrades after the base morphs.
+            if not u.is_flying and u.build_progress == 1:
+                for _, ability, upgrade in self.names.research:
+                    if progressing(u, ability):
+                        self._record(events, loop, self.upgrades, upgrade, upgrade, False)
             if not complete or transformed:
                 continue
             if name == "Command Center" and upgrading_base(u, self.names.orbital_ability):
@@ -330,9 +334,6 @@ class Tracker:
             if name == "Barracks Tech Lab" and progressing(u, self.names.stim_ability):
                 researching = True
                 self._record(events, loop, self.upgrades, "Stimpack", "Stimpack", False)
-            for _, ability, upgrade in self.names.research:
-                if progressing(u, ability):
-                    self._record(events, loop, self.upgrades, upgrade, upgrade, False)
         if self.training and not researching and "Stimpack" in self.upgrades:
             name, number, done = self.upgrades["Stimpack"]
             if not done:

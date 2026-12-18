@@ -53,9 +53,9 @@ class Simulation:
         self.reset()
         return True
 
-    def wait(self, stopped, retry):
+    def wait(self, stopped, retry=None):
         """Keep observing during a pause, without banking any elapsed wall time."""
-        if stopped.is_set() or retry.is_set():
+        if stopped.is_set() or (retry and retry.is_set()):
             return False
         with self._lock:
             if self._running.is_set():
@@ -74,7 +74,7 @@ class Simulation:
         if delay > 0:
             sleep(delay)
         with self._lock:
-            if self._due != due or stopped.is_set() or retry.is_set():
+            if self._due != due or stopped.is_set() or (retry and retry.is_set()):
                 return False
             t = now()
             # Absorb small wakeup jitter. Rebase after stalls to avoid a burst.

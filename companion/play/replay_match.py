@@ -122,7 +122,10 @@ def check(plan, data, adaptation=None):
             raise RuntimeError(f"The local QueenBot installation changed. Check {name}.")
 
 
-def join(game, race, ports, *, controller, slot=2):
+def join(game, race, ports, *, controller, slot=2, player=""):
+    # Keep practice recordings identifiable even in a mirror. Stay within
+    # the short ASCII names accepted by the local multiplayer client.
+    name = "".join(c for c in player if c.isascii() and (c.isalnum() or c in "_-"))[:12]
     options = {
         "raw": True,
         "score": controller,
@@ -136,7 +139,7 @@ def join(game, race, ports, *, controller, slot=2):
         options["feature_layer"] = {"resolution": tiny, "minimap_resolution": tiny}
     game.player = game.request(
         "join_game",
-        player_name=(f"Bot {slot} {race}" if controller else race),
+        player_name=(f"Bot {slot} {name or race}" if controller else race),
         race=RACES[race],
         options=options,
         server_ports={"game_port": ports[2], "base_port": ports[3]},

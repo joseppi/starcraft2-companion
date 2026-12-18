@@ -36,8 +36,15 @@ def prepare(catalog, cache, tickets, ticket, previous, choices, revision, anothe
     if not eligible:
         raise ValueError("No compatible two-start maps installed.")
     target = next((e for e in eligible if e.digest == previous), None)
-    if target is None and previous:
-        return Layout(choices, None, revision, error="Map no longer installed. Select another map.")
+    if target is None and previous and not another:
+        # A local replay can supply its original map without registering it
+        # for every other opponent. Keep an explicit new selection possible.
+        return Layout(
+            choices,
+            None,
+            revision,
+            error="This map is unavailable for the selected opening. Choose another map.",
+        )
     layout = Layout(choices, target, revision)
     candidates = [target] if target else []
     if another:

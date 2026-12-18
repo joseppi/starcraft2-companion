@@ -844,6 +844,58 @@ def test_practice_warning_does_not_move_the_building_crossing(page, monkeypatch,
     page.hud.reset()
 
 
+def test_research_on_the_strip_crosses_at_order_and_resolves_on_observed_start(page, monkeypatch):
+    monkeypatch.setattr(hud, "game_area", lambda pid: QRect(0, 0, 1920, 1080))
+    name = "Infantry Weapons Level 1"
+    build = SessionBuild(
+        "Weapons",
+        "Test",
+        "Terran",
+        "TvZ",
+        "a" * 64,
+        300,
+        (RecordedStart(6273 / LOOPS, name, None), RecordedStart(290, "Supply Depot", None)),
+    )
+    display = page.hud
+    display.select(build)
+    display.begin(555)
+    overlay = page.host.overlay
+    cue = display.targets[name, 1][0]
+    for loop, state in ((6250, "ready"), (6273, "now"), (6279, "done")):
+        events = (Event(loop, name, 1, "started"),) if state == "done" else ()
+        sample = Sample(
+            loop, 150, 150, 50, 64, 31, events, tracked={name}, mineral_costs=((name, 100),)
+        )
+        display.update(sample, sample.seconds)
+        assert display.paint(sample.seconds)
+        assert overlay.highlights.state(cue, overlay.t, overlay.next_cue()) == state
+        if state != "done":
+            assert display.readout.parts[-1] == "Next   +1 Infantry Weapons"
+        else:
+            assert display.readout.parts[-1] == "Next   Supply Depot"
+        if state == "now":
+            rect = next(r for c, r, _ in overlay.sprites() if c is cue)
+            assert rect.left() == pytest.approx(overlay.axis()[0])
+        assert not overlay.grab().isNull()
+    display.reset()
+
+
+def test_missed_building_cannot_hide_a_due_upgrade_or_override_challenge_mode(page):
+    display = page.hud
+    display.begin(555)
+    cue, target = display.targets["Stimpack", 1]
+    sample = Sample(
+        target, 200, 200, 30, 40, 20, (), tracked={"Stimpack"}, mineral_costs=(("Stimpack", 100),)
+    )
+    display.update(sample, sample.seconds)
+    state = page.host.overlay.highlights
+    building = display.build.visible[0]
+    assert state.state(cue, sample.seconds, building) == "now"
+    state.challenge = True
+    assert state.state(cue, sample.seconds, building) == "later"
+    display.reset()
+
+
 def test_gas_delay_stays_with_its_own_cue_and_first_start(page, tracker, monkeypatch):
     monkeypatch.setattr(screen.Worker, "start", lambda self: None)
     page.launch()

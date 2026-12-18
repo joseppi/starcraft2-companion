@@ -20,6 +20,7 @@ from s2clientprotocol import sc2api_pb2 as sc
 from websockets.sync.client import connect
 
 from companion.map_depot import LADDER, cached_archive
+from companion.sc2_paths import documents
 
 from . import ownership, profiles
 
@@ -84,13 +85,6 @@ def participants(info):
     return slots
 
 
-def documents():
-    path = ctypes.create_unicode_buffer(260)
-    if ctypes.windll.shell32.SHGetFolderPathW(None, 5, None, 0, path) == 0:
-        return Path(path.value) / "StarCraft II"
-    return Path.home() / "Documents" / "StarCraft II"
-
-
 def versions(root):
     return {
         int(path.parent.name[4:]): path
@@ -148,7 +142,7 @@ def map_bytes(arena):
 def ensure_idle():
     for process in psutil.process_iter(["name"]):
         if (process.info["name"] or "").lower() in CLIENTS:
-            raise RuntimeError("StarCraft II is already open. Close it before starting practice.")
+            raise RuntimeError("StarCraft II is already open. Close it and try again.")
 
 
 def external_environment(bundle):
@@ -302,7 +296,7 @@ class LocalGame:
         return self.serial
 
     def _receive(self, name, serial):
-        timeout = 65 if name in {"create_game", "join_game", "restart_game"} else 10
+        timeout = 65 if name in {"create_game", "join_game", "restart_game", "start_replay"} else 10
         deadline = now() + timeout
         while not self.cancelled():
             try:
@@ -480,6 +474,15 @@ def session(spec, folder, progress, cancelled):
     """Own one verified retail game for the lifetime of a built-in AI match."""
     ensure_idle()
     data = map_bytes(spec.arena)
+    with single_client(spec, folder, progress, cancelled) as game:
+        progress("Loading map")
+        game.create(data)
+        yield game
+
+
+@contextmanager
+def single_client(spec, folder, progress, cancelled):
+    """Reserve a fresh local client for either practice or replay playback."""
     exe = locate()
     verify_binary(exe)
     with ownership.claim(), shared_settings():
@@ -487,10 +490,9 @@ def session(spec, folder, progress, cancelled):
             reserve.bind(("127.0.0.1", 0))
             port = reserve.getsockname()[1]
         ensure_idle()
-        progress("Starting SC2")
+        if progress:
+            progress("Starting SC2")
         with open_client(exe, folder, port, spec, cancelled) as game:
-            progress("Loading map")
-            game.create(data)
             yield game
 
 

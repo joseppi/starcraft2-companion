@@ -253,6 +253,48 @@ def test_active_orbital_morph_can_omit_progress_on_the_retail_client(tracker):
     )
 
 
+@pytest.mark.parametrize(
+    "race,home,producer,raw_name,label",
+    [
+        (
+            "Terran",
+            "CommandCenter",
+            "EngineeringBay",
+            "TerranInfantryWeaponsLevel1",
+            "Infantry Weapons Level 1",
+        ),
+        ("Protoss", "Nexus", "CyberneticsCore", "WarpGateResearch", "Warp Gate research"),
+        ("Protoss", "Nexus", "Forge", "ProtossGroundArmorsLevel2", "Protoss Ground Armor Level 2"),
+        ("Zerg", "Hatchery", "SpawningPool", "ZerglingMovementSpeed", "Metabolic Boost"),
+        ("Zerg", "Hatchery", "Lair", "overlordspeed", "Pneumatized Carapace"),
+    ],
+)
+def test_replay_research_uses_own_active_orders_and_completion_ids(
+    race, home, producer, raw_name, label
+):
+    data = sc.ResponseData()
+    for uid, name in {**BASE, 101: home, 102: producer}.items():
+        data.units.add(unit_id=uid, name=name)
+    data.upgrades.add(upgrade_id=103, name=raw_name, ability_id=104, mineral_cost=125)
+    game = Mock()
+    game.request.return_value = data
+    names = unit_names(game, race=race, targets=(label,))
+    assert (label, 125) in names.mineral_costs
+    tracker = Tracker(1, names)
+    assert label in tracker.tracked
+    tracker.read(frame(1, unit(1, 101), unit(2, 102)))
+    active = unit(2, 102, orders=[(104, 0.1)])
+    active.owner = 2
+    assert not tracker.read(frame(2, active)).events
+    assert not tracker.read(frame(3, unit(2, 102, orders=[(103, 0.5), (104, 0.1)]))).events
+    assert not tracker.read(frame(4, unit(2, 102, orders=[(104, 0)]))).events
+    active.owner = 1
+    assert tracker.read(frame(5, active)).events == (Event(5, label, 1, "started"),)
+    assert tracker.read(frame(6, upgrades=[103])).events == (Event(6, label, 1, "complete"),)
+    assert not tracker.read(frame(7, upgrades=[103])).events
+    assert not unit_names(game, race=race).research
+
+
 def test_stim_requires_active_research_on_own_completed_barracks_lab(tracker):
     tracker.read(frame(1, unit(1, 37), unit(2, 39)))
     assert not tracker.read(frame(2, unit(1, 37, orders=[(731, 0.8), (730, 0.2)]))).events
