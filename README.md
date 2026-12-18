@@ -8,7 +8,7 @@
 [![Windows checks](https://github.com/joseppi/starcraft2-companion/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/joseppi/starcraft2-companion/actions/workflows/windows.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-476892)](LICENSE)
 
-![SC2 Companion overview: 2D Replay Map, Library, Game Plan, and Play](docs/images/hero.webp)
+![SC2 Companion quick tour: 2D Replay Map, Library timeline, Game Plan, and Play](docs/images/hero.webp)
 
 ## What this app does
 
@@ -33,17 +33,13 @@
 
 Drop any `.SC2Replay` or browse tournament packs in **Discover**. Scrub the **Replay Map** to see unit positions, economy, upgrades, and **Battle Reports** for every fight.
 
-https://github.com/user-attachments/assets/360c49b5-de31-4f59-9465-74fb64752cb4
-
-![Discover Replay Map showing 2D battlefield playback, Battle Reports, and live economy](docs/images/replay-map.png)
+![Discover Replay Map demo showing 2D battlefield playback, Battle Reports, and live economy](docs/images/replay-map-demo.webp)
 
 ## Learn pro build orders & hit your timings
 
 Pick a build in **Library**, scrub **Units alive** and **Production history**, or click **Recall** to test yourself from memory.
 
-https://github.com/user-attachments/assets/a7e2a3d6-0fce-47f4-8bbd-4fa947620bd9
-
-![Library with build order timeline, surviving units, and production history](docs/images/library.png)
+![Library demo with build order timeline, surviving units, and production history](docs/images/library-demo.webp)
 
 Start a Faster game and trigger each building or upgrade as its icon's **left edge hits the white line**.
 
