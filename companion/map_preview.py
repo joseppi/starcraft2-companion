@@ -1,7 +1,8 @@
 """Render playable terrain and landmarks from the map's own MPQ, off the UI thread."""
 
 import json
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from io import BytesIO
 from itertools import combinations
@@ -15,6 +16,7 @@ from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPen, QPolygon
 from . import map_depot
 
 EDGE = 672
+ROUTE_LABELS = frozenset({"", "Short", "Typical", "Long", "Varies"})
 
 
 @dataclass(frozen=True)
@@ -28,6 +30,9 @@ class Preview:
     # Older annotated PNGs lack the origin needed to project replay coordinates.
     left: int | None = None
     bottom: int | None = None
+    ground: str = ""
+    natural: str = ""
+    third: str = ""
 
     @property
     def bounds(self):
@@ -179,8 +184,33 @@ class ReplayPreview(Preview):
     landmarks: Landmarks
 
 
+def route_labels(mpq, spawns):
+    from .ladder import distance_label
+    from .play.map_routes import boards, routes
+
+    try:
+        measured = routes(boards(mpq, spawns))
+    except (ValueError, KeyError, TypeError, IndexError, OSError, ElementTree.ParseError):
+        return "", "", ""
+    return (
+        distance_label("ground", (round(leg.tiles) for leg in measured.ground))
+        if measured.ground
+        else "",
+        distance_label("natural", (round(leg.tiles) for leg in measured.natural))
+        if measured.natural
+        else "",
+        distance_label("third", (round(leg.tiles) for leg in measured.third))
+        if measured.third
+        else "",
+    )
+
+
 def render(data):
-    return load(data)[0]
+    result, mpq = load(data)
+    ground, natural, third = route_labels(mpq, result.spawns)
+    if ground or natural or third:
+        return replace(result, ground=ground, natural=natural, third=third)
+    return result
 
 
 def load(data, *, detailed=False):
@@ -223,6 +253,7 @@ def cached_preview(path):
                 v is None or (type(v) is int and 0 <= v <= 1024)
                 for v in (result.left, result.bottom)
             )
+            and all(v in ROUTE_LABELS for v in (result.ground, result.natural, result.third))
         ):
             return result
     except (ValueError, TypeError):
@@ -247,4 +278,60 @@ def preview(folder, key):
             target.commit()
     except OSError:
         pass
+    return result
+
+
+preview.cache_clear = lambda: None
+
+
+def _save_preview_meta(path, result):
+    meta = {k: v for k, v in vars(result).items() if k != "image"}
+    result.image.setText("melee", json.dumps(meta))
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        target = QSaveFile(str(path))
+        if target.open(QIODevice.WriteOnly) and result.image.save(target, "PNG"):
+            target.commit()
+    except OSError:
+        pass
+
+
+def _pool_match(key, title):
+    from .ladder import POOL
+
+    def norm(name):
+        cleaned = re.sub(r"^\[(?:EWC|ESL|M)\]\s*", "", name.split(" · ")[0], flags=re.IGNORECASE)
+        return cleaned.casefold().removesuffix(" le")
+
+    if key:
+        for pool_name, edition in POOL.items():
+            if edition.digest == key:
+                return pool_name
+    if title:
+        wanted = norm(title)
+        for pool_name in POOL:
+            if norm(pool_name) == wanted:
+                return pool_name
+    return ""
+
+
+def enrich_routes(folder, key, result, title=""):
+    if result is None or result.ground:
+        return result
+    if pool_name := _pool_match(key, title):
+        from .ladder import characteristics
+
+        ground, _air, natural, third = characteristics(pool_name)
+        return replace(result, ground=ground, natural=natural, third=third)
+    if key and (archive := map_depot.cached_archive(key)):
+        try:
+            _, mpq = load(archive)
+        except (ValueError, KeyError, TypeError, OSError):
+            return result
+        ground, natural, third = route_labels(mpq, result.spawns)
+        if ground or natural or third:
+            updated = replace(result, ground=ground, natural=natural, third=third)
+            if folder:
+                _save_preview_meta(folder / "map-previews" / f"v1-{key}.png", updated)
+            return updated
     return result

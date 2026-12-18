@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
 from . import discovery
 from .browsing.discover import RaceDiscovery
 from .browsing.openings import REVIEW
-from .dialogs import Review
 from .getting_started import TANK_NAME, GuideCue, is_tank_drop
 from .map_depot import MapCard
 from .model import DensityError, layout, precise
@@ -514,13 +513,6 @@ class Discover(QWidget):
             if existing:
                 if self.service.selected != existing:
                     self.service.choose(existing)
-            elif self.dense:
-                dlg = Review(self.host, [b])
-                accepted = dlg.exec()
-                dlg.deleteLater()
-                if not accepted:
-                    return
-                reviewed = dlg.use_saved
             else:
                 self.service.save(b)
         except (ValueError, KeyError) as exc:

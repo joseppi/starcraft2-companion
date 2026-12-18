@@ -10,9 +10,10 @@ from operator import attrgetter
 from .opponents.tracker import FPS
 from .replay_timeline import ARMY, WORKERS
 
-QUIET = round(5 * FPS)
+QUIET = round(12 * FPS)
 RADIUS = 10
-ARMY_RADIUS = 18
+ARMY_RADIUS = 22
+BASE_RADIUS = 16
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,13 +37,9 @@ class Battle:
 
     @property
     def label(self):
-        # A, B, ... Z, AA, AB. Never recycle a label after a notification leaves.
-        name = ""
-        n = self.number
-        while n:
-            n, letter = divmod(n - 1, 26)
-            name = chr(65 + letter) + name
-        return name
+        # A..Z, then A1..Z1, A2..Z2 when past 26 battles. Never recycle a label.
+        index, letter = divmod(self.number - 1, 26)
+        return chr(65 + letter) if not index else f"{chr(65 + letter)}{index}"
 
     @property
     def start(self):
@@ -97,12 +94,25 @@ def centroid(marks):
     return sum(m.x for m in marks) / len(marks), sum(m.y for m in marks) / len(marks)
 
 
+def _base_anchor(frame, x, y, bases):
+    """Return a stable anchor for the nearest active base within BASE_RADIUS, else None."""
+    best, best_dist = None, BASE_RADIUS
+    for b in bases:
+        if b.frame <= frame and (b.until is None or frame < b.until):
+            d = hypot(x - b.x, y - b.y)
+            if d <= best_dist:
+                best_dist = d
+                best = (b.owner, round(b.x), round(b.y))
+    return best
+
+
 class _Fight:
-    def __init__(self):
+    def __init__(self, base_anchor=None):
         self.losses = []
         self.recent = deque()
         self.army_losses = 0
         self.last_activity = 0
+        self.base_anchor = base_anchor
 
     def add(self, loss):
         self.losses.append(loss)
@@ -120,6 +130,12 @@ class _Fight:
         for other in tuple(active):
             if len(other.losses) != 1 or not other.army_losses:
                 continue
+            if (
+                self.base_anchor is not None
+                and other.base_anchor is not None
+                and self.base_anchor != other.base_anchor
+            ):
+                continue
             hit = other.losses[0]
             if any(hypot(m.x - hit.x, m.y - hit.y) <= ARMY_RADIUS for m in pair):
                 self.add(hit)
@@ -129,7 +145,12 @@ class _Fight:
             self.losses.sort(key=attrgetter("frame"))
             self.recent = deque(self.losses)
 
-    def distance(self, event):
+    def distance(self, event, anchor=None):
+        if self.base_anchor is not None and anchor is not None:
+            if self.base_anchor != anchor:
+                return float("inf")
+            cx, cy = centroid(self.recent)
+            return hypot(cx - event.x, cy - event.y)
         # A damage sample can keep a fight open past its last casualty. Keep that
         # location as the anchor so a batch of samples cannot move the front.
         cutoff = min(event.frame - QUIET, self.losses[-1].frame - 1)
@@ -151,11 +172,12 @@ class _Fight:
         return nearest
 
 
-def battles(losses, end, *, contacts=()):
+def battles(losses, end, *, contacts=(), bases=()):
     """Only losses start fights. Nearby damage samples reset the same quiet timer."""
     finished = []
     active = []
     for event in merge(losses, contacts, key=attrgetter("frame")):
+        anchor = _base_anchor(event.frame, event.x, event.y, bases) if bases else None
         nearest, distance = None, float("inf")
         ongoing = []
         for fight in active:
@@ -163,7 +185,7 @@ def battles(losses, end, *, contacts=()):
                 finished.append(fight)
                 continue
             ongoing.append(fight)
-            gap = fight.distance(event)
+            gap = fight.distance(event, anchor)
             if gap < distance:
                 nearest, distance = fight, gap
         active = ongoing
@@ -172,8 +194,10 @@ def battles(losses, end, *, contacts=()):
                 nearest.last_activity = event.frame
             continue
         if nearest is None:
-            nearest = _Fight()
+            nearest = _Fight(anchor)
             active.append(nearest)
+        elif nearest.base_anchor is None and anchor is not None:
+            nearest.base_anchor = anchor
         nearest.add(event)
         nearest.collect_flanks(active)
     fights = sorted(finished + active, key=lambda f: f.losses[0].frame)

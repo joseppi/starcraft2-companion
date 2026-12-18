@@ -7,8 +7,8 @@ A local Windows StarCraft II practice companion that reads live game clocks and 
 ### Core Artifacts
 
 **Build Card**:
-A user-editable sequence of timed build-order cues saved for practicing in the overlay.
-_Avoid_: practice build, bare build, bare plan, opening (when referring to an editable cue list)
+A saved player Opening in your Library (with replay-backed timings, Opener, and army benchmarks) used for practice in the Overlay, Game Plan, and Play.
+_Avoid_: practice build, bare build, bare plan
 
 **Opening**:
 One player's early-game recording extracted from a StarCraft II replay.
@@ -30,6 +30,10 @@ _Avoid_: preset link, bare reference, target
 A single timed build-order instruction (structure, add-on, research, or swap) displayed on the timing strip.
 _Avoid_: step (when referring to the overlay icon), alert
 
+**Battle Report**:
+A grouped engagement summary showing units and resources lost for a fight on the Replay Map.
+_Avoid_: fight card, skirmish log
+
 ### Surfaces
 
 **Library**:
@@ -41,7 +45,7 @@ The replay browser for searching, filtering, and inspecting Replay Cards from lo
 _Avoid_: browser, catalog
 
 **Game Plan**:
-The matchup assignment surface combining **Multiplayer** (per-matchup priority lists and Default fallback) and **Strategy** (per-map assignments).
+The Strategy matchup and map assignment surface with a pinned **Default** row (per-matchup defaults) and per-map overrides.
 _Avoid_: presets, maps tab, schedule
 
 **Play**:
@@ -51,6 +55,10 @@ _Avoid_: arena, simulator, trainer (trainer is specifically the ByuN 2-1-1 coach
 **Overlay**:
 The click-through in-game HUD comprising the timing strip, post-opening macro reminder, and loading-screen picker.
 _Avoid_: HUD (when ambiguous with Play's in-app readout)
+
+**Replay Map**:
+The 2D spatial replay viewer pairing live player economy, upgrades, armies, and Battle Reports with seekable battlefield playback.
+_Avoid_: map tab, battlefield viewer
 
 ### Data Stores
 

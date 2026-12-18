@@ -33,8 +33,7 @@ class PlanItem:
 
     @classmethod
     def from_card(cls, card):
-        title = card.name.removesuffix(" vs " + card.opponent)
-        return cls(card.id, title, card.opponent, benchmark(card), card.id, card)
+        return cls(card.id, short_title(card), card.opponent, benchmark(card), card.id, card)
 
     @classmethod
     def from_build(cls, key, build, info, saved):

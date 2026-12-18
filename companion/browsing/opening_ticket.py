@@ -93,16 +93,29 @@ def layout(card, width, scale, *, subtitle=""):
     return Layout(width, height, players, meta, text_width, title, icons)
 
 
+def _fit_transform(card, rect, scale, *, subtitle=""):
+    a = layout(card, rect.width(), scale, subtitle=subtitle)
+    s = min(rect.width() / a.width, rect.height() / a.height)
+    if rect.height() / a.height < rect.width() / a.width:
+        a = layout(card, rect.width(), s, subtitle=subtitle)
+        s = min(rect.width() / a.width, rect.height() / a.height)
+    dx = (rect.width() - a.width * s) / 2
+    dy = (rect.height() - a.height * s) / 2
+    return a, s, dx, dy
+
+
 def link_boxes(rect, item, scale):
-    a = layout(item.card, rect.width(), scale)
+    a, s, dx, dy = _fit_transform(item.card, rect, scale)
     right = a.width - 12 - (measure(item.card.badge, 11) + 20 if item.card.badge else 0)
     x = right - 23 * len(item.links)
-    sx, sy = rect.width() / a.width, rect.height() / a.height
     for link in item.links:
         yield (
             link,
             QRect(
-                rect.x() + round(x * sx), rect.y() + round(8 * sy), round(18 * sx), round(18 * sy)
+                rect.x() + round(dx + x * s),
+                rect.y() + round(dy + 8 * s),
+                round(18 * s),
+                round(18 * s),
             ),
         )
         x += 23
@@ -144,11 +157,11 @@ def footer(p, art, width, top, card, point):
 
 
 def draw(p, rect, card, art, scale, *, links=0, title="", subtitle="", action=""):
-    a = layout(card, rect.width(), scale, subtitle=subtitle)
+    a, s, dx, dy = _fit_transform(card, rect, scale, subtitle=subtitle)
     tint = COLORS[card.race][2]
     p.save()
-    p.translate(rect.topLeft())
-    p.scale(rect.width() / a.width, rect.height() / a.height)
+    p.translate(rect.left() + dx, rect.top() + dy)
+    p.scale(s, s)
     action_width = 25 if action else 0
     top = QRect(12, 7, a.width - 22 - action_width, 21)
     if action:

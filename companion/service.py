@@ -217,7 +217,7 @@ class Service:
                     active=key,
                     settings=defaults.model_dump_json(),
                     map_presets=Presets(
-                        by_race={"Terran": {ALL_MAPS: {DEFAULT: [key]}}}
+                        by_race={"Terran": {DEFAULT: {seed().matchup: [key]}}}
                     ).model_dump_json(),
                 )
                 cfg = dict(conn.execute(select(prefs)).all())
@@ -295,7 +295,7 @@ class Service:
 
     @property
     def has_plan(self):
-        return bool(self.presets.lists.get(ALL_MAPS)) or self.has_map_plan
+        return bool(self.presets.lists.get(DEFAULT)) or self.has_map_plan
 
     @property
     def automatic(self):
@@ -356,7 +356,7 @@ class Service:
                 raise ValueError("Choose a practice build for the same matchup.")
             cfg = self.presets.model_copy(deep=True)
             cfg.race = race
-            cfg.replace(ALL_MAPS, matchup, [key, *cfg.entries(ALL_MAPS, matchup)])
+            cfg.replace(DEFAULT, matchup, [key])
             self.set_presets(cfg)
 
     def set_presets(self, presets):
@@ -450,8 +450,11 @@ class Service:
         fallback = [self.active] if self.usable(self.active) else []
         if not self.automatic:
             return fallback
-        multiplayer = [k for k in self.presets.choices(ALL_MAPS, match.group) if self.usable(k)]
-        return list(dict.fromkeys([*self.map_choices(match), *multiplayer])) or fallback
+        map_picks = self.map_choices(match)
+        if map_picks:
+            return map_picks
+        defaults = [k for k in self.presets.choices(DEFAULT, match.group) if self.usable(k)]
+        return defaults or fallback
 
     def match_opening(self, match):
         if match.frozen is not None:
@@ -476,7 +479,7 @@ class Service:
         if self.next_game and self.usable(self.next_game.keys[0]):
             return self.next_game.keys[0]
         if self.automatic:
-            for key in self.presets.entries(ALL_MAPS, DEFAULT):
+            for key in self.presets.choices(DEFAULT, DEFAULT):
                 if self.usable(key):
                     return key
         return self.active if self.usable(self.active) else 0
@@ -495,7 +498,12 @@ class Service:
             cfg.enabled = True
             if promote:
                 cfg.race = "Terran"
-                cfg.replace(ALL_MAPS, DEFAULT, [key, *cfg.entries(ALL_MAPS, DEFAULT)])
+                matchup = self.get(key).matchup
+                if matchup in groups_for("Terran")[1:]:
+                    cfg.replace(DEFAULT, matchup, [key])
+                else:
+                    for group in groups_for("Terran")[1:]:
+                        cfg.replace(DEFAULT, group, [key])
             match = self.clock.match
             playing = match is not None and not match.loading and not self.clock.manual
             current = self.match_opening(match) if playing else None

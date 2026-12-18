@@ -26,7 +26,7 @@ from companion.browsing.openings import matches_players, versus
 from companion.browsing.replay_controls import CombatTrack
 from companion.browsing.store import BrowseStore
 from companion.browsing.tickets import Deck, Filters
-from companion.maps import ALL_MAPS, DEFAULT, LADDER_MAPS
+from companion.maps import DEFAULT, LADDER_MAPS
 from companion.planning.reference import GAME5_HASH
 from companion.replay_store import PAGE_SIZE
 from companion.timeline import Pack
@@ -480,14 +480,14 @@ def test_matchup_promotion_does_not_change_default_overrides_or_selection(servic
     )
     before = (service.selected, service.active)
     cfg = service.presets.model_copy(deep=True)
-    cfg.replace(ALL_MAPS, "TvZ", [second, first])
-    cfg.replace(ALL_MAPS, DEFAULT, [second])
+    cfg.replace(DEFAULT, "TvZ", [second])
+    cfg.replace(DEFAULT, "TvP", [second])
     cfg.replace(LADDER_MAPS[0], "TvZ", [second])
     service.set_presets(cfg)
     service.promote_matchup(first, "TvZ")
     service.promote_matchup(first, "TvZ")
-    assert service.presets.entries(ALL_MAPS, "TvZ") == [first, second]
-    assert service.presets.entries(ALL_MAPS, DEFAULT) == [second]
+    assert service.presets.entries(DEFAULT, "TvZ") == [first]
+    assert service.presets.entries(DEFAULT, "TvP") == [second]
     assert service.presets.entries(LADDER_MAPS[0], "TvZ") == [second]
     assert (service.selected, service.active) == before
     with pytest.raises(ValueError):
@@ -534,16 +534,69 @@ def test_game5_full_window_real_import_both_sides_and_game_plan(app, service):
         assert lib.side.use.isVisible() and lib.side.use.text().startswith("Use ByuN")
         lib.side.use.click()
         until(app, lambda: w.maps and w.maps.isVisible())
-        assert service.presets.entries(ALL_MAPS, "TvZ") == [service.selected]
+        assert service.presets.entries(DEFAULT, "TvZ") == [service.selected]
         assert w.maps.records[service.selected].origin == GAME5_HASH + ":1"
-        w.maps.open.click()
+        w.maps.open_details(service.selected)
         selected(app, w, True, GAME5_HASH + ":1")
         w.show_tickets(True, replays=False, key=GAME5_HASH + ":2")
         lib = selected(app, w, True, GAME5_HASH + ":2")
         assert lib.side.use.isEnabled() and "ZvT" in lib.side.use.text()
         lib.side.use.click()
         until(app, lambda: w.maps.isVisible() and w.maps.race == "Zerg")
-        assert service.presets.entries(ALL_MAPS, "ZvT") == [GAME5_HASH + ":2"]
-        assert service.presets.entries(ALL_MAPS, "TvZ", race="Terran") == [service.selected]
-        assert w.maps.backlog.count() == 1 and w.maps.focus_key == GAME5_HASH + ":2"
+        assert service.presets.entries(DEFAULT, "ZvT") == [GAME5_HASH + ":2"]
+        assert service.presets.entries(DEFAULT, "TvZ", race="Terran") == [service.selected]
+        assert w.maps.backlog.count() == 1 and w.maps.strategy.selected == (
+            DEFAULT,
+            "ZvT",
+            GAME5_HASH + ":2",
+        )
         assert not service.replays.cards()
+
+
+def test_build_card_hover_shows_timeline_and_replay_card_hover_uses_map(
+    app, service, local_game, monkeypatch
+):
+    from PySide6.QtCore import QPoint
+
+    from companion.sidebar import OpeningCard
+
+    path, origin = local_game
+    with opened(app, service) as window:
+        window.scan_replays = False
+        window.import_build(str(path))
+        page = selected(app, window, False, origin)
+        page.switch(False)
+        until(app, lambda: page.side.list.count() > 0)
+        opening_list = page.side.list
+        opening_list.folder = service.folder
+        item = opening_list.item(0)
+        assert item.data(OpeningCard.map_card) is None
+        rect = opening_list.visualItemRect(item)
+        global_pos = opening_list.viewport().mapToGlobal(rect.center())
+        monkeypatch.setattr("companion.browsing.ticket_list.QCursor.pos", lambda: global_pos)
+        opening_list.hover_row = 0
+        opening_list.show_summary()
+        app.processEvents()
+        assert opening_list.timeline_hover is not None
+        assert opening_list.timeline_hover.isVisible()
+        assert opening_list.timeline_hover.stack.currentIndex() == 0
+        assert opening_list.map_hover is None
+        opening_list.cancel_summary()
+        assert not opening_list.timeline_hover.isVisible()
+
+        page.switch(True)
+        until(app, lambda: page.side.list.count() > 0)
+        replay_item = opening_list.item(0)
+        assert replay_item.data(OpeningCard.map_card) is not None
+        r_rect = opening_list.visualItemRect(replay_item)
+        r_pos = opening_list.viewport().mapToGlobal(
+            QPoint(r_rect.center().x(), r_rect.center().y())
+        )
+        monkeypatch.setattr("companion.browsing.ticket_list.QCursor.pos", lambda: r_pos)
+        monkeypatch.setattr("companion.sidebar.QCursor.pos", lambda: r_pos)
+        opening_list.hover_row = 0
+        opening_list.show_summary()
+        app.processEvents()
+        assert not opening_list.timeline_hover.isVisible()
+        assert opening_list.map_hover is not None
+        opening_list.cancel_summary()

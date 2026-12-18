@@ -246,24 +246,38 @@ class BuildCard:
         _, height, _, _, _, _ = self._layout(width, scale, subtitle=subtitle)
         return height
 
+    def _fit_transform(
+        self, rect: QRect, scale: float, *, subtitle: str = "", kind_label: str = ""
+    ):
+        width, height, players, text_w, opener_label, opener_icons = self._layout(
+            rect.width(), scale, subtitle=subtitle, kind_label=kind_label
+        )
+        s = min(rect.width() / width, rect.height() / height)
+        if rect.height() / height < rect.width() / width:
+            width, height, players, text_w, opener_label, opener_icons = self._layout(
+                rect.width(), s, subtitle=subtitle, kind_label=kind_label
+            )
+            s = min(rect.width() / width, rect.height() / height)
+        dx = (rect.width() - width * s) / 2
+        dy = (rect.height() - height * s) / 2
+        return width, height, players, text_w, opener_label, opener_icons, s, dx, dy
+
     def link_boxes(self, rect: QRect, links, scale: float = 1.0, action: str = ""):
         if not links:
             return
-        width = max(235, round(rect.width() / scale))
-        height = self.height_for(rect.width(), scale)
+        width, _, _, _, _, _, s, dx, dy = self._fit_transform(rect, scale)
         action_width = 25 if action else 0
         tag_reserve = measure(self.tag, 11) + 20 if self.tag else 0
         right = width - 12 - action_width - tag_reserve
         x = right - 23 * len(links)
-        sx, sy = rect.width() / width, rect.height() / height
         for link in links:
             yield (
                 link,
                 QRect(
-                    rect.x() + round(x * sx),
-                    rect.y() + round(8 * sy),
-                    round(18 * sx),
-                    round(18 * sy),
+                    rect.x() + round(dx + x * s),
+                    rect.y() + round(dy + 8 * s),
+                    round(18 * s),
+                    round(18 * s),
                 ),
             )
             x += 23
@@ -282,8 +296,8 @@ class BuildCard:
             if chrome.status_badge and self.players
             else chrome.status_badge
         )
-        width, height, players, text_w, opener_label, opener_icons = self._layout(
-            rect.width(),
+        width, height, players, text_w, opener_label, opener_icons, s, dx, dy = self._fit_transform(
+            rect,
             scale,
             subtitle=subtitle,
             kind_label=chrome.kind_label if not self.opener_counts else "",
@@ -301,8 +315,8 @@ class BuildCard:
                 p.setPen(Qt.NoPen)
                 p.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 8, 8)
 
-        p.translate(rect.topLeft())
-        p.scale(rect.width() / width, rect.height() / height)
+        p.translate(rect.left() + dx, rect.top() + dy)
+        p.scale(s, s)
 
         action_width = 25 if chrome.action_label else 0
         top = QRect(12, 7, width - 22 - action_width, 21)

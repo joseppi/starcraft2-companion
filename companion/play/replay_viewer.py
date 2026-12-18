@@ -22,13 +22,24 @@ from .roster import Catalog
 from .simulation import Simulation
 
 
+def parse_build(version: str) -> int | None:
+    part = (version or "").rsplit(".", 1)[-1]
+    return int(part) if re.fullmatch(r"[0-9]+", part) else None
+
+
 def unsupported(version):
-    if version.split(".")[-1] != str(client.SUPPORTED_BUILD):
-        return (
-            f"Recorded on {version or 'an unknown version'}. "
-            f"Offline playback requires SC2 build {client.SUPPORTED_BUILD}."
-        )
+    if parse_build(version) is None:
+        return "Recorded on an unknown StarCraft II version."
     return ""
+
+
+class ClientDownloadRequired(Exception):
+    def __init__(self, version: str, base_build: int):
+        self.version = version
+        self.base_build = base_build
+        super().__init__(
+            f"StarCraft II {version or f'build {base_build}'} is needed to watch this replay."
+        )
 
 
 def replay_map(folder, game, selected):
@@ -80,9 +91,24 @@ def prepare(folder, card, store, archive, source, selected):
         raise ReplayUnavailable("The original replay is missing or changed.") from exc
     game = decode_replay(raw, tracker=ProducerReplay)
     verified_players(game)
-    if game.base_build != client.SUPPORTED_BUILD or game.release_string != card.version:
+    expected = parse_build(card.version)
+    if not expected or game.base_build != expected or game.release_string != card.version:
         raise ValueError("The replay needs a different version of StarCraft II.")
-    return raw, replay_map(folder, game, selected)
+    return raw, replay_map(folder, game, selected), game.base_build
+
+
+def fetch_client(game, raw) -> tuple[int, str]:
+    """Ask the retail SC2 client to download the replay's matching build and game data."""
+    if game.status != sc.launched or game.player is not None:
+        raise RuntimeError("Downloading client data requires a new SC2 client.")
+    info = game._exchange("replay_info", {"replay_data": raw, "download_data": True}).replay_info
+    if info.HasField("error"):
+        raise RuntimeError(
+            info.error_details or "StarCraft II could not download the required game version."
+        )
+    if not info.base_build or not info.data_version:
+        raise RuntimeError("StarCraft II did not report the required client version.")
+    return info.base_build, info.data_version
 
 
 def play(game, raw, data, stop, ready):
@@ -135,6 +161,7 @@ class ReplayViewer(QThread):
     """One spectator session shared by Discover, Library and Practice history."""
 
     changed = Signal()
+    downloading_client = Signal()
     opened = Signal()
     failed = Signal(str, object)
 
@@ -143,21 +170,31 @@ class ReplayViewer(QThread):
         self.folder = window.service.folder
         self.current = None
         self.stop_requested = Event()
+        self.is_downloading = False
+        self.allow_download = False
+        self.downloading_client.connect(self.downloading)
         self.opened.connect(self.playing)
         self.finished.connect(self.done)
 
-    def begin(self, card, store, archive, source, selected=None):
+    def begin(self, card, store, archive, source, selected=None, *, allow_download=False):
         if self.current or unsupported(card.version):
             return
         self.current = card
         self.inputs = (store, archive, source, selected)
+        self.allow_download = allow_download
         self.error = None
+        self.is_downloading = False
         self.started_playback = False
         self.stop_requested.clear()
         self.changed.emit()
         self.start()
 
+    def downloading(self):
+        self.is_downloading = True
+        self.changed.emit()
+
     def playing(self):
+        self.is_downloading = False
         self.started_playback = True
         self.changed.emit()
 
@@ -169,6 +206,8 @@ class ReplayViewer(QThread):
         origin = self.current.origin
         error = self.error
         self.current = self.inputs = self.error = None
+        self.is_downloading = False
+        self.allow_download = False
         self.changed.emit()
         if error and not self.stop_requested.is_set():
             self.failed.emit(origin, error)
@@ -176,10 +215,46 @@ class ReplayViewer(QThread):
     def run(self):
         try:
             client.ensure_idle()
-            raw, data = prepare(self.folder, self.current, *self.inputs)
+            raw, data, base_build = prepare(self.folder, self.current, *self.inputs)
             if self.stop_requested.is_set():
                 return
+            if base_build == client.SUPPORTED_BUILD and not self.allow_download:
+                with client.single_client(
+                    None, self.folder, None, self.stop_requested.is_set
+                ) as game:
+                    play(game, raw, data, self.stop_requested, self.opened.emit)
+                return
+            if not self.allow_download:
+                if client.locate_build(base_build) is None:
+                    raise ClientDownloadRequired(self.current.version, base_build)
+                try:
+                    with client.single_client(
+                        None, self.folder, None, self.stop_requested.is_set, build=base_build
+                    ) as game:
+                        play(game, raw, data, self.stop_requested, self.opened.emit)
+                except ValueError as exc:
+                    if "different versions" in str(exc):
+                        raise ClientDownloadRequired(self.current.version, base_build) from exc
+                    raise
+                return
+            self.downloading_client.emit()
             with client.single_client(None, self.folder, None, self.stop_requested.is_set) as game:
+                target_build, data_version = fetch_client(game, raw)
+            if self.stop_requested.is_set():
+                return
+            if client.locate_build(target_build) is None:
+                raise RuntimeError(
+                    f"StarCraft II did not install build {target_build}. "
+                    "Open StarCraft II via Battle.net once and try again."
+                )
+            with client.single_client(
+                None,
+                self.folder,
+                None,
+                self.stop_requested.is_set,
+                build=target_build,
+                data_version=data_version,
+            ) as game:
                 play(game, raw, data, self.stop_requested, self.opened.emit)
         except Exception as exc:  # noqa: BLE001 - return launch errors to the originating ticket
             self.error = exc

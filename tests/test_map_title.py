@@ -12,7 +12,7 @@ from test_maps import LOADING, MAP, report
 
 from companion import map_title
 from companion.ladder import LADDER_MAPS
-from companion.maps import ALL_MAPS
+from companion.maps import DEFAULT
 
 
 @pytest.mark.parametrize("name", LADDER_MAPS)
@@ -233,7 +233,7 @@ def test_late_ocr_cannot_cross_match_or_override_a_choice(service, reader, stop)
     elif stop == "no_plan":
         cfg = service.presets.model_copy(deep=True)
         cfg.replace(MAP, "TvZ", [])
-        assert cfg.lists.keys() == {ALL_MAPS}
+        assert cfg.lists.keys() == {DEFAULT}
         service.set_presets(cfg)
     elif stop == "disarmed":
         service.control("disarm")

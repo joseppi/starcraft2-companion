@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..maps import ALL_MAPS
+from ..maps import DEFAULT
 from ..plan_library import recorded_timing
 from ..sidebar import SidebarSplit
 from ..vods import card_links
@@ -26,7 +26,7 @@ from .icons import BrowseArt
 from .jobs import Jobs
 from .library import ERRORS
 from .openings import RACES
-from .practice import candidates, practice_build
+from .practice import candidates
 from .ticket_list import TicketList
 from .tickets import Deck, Filters, ticket
 
@@ -197,9 +197,9 @@ class Collection(QWidget):
             self.store = self.host.browsing.store
         except ERRORS:
             self.store = None
-            self.error = "The opening index could not be read. Practice builds are still available."
+            self.error = "The opening index could not be read."
             if not self.saved:
-                self.empty(self.error, "Practice builds", self.host.show_library)
+                self.empty(self.error)
                 return
             self.note(self.error)
         store, archive, saved, history = self.store, self.archive, self.saved, self.history
@@ -367,7 +367,6 @@ class Collection(QWidget):
 
     def operation_failed(self, error):
         self.details.command.setEnabled(True)
-        self.details.review.setEnabled(True)
         self.side.use.setEnabled(True)
         reason = str(error) if isinstance(error, ERRORS) else "Check free disk space and try again."
         if self.stack.currentWidget() == self.details:
@@ -396,8 +395,7 @@ class Collection(QWidget):
 
     def practice(self):
         if self.saved:
-            self.host.browsing.practice()
-            self.host.show_library()
+            self.host.show_tickets(True, replays=False)
         else:
             self.host.show_discover()
             page = self.host.discover
@@ -573,7 +571,7 @@ class Collection(QWidget):
         elif item.replay:
             message = "Remove the archived replay and its private copy? Saved openings and your source file will remain."
         else:
-            message = "Remove this opening? Your saved replay and practice builds will remain."
+            message = "Remove this opening? Your saved replay will remain."
         if (
             QMessageBox.question(
                 self,
@@ -607,13 +605,13 @@ class Collection(QWidget):
         if not visible:
             return
         c = item.card
-        first = self.service.presets.entries(ALL_MAPS, c.matchup, race=c.race)
+        first = self.service.presets.entries(DEFAULT, c.matchup, race=c.race)
         selected = (
             self.service.target(first[0])
             if first and self.service.usable(first[0], c.race)
             else None
         )
-        self.side.plan_group.setText(f"Multiplayer   ·   {c.matchup}")
+        self.side.plan_group.setText(f"Default   ·   {c.matchup}")
         name = selected.name if selected else "No first choice"
         self.side.current.setText("First choice    " + name if selected else "No first choice yet")
         self.side.current.setToolTip(name)
@@ -633,62 +631,14 @@ class Collection(QWidget):
         self.side.use.setEnabled(True)
         self.side.use.setToolTip(self.side.use.text())
 
-    def review(self):
-        self.choose_practice(False)
-
     def use_for_matchup(self):
         card = self.selected.card
-        first = self.service.presets.entries(ALL_MAPS, card.matchup, race=card.race)
-        if first and first[0] in [card.id, *candidates(self.service, card)]:
+        first = self.service.presets.entries(DEFAULT, card.matchup, race=card.race)
+        if first and first[0] == card.id:
             self.open_plan(card, first[0])
             return
-        self.choose_practice(True)
-
-    def choose_practice(self, promote):
-        c = self.selected.card
-        options = candidates(self.service, c)
-        if len(options) > 1:
-            labels = [f"{self.service.get(k).name}  ·  #{k}" for k in options]
-            name, ok = QInputDialog.getItem(
-                self, "Choose a practice build", "Saved variations", labels, 0, False
-            )
-            if not ok:
-                return
-            key = options[labels.index(name)]
-        else:
-            key = next(iter(options), None)
-        if promote:
-            if key is None:
-                # Saved sides have their own timings. Only Review / Edit
-                # needs the original replay to make an editable Terran build.
-                self.service.refresh_plan_library()
-            self.promote(c, key or c.id)
-            return
-        if key is not None:
-            self.review_build(c, self.service.get(key), key)
-            return
-        self.side.use.setEnabled(False)
-        self.details.review.setEnabled(False)
-        self.jobs.submit(
-            "practice",
-            partial(practice_build, self.store, self.archive, c),
-            lambda b: self.review_build(c, b, None),
-            self.operation_failed,
-        )
-
-    def review_build(self, c, build, key):
-        from ..dialogs import Review
-
-        self.side.use.setEnabled(True)
-        self.details.review.setEnabled(True)
-        if not self.isVisible() or not self.selected or self.selected.key != c.id:
-            return
-        dialog = Review(self.host, [build], key)
-        dialog.select_saved = False
-        dialog.activate.hide()
-        if dialog.exec() and dialog.saved_key is not None:
-            self.plan()
-        dialog.deleteLater()
+        self.service.refresh_plan_library()
+        self.promote(card, card.id)
 
     def promote(self, card, key):
         from sqlalchemy.exc import SQLAlchemyError
@@ -703,5 +653,4 @@ class Collection(QWidget):
     def open_plan(self, card, key):
         self.service.set_race(card.race)
         self.host.show_maps()
-        self.host.maps.show_multiplayer()
-        self.host.maps.highlight(key, card.matchup)
+        self.host.maps.strategy.select(DEFAULT, card.matchup, key)

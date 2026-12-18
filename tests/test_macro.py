@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication
 
 from companion.app import unsaved
 from companion.dialogs import Preferences
-from companion.maps import ALL_MAPS, DEFAULT, Presets
+from companion.maps import DEFAULT, Presets
 from companion.model import OverlayLayout, Settings
 from companion.service import Service
 from companion.session import macro_window
@@ -67,7 +67,7 @@ def test_independent_features(host, service, loading, strip, macro, monkeypatch)
     monkeypatch.setattr(host.match_overlay, "game_area", lambda: QRect(0, 0, 1920, 1080))
     other = service.save(service.get(1).model_copy(update={"cutoff": 300}))
     prefs = Presets()
-    prefs.replace(ALL_MAPS, DEFAULT, [other])
+    prefs.replace(DEFAULT, "TvZ", [other])
     service.set_presets(prefs)
     service.configure(Settings(loading_enabled=loading, strip_enabled=strip, macro_enabled=macro))
     report(host, 0, screens=["ScreenLoading/ScreenLoading"])

@@ -1,508 +1,45 @@
 import math
-import re
 from time import perf_counter as monotonic
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QAbstractItemView,
     QAbstractSpinBox,
     QApplication,
     QCheckBox,
     QDialog,
     QDoubleSpinBox,
     QFormLayout,
-    QHeaderView,
     QKeySequenceEdit,
-    QLineEdit,
     QListWidget,
     QMessageBox,
+    QScrollArea,
     QSpinBox,
     QStackedWidget,
-    QTableWidget,
-    QTableWidgetItem,
     QTabWidget,
     QWidget,
 )
 
-from .geometry import TEXT_SIZES, WindowGeometry, text_size
+from .geometry import TEXT_SIZES, text_size
 from .getting_started import GuideSettings
 from .icon_settings import IconSettings
 from .model import (
-    ADDONS,
-    MATCHES,
-    PARENTS,
-    STRUCTURES,
-    Cue,
     OverlayLayout,
     Settings,
-    precise,
     seed,
-    stamp,
 )
 from .overlay_preview import GameplayBackdrop, pin_settings
-from .planning.spec import CC, MOVES
-from .research import RESEARCH
-from .timeline import CC_ACCENT, strip_factor
+from .play import client
+from .timeline import strip_factor
 from .transforms import GAME_IMAGE, clamp, fit, read_view, write_view
 from .version import VERSION
-from .widgets import Preview, box, button, card, combo, desktop_style, label, row
+from .widgets import box, button, combo, desktop_style, label, row
 
 
-class CueEditor(QDialog):
-    def __init__(self, parent, cue, at):
-        super().__init__(parent)
-        self.setWindowTitle("Edit action" if cue else "Add action")
-        self.original = cue
-        self.initial_time = precise(cue.at if cue else at)
-        self.time = QLineEdit(self.initial_time)
-        self.supply = QLineEdit(str(cue.supply) if cue and cue.supply is not None else "")
-        self.supply.setPlaceholderText("Optional")
-        self.action = combo([])
-        for name in (*STRUCTURES, *MOVES, *sorted(RESEARCH)):
-            for building in PARENTS if name in (*ADDONS, *MOVES) else ("",):
-                item = Cue(at=0, structure=name, parent=building)
-                self.action.addItem(parent.host.pack.icon(item), item.label, (name, building))
-                if cue and (cue.structure, cue.parent) == (name, building):
-                    self.action.setCurrentIndex(self.action.count() - 1)
-        if cue and not cue.resolved:
-            self.action.setCurrentIndex(-1)
-        self.identifier = QLineEdit(cue.parent_id if cue else "")
-        self.identifier.setMaxLength(40)
-        self.identifier.setPlaceholderText("Optional, e.g. #2")
-        self.action.currentIndexChanged.connect(self.action_changed)
-        self.action_changed()
-        form = QFormLayout()
-        form.addRow("Time (m:ss.xx)", self.time)
-        form.addRow("Action", self.action)
-        form.addRow("Parent ID", self.identifier)
-        form.addRow("Supply", self.supply)
-        outer = box(self, 18)
-        outer.addLayout(form)
-        self.error = label("", "warn")
-        outer.addWidget(self.error)
-        outer.addLayout(
-            row(None, button("Cancel", self.reject), button("Apply", self.accept, "primary"))
-        )
-
-    def action_changed(self):
-        data = self.action.currentData()
-        self.identifier.setEnabled(bool(data and data[1]))
-
-    def accept(self):
-        text = self.time.text().strip()
-        match = re.fullmatch(r"([0-9]{1,3}):([0-5][0-9](?:\.[0-9]{1,3})?)", text)
-        if not match or int(match[1]) >= 600:
-            self.error.setText("Enter a time like 2:58 or 2:57.86.")
-            return
-        supply = self.supply.text().strip()
-        if supply and not re.fullmatch("[0-9]{1,3}", supply):
-            self.error.setText("Use a supply from 0 to 999 or leave it blank.")
-            return
-        if not self.action.currentData():
-            self.error.setText("Select an action.")
-            return
-        old = self.original
-        name, parent = self.action.currentData()
-        self.cue = Cue(
-            at=old.at
-            if old and text == self.initial_time
-            else int(match[1]) * 60 + float(match[2]),
-            structure=name,
-            parent=parent,
-            parent_id=self.identifier.text() if parent else "",
-            supply=int(supply) if supply else None,
-            enabled=old.enabled if old and old.resolved else True,
-            warning=old.warning if old and old.resolved and name == old.structure else "",
-        )
-        super().accept()
-
-
-class Review(QDialog):
-    def __init__(self, parent, choices, key=None):
-        super().__init__(parent)
-        self.select_saved = True
-        self.saved_key = None
-        self.host = parent
-        self.service = parent.service
-        self.setWindowTitle("Review opening")
-        self.setMinimumSize(980, 670)
-        self.setWindowFlag(Qt.WindowMaximizeButtonHint)
-        self.choices = [b.model_copy(deep=True) for b in choices]
-        self.key = key
-        self.original = choices[0] if key is not None else None
-        self.players = combo(
-            [
-                f"{idx}  ·  {b.player or 'Terran'}"
-                + (f" · Team {b.team}" if b.team is not None else "")
-                + f" · {b.matchup}"
-                for idx, b in enumerate(choices, 1)
-            ]
-        )
-        for idx, b in enumerate(choices):
-            full = self.players.itemText(idx)
-            player = self.players.fontMetrics().elidedText(
-                b.player or "Terran", Qt.ElideMiddle, 260
-            )
-            team = f"Team {b.team}   ·   " if b.team is not None else ""
-            self.players.setItemText(idx, f"{idx + 1}   ·   {team}{player}   ·   {b.matchup}")
-            self.players.setItemData(idx, full, Qt.ToolTipRole)
-        if len(choices) <= 1:
-            self.players.hide()
-        self.players.setMaximumWidth(500)
-        self.players.setAccessibleName("Terran player and team")
-        self.players.view().setMinimumWidth(min(750, max(260, self.players.sizeHint().width())))
-        self.drafts = {}
-        self.index = None
-        self.name = QLineEdit()
-        self.name.setMaxLength(140)
-        self.match = combo(MATCHES)
-        self.cut = QLineEdit()
-        self.cut.setFixedWidth(85)
-        self.source = label("", "hint", True)
-        self.table = QTableWidget(0, 5)
-        self.table.setStyleSheet("QTableWidget::item:selected {color:#ebfffb;background:#234357;}")
-        self.table.setHorizontalHeaderLabels(["Use", "Time", "Supply", "Action", "Parent"])
-        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        self.table.setWordWrap(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setShowGrid(False)
-        self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(35)
-        self.table.setIconSize(QSize(26, 26))
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Fixed)
-        for i, width in enumerate([44, 84, 64, 194, 114]):
-            self.table.setColumnWidth(i, width)
-        self.table.setFixedWidth(self.table.horizontalHeader().length() + 16)
-        self.table.itemChanged.connect(self.update_preview)
-        self.table.cellClicked.connect(self.seek)
-        self.table.cellDoubleClicked.connect(lambda i, j: self.edit_action(i) if j else None)
-        self.preview = Preview(
-            True, overview=parent.pack, folder=self.service.folder, view="review"
-        )
-        self.count = label("", "hint", True)
-        self.alert = label("", "warn", True)
-        self.use_saved = False
-        self.save = button("Save", self.persist, "primary")
-        self.activate = button("Save && use as default", lambda: self.persist(True))
-        outer = box(self, 22, 14)
-        outer.addLayout(row(label("Review opening", "title"), None, self.players))
-        outer.addWidget(self.source)
-        outer.addLayout(
-            row(
-                label("Name", "hint"),
-                self.name,
-                label("Matchup", "hint"),
-                self.match,
-                label("Cutoff  m:ss", "hint"),
-                self.cut,
-            )
-        )
-        right, panel = card(16)
-        panel.addWidget(self.preview, 1)
-        panel.addWidget(
-            label(
-                "Click a row to preview its start. Rows at or after cutoff stay saved.",
-                "hint",
-                True,
-            )
-        )
-        panel.addWidget(self.count)
-        panel.addWidget(self.alert)
-        right.setMinimumWidth(390)
-        left = box()
-        left.addWidget(self.table, 1)
-        self.edit = button("Edit", lambda: self.edit_action(self.table.currentRow()))
-        self.remove = button("Remove", self.remove_action)
-        self.table.itemSelectionChanged.connect(self.selection_changed)
-        self.add = button("+ Add action", self.edit_action)
-        left.addLayout(row(self.add, self.edit, self.remove, None))
-        content = row(left, right, gap=18)
-        content.setStretch(1, 1)
-        outer.addLayout(content, 1)
-        self.copy = button("Save copy", lambda: self.persist(as_copy=True))
-        if key is None:
-            self.copy.hide()
-        outer.addLayout(
-            row(button("Cancel", self.reject, "flat"), None, self.copy, self.save, self.activate)
-        )
-        self.players.currentIndexChanged.connect(self.load)
-        self.cut.textChanged.connect(self.update_preview)
-        self.name.textChanged.connect(self.update_preview)
-        self.loading = False
-        self.load(0)
-        self.geometry_memory = WindowGeometry(self, "review", QSize(1060, 670))
-
-    def load(self, index):
-        if self.index is not None:
-            self.drafts[self.index] = (
-                self.name.text(),
-                self.cut.text(),
-                self.match.currentText(),
-                self.preview.slider.value(),
-                self.table.verticalScrollBar().value(),
-            )
-        self.index = index
-        self.loading = True
-        b = self.build = self.choices[index]
-        name, cut, match, ms, scroll = self.drafts.get(
-            index,
-            (
-                b.name,
-                stamp(b.cutoff),
-                b.matchup,
-                round(b.visible[0].at * 1000) if b.visible else 0,
-                0,
-            ),
-        )
-        self.players.setToolTip(self.players.currentData(Qt.ToolTipRole))
-        self.name.setText(name)
-        self.cut.setText(cut)
-        self.match.setCurrentText(match)
-        self.source.setText(
-            "   ·   ".join(
-                filter(
-                    None,
-                    [
-                        b.source,
-                        b.player
-                        or ("Created by " + b.creator if b.creator else "Player unspecified"),
-                        b.map_name,
-                        b.version,
-                        b.origin if b.source == "Spawning Tool" else "",
-                    ],
-                )
-            )
-        )
-        self.populate()
-        self.table.verticalScrollBar().setValue(scroll)
-        self.loading = False
-        self.update_preview()
-        self.preview.slider.setValue(ms)
-
-    def populate(self):
-        b = self.build
-        self.table.blockSignals(True)
-        self.table.setRowCount(len(b.cues))
-        for i, c in enumerate(b.cues):
-            for j, text in enumerate(
-                [
-                    "",
-                    precise(c.at),
-                    str(c.supply) if c.supply is not None else "—",
-                    c.structure,
-                    f"{c.parent} {c.parent_id}".strip() or "—",
-                ]
-            ):
-                cell = QTableWidgetItem(text)
-                if j == 0:
-                    cell.setCheckState(Qt.Checked if c.enabled else Qt.Unchecked)
-                    if not c.resolved:
-                        cell.setFlags(Qt.NoItemFlags)
-                if j == 3:
-                    cell.setIcon(self.host.pack.icon(c))
-                cell.setToolTip(" · ".join(filter(None, [precise(c.at), c.label, c.warning])))
-                self.table.setItem(i, j, cell)
-        self.table.blockSignals(False)
-        self.table.clearSelection()
-        self.selection_changed()
-
-    def selection_changed(self):
-        selected = bool(self.table.selectedItems())
-        self.edit.setEnabled(selected)
-        self.remove.setEnabled(selected and self.table.rowCount() > 1)
-        self.add.setEnabled(self.table.rowCount() < 3000)
-
-    def edit_action(self, index=None):
-        cues = self.build.cues
-        editor = CueEditor(
-            self, cues[index] if index is not None else None, self.preview.slider.value() / 1000
-        )
-        if editor.exec():
-            if index is None:
-                cues.append(editor.cue)
-            else:
-                cues[index] = editor.cue
-            cues.sort(key=lambda c: c.at)
-            self.refresh_actions(next(i for i, c in enumerate(cues) if c is editor.cue))
-        editor.deleteLater()
-
-    def remove_action(self):
-        index = self.table.currentRow()
-        if index >= 0 and len(self.build.cues) > 1:
-            self.build.cues.pop(index)
-            self.refresh_actions(min(index, len(self.build.cues) - 1))
-
-    def refresh_actions(self, index):
-        for i, cue in enumerate(self.build.cues):
-            cue.order = i
-        self.populate()
-        self.table.setCurrentCell(index, 1)
-        self.table.selectRow(index)
-        self.update_preview()
-        self.seek(index, 1)
-
-    def seek(self, i, j):
-        if j:
-            cue = self.build.cues[i]
-            if cue.enabled and cue.at < self.build.cutoff:
-                self.preview.jump(cue)
-            else:
-                self.preview.slider.setValue(round(cue.at * 1000))
-
-    def update_preview(self, *args):
-        if self.loading:
-            return
-        b = self.build
-        error = ""
-        match = re.fullmatch(r"(\d{1,3}):([0-5]\d)", self.cut.text().strip())
-        cutoff = int(match[1]) * 60 + int(match[2]) if match else 0
-        if not 0 < cutoff < 36000:
-            error = "Set cutoff between 0:01 and 599:59."
-        else:
-            b.cutoff = cutoff
-        self.table.blockSignals(True)
-        base = 1
-        for i, c in enumerate(b.cues):
-            c.enabled = self.table.item(i, 0).checkState() == Qt.Checked
-            expansion = c.structure == CC and c.enabled and c.at < b.cutoff
-            if c.structure == CC:
-                base += int(expansion)
-                self.table.item(i, 3).setText(f"{CC} #{base}" if expansion else CC)
-            color = (
-                "#ffbf78"
-                if c.warning
-                else "#8497b1"
-                if not c.enabled or c.at >= b.cutoff
-                else CC_ACCENT
-                if expansion
-                else "#e1eaf5"
-            )
-            for j in range(1, 5):
-                self.table.item(i, j).setForeground(QColor(color))
-        self.table.blockSignals(False)
-        if not self.name.text().strip():
-            error = "Give the opening a name."
-        if not b.visible and not error:
-            error = "Include an action before cutoff."
-        warnings = {c.warning for c in b.cues if c.warning}
-        unresolved = sum(not c.resolved for c in b.cues)
-        self.count.setText(
-            f"{len(b.visible)} enabled before cutoff   ·   {b.ignored} ignored   ·   {unresolved} unresolved\n{sum(not c.enabled for c in b.cues)} unchecked   ·   {sum(c.at >= b.cutoff for c in b.cues)} at or after cutoff"
-        )
-        try:
-            self.preview.load(
-                b, self.host.pack, self.service.settings, self.preview.slider.value() / 1000
-            )
-        except ValueError as exc:
-            self.preview.info.setText("Choose fewer starts to preview this opening.")
-            self.preview.setEnabled(False)
-            error = str(exc)
-        else:
-            self.preview.setEnabled(True)
-        renamed = False
-        notice = ""
-        if self.key is not None and self.service.named_openings(
-            self.name.text(), b.player, exclude=self.key
-        ):
-            renamed = self.name.text().strip().casefold() != self.original.name.strip().casefold()
-            notice = (
-                "Another opening uses this name. Choose a different name or save a copy."
-                if renamed
-                else "This name is shared. Save updates only this opening."
-            )
-        self.alert.setText(
-            error
-            or "\n".join(
-                filter(None, [notice, " · ".join(sorted(warnings)), self.host.pack.warning(b)])
-            )
-        )
-        self.save.setEnabled(not error and not renamed)
-        self.copy.setEnabled(not error)
-        self.activate.setEnabled(not error and not renamed)
-
-    def import_matches(self, b):
-        with self.service.lock:
-            by_name = {
-                i: x
-                for i, x in self.service.named_openings(b.name, b.player).items()
-                if x.plan is None
-            }
-            by_source = {
-                i: x
-                for i, x in self.service.builds.items()
-                if b.origin
-                and x.plan is None
-                and (b.origin, b.player, b.team) == (x.origin, x.player, x.team)
-            }
-        # A re-import can share its source with copies under other names.
-        exact = {i: x for i, x in by_name.items() if i in by_source}
-        return exact or by_name | by_source
-
-    def persist(self, activate=False, as_copy=False):
-        if not (self.copy if as_copy else self.save).isEnabled():
-            return
-        b = self.build.model_copy(deep=True)
-        b.name = self.name.text().strip()
-        b.matchup = self.match.currentText()
-        key = self.key
-        expected = self.original
-        if as_copy:
-            key = expected = None
-        elif key is None and (matches := self.import_matches(b)):
-            box_ = QMessageBox(self)
-            box_.setWindowTitle("Duplicate opening")
-            box_.setTextFormat(Qt.PlainText)
-            copy = box_.addButton("Save copy", QMessageBox.AcceptRole)
-            box_.setDefaultButton(copy)
-            replace = None
-            if len(matches) == 1:
-                i, old = next(iter(matches.items()))
-                box_.setText(f"Replace “{old.name}” or save a separate copy?")
-                details = [old.player, old.matchup, old.source, f"Cutoff {stamp(old.cutoff)}"]
-                if self.service.active == i:
-                    details.append("Active opening")
-                box_.setInformativeText("  ·  ".join(filter(None, details)))
-                replace = box_.addButton("Replace", QMessageBox.DestructiveRole)
-            else:
-                box_.setText(f"{len(matches)} saved openings match this import.")
-                box_.setInformativeText(
-                    "Save a separate copy, or cancel and edit the intended opening in Library."
-                )
-            box_.addButton(QMessageBox.Cancel)
-            box_.exec()
-            if replace is not None and box_.clickedButton() == replace:
-                key = i
-                expected = old
-                b.favorite = old.favorite
-            elif box_.clickedButton() == copy:
-                as_copy = True
-            else:
-                return
-        if as_copy:
-            with self.service.lock:
-                names = {entry.name.casefold() for entry in self.service.builds.values()}
-            if b.name.casefold() in names:
-                stem = b.name[:124]
-                suffix = " (copy)"
-                number = 1
-                while (stem + suffix).casefold() in names:
-                    number += 1
-                    suffix = f" (copy {number})"
-                b.name = stem + suffix
-        try:
-            self.saved_key = self.service.save(
-                b, key, expected=expected, select_saved=self.select_saved or activate
-            )
-        except (ValueError, KeyError) as exc:
-            self.alert.setText(str(exc))
-            return
-        self.use_saved = activate
-        self.accept()
-        if activate:
-            self.host.use_opening()
+def format_bytes(size: int) -> str:
+    if size >= 1024**3:
+        return f"{size / (1024**3):.2f} GB"
+    return f"{size / (1024 * 1024):.1f} MB"
 
 
 class Preferences(QDialog):
@@ -651,14 +188,13 @@ class Preferences(QDialog):
         option(picker, "detect_loading_map", "Read the map name during loading")
         picker.addWidget(
             label(
-                "Use the first Strategy opening for this map and matchup. "
-                "Otherwise, use Multiplayer. Windows reads only the title area locally. "
+                "Use the Strategy opening for this map and matchup. "
+                "Otherwise, use the Default row. Windows reads only the title area locally. "
                 "Companion never saves or uploads the image.",
                 "hint",
                 True,
             )
         )
-        picker.addWidget(label("Blizzard hasn’t confirmed this use for ladder play.", "warn", True))
         picker.addStretch()
 
         self.sections.addItem("Desktop")
@@ -832,6 +368,22 @@ class Preferences(QDialog):
         self.folder_status = label("", "warn", True)
         body.addLayout(row(button("Open data folder", self.open_folder), None))
         body.addWidget(self.folder_status)
+        body.addSpacing(8)
+        body.addWidget(label("Downloaded replay clients", "head"))
+        self.replay_clients_summary = label("", "hint", True)
+        self.remove_all_clients = button("Remove all", self.remove_all_replay_clients)
+        body.addLayout(row(self.replay_clients_summary, None, self.remove_all_clients, gap=8))
+        self.replay_clients_container = QWidget()
+        self.replay_clients_box = box(self.replay_clients_container, gap=4)
+        self.replay_clients_scroll = QScrollArea()
+        self.replay_clients_scroll.setWidgetResizable(True)
+        self.replay_clients_scroll.setWidget(self.replay_clients_container)
+        self.replay_clients_scroll.setMaximumHeight(135)
+        self.replay_clients_scroll.setFrameShape(QScrollArea.NoFrame)
+        body.addWidget(self.replay_clients_scroll)
+        self.replay_clients_status = label("", "warn", True)
+        body.addWidget(self.replay_clients_status)
+        self.refresh_replay_clients()
         check = self.host.service.menu_check
         self.menu_test = QCheckBox("Check SC2 menu signals for one match")
         self.was_enabled = check.enabled
@@ -870,6 +422,101 @@ class Preferences(QDialog):
         ):
             self.folder_status.setText(str(self.host.service.folder))
 
+    def refresh_replay_clients(self):
+        while self.replay_clients_box.count():
+            item = self.replay_clients_box.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+            elif item.layout():
+                while item.layout().count():
+                    child = item.layout().takeAt(0)
+                    if child.widget():
+                        child.widget().deleteLater()
+        all_builds = client.installed_builds()
+        if not all_builds:
+            self.replay_clients_summary.setText("No StarCraft II clients found.")
+            self.remove_all_clients.hide()
+            self.replay_clients_scroll.hide()
+            return
+        older = [(b, p, s) for b, p, s, is_active in all_builds if not is_active]
+        if older:
+            total = sum(size for _, _, size in older)
+            noun = "client" if len(older) == 1 else "clients"
+            self.replay_clients_summary.setText(
+                f"{len(older)} older SC2 replay {noun} · {format_bytes(total)} removable "
+                "(shared Battle.net cache not included)"
+            )
+        else:
+            self.replay_clients_summary.setText(
+                "No older SC2 replay clients installed. Your active client is kept."
+            )
+        self.remove_all_clients.setVisible(bool(older))
+        self.replay_clients_scroll.show()
+        for build, _path, size, is_active in all_builds:
+            line_row = QWidget()
+            row_layout = box(line_row, gap=8, h=True)
+            row_layout.addWidget(label(f"Base{build}  ·  {format_bytes(size)}"))
+            row_layout.addStretch()
+            if is_active:
+                row_layout.addWidget(label("Current client", "hint"))
+            else:
+                remove_btn = button(
+                    "Remove",
+                    lambda checked=False, b=build, s=size: self.remove_replay_client(b, s),
+                    "flat",
+                )
+                row_layout.addWidget(remove_btn)
+            self.replay_clients_box.addWidget(line_row)
+
+    def remove_replay_client(self, build: int, size: int):
+        if (
+            QMessageBox.question(
+                self,
+                "Remove replay client?",
+                f"Remove StarCraft II Base{build} ({format_bytes(size)})?\n\n"
+                "Replays from this build will ask to download it again before watching in SC2.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        try:
+            client.remove_build(build)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as exc:
+            self.replay_clients_status.setText(str(exc))
+            return
+        self.replay_clients_status.setText("")
+        self.refresh_replay_clients()
+
+    def remove_all_replay_clients(self):
+        builds = client.replay_builds()
+        if not builds:
+            self.refresh_replay_clients()
+            return
+        total = sum(size for _, _, size in builds)
+        if (
+            QMessageBox.question(
+                self,
+                "Remove all older replay clients?",
+                f"Remove {len(builds)} older StarCraft II replay builds ({format_bytes(total)})?\n\n"
+                "Your active StarCraft II build will stay installed.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            != QMessageBox.Yes
+        ):
+            return
+        try:
+            for build, _path, _size in builds:
+                client.remove_build(build)
+        except (OSError, RuntimeError, ValueError, FileNotFoundError) as exc:
+            self.replay_clients_status.setText(str(exc))
+            self.refresh_replay_clients()
+            return
+        self.replay_clients_status.setText("")
+        self.refresh_replay_clients()
+
     def display_update(self):
         updates = self.host.updates
         self.check_now.setEnabled(not updates.busy)
@@ -885,6 +532,7 @@ class Preferences(QDialog):
         self.icon_page.preview(self.test_pack)
         self.warning.setText(self.test_pack.warning())
         self.warning.setVisible(bool(self.warning.text()))
+        self.refresh_replay_clients()
         self.update_test()
 
     def read_settings(self):

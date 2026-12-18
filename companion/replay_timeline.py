@@ -323,6 +323,9 @@ def build_timelines(events, *, origin, players, end, recorder=None):
             if kind := completion_name(e, sides, upgrades):
                 sides[e.pid].upgrades.append(Upgrade(kind, frame))
             continue
+        if recorder is not None and e.name == "PlayerStatsEvent":
+            recorder.stats(e, sides)
+            continue
         if recorder is not None and e.name == "UnitPositionsEvent":
             recorder.positions(e, entities)
             continue

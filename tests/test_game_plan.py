@@ -15,7 +15,6 @@ from test_maps import LOADING, click, report
 from companion import ladder
 from companion.browsing import ticket_art
 from companion.browsing.extract import extract
-from companion.browsing.plan_card import PlanCard
 from companion.browsing.store import BrowseStore
 from companion.map_board import MapBoard
 from companion.map_preview import Preview
@@ -29,13 +28,14 @@ RETIRED = "King Sejong Station LE"
 
 
 @pytest.fixture
-def plan(service):
+def plan(service, monkeypatch):
+    monkeypatch.setattr("companion.strategy_ui.thumbnail", lambda *_: None)
     for name in ("Matchup", "Second", "Strategy", "Backup"):
         service.save(service.get(1).model_copy(update={"name": name}), select_saved=False)
     cfg = Presets()
-    cfg.replace(ALL_MAPS, "TvZ", [2, 3])
-    cfg.replace(ALL_MAPS, DEFAULT, [1, 3, 5])
+    cfg.replace(DEFAULT, "TvP", [2])
     cfg.replace(DEFAULT, "TvZ", [5])
+    cfg.replace(DEFAULT, "TvT", [3])
     cfg.replace(MAP, "TvZ", [4])
     service.set_presets(cfg)
     return service
@@ -96,14 +96,15 @@ def test_pool_only_and_no_performance_or_cache_bias(monkeypatch):
     assert ladder.relative((5, 8), (4, 5, 6, 7, 8, 9)) == "Varies"
 
 
-def test_multiplayer_and_strategy_have_separate_live_inheritance(plan):
+def test_strategy_default_and_map_inheritance(plan):
     cfg = plan.presets.model_copy(deep=True)
-    assert cfg.choices(ALL_MAPS, "TvZ") == [2, 3, 1, 5]
-    assert cfg.choices(ALL_MAPS, "TvP") == cfg.choices(ALL_MAPS, DEFAULT) == [1, 3, 5]
+    assert cfg.choices(DEFAULT, "TvZ") == [5]
+    assert cfg.choices(DEFAULT, "TvP") == [2]
+    assert cfg.choices(DEFAULT, DEFAULT) == [2, 5, 3]
     assert cfg.entries(MAP, "TvZ") == [4] and cfg.choices(MAP, "TvZ") == [4, 5]
     for name in LADDER_MAPS:
         assert cfg.choices(name, "TvZ")[-1] == 5
-        assert cfg.choices(name, "TvP") == cfg.choices(name, "TvT") == []
+        assert cfg.choices(name, "TvP") == [2] and cfg.choices(name, "TvT") == [3]
     cfg.replace(DEFAULT, "TvZ", [4])
     assert all(cfg.choices(name, "TvZ") == [4] for name in LADDER_MAPS)
     assert cfg.entries(LADDER_MAPS[0], "TvZ") == []
@@ -112,6 +113,7 @@ def test_multiplayer_and_strategy_have_separate_live_inheritance(plan):
     for arena, group, invalid in (
         (MAP, "TvZ", [4, 5]),
         (DEFAULT, DEFAULT, [4]),
+        (ALL_MAPS, "TvZ", [4]),
         (RETIRED, "TvZ", [5]),
         (MAP, "PvT", [1]),
     ):
@@ -124,49 +126,49 @@ def test_multiplayer_and_strategy_have_separate_live_inheritance(plan):
     assert plan.next_game is None
 
 
-def test_detected_strategy_first_then_multiplayer_without_rewriting_any_plan(plan):
+def test_detected_map_override_first_then_default_without_rewriting_any_plan(plan):
     original = plan.presets.model_dump()
     report(plan, 0, screens=LOADING, arena=MAP)
     match = plan.clock.match
     assert not match.arena  # Ignore untrusted map fields on /game.
     match.arena = MAP
-    assert plan.opening_choices(match) == [2, 3, 1, 5]
+    assert plan.opening_choices(match) == [5]
     plan.configure(plan.settings.model_copy(update={"detect_loading_map": True}))
-    assert plan.opening_choices(match) == [4, 5, 2, 3, 1]
+    assert plan.opening_choices(match) == [4, 5]
     assert plan.snapshot()["id"] == 4
     # A backup shared across all maps cannot replace a missing map assignment.
     for other in (RETIRED, "Blackrock LE", ""):
         match.arena = other
-        assert plan.opening_choices(match) == [2, 3, 1, 5]
+        assert plan.opening_choices(match) == [5]
     match.arena = MAP
-    assert report(plan, 0, ("Terr", "Prot"), LOADING)["id"] == 1
+    assert report(plan, 0, ("Terr", "Prot"), LOADING)["id"] == 2
     assert report(plan, 1, ("Terr", "Zerg"))["id"] == 4
     assert plan.presets.model_dump() == original and plan.active == 1
     plan.configure(plan.settings.model_copy(update={"detect_loading_map": False}))
     assert report(plan, 8)["id"] == 4
-    assert report(plan, 0, screens=LOADING)["id"] == 2 and not plan.clock.match.arena
+    assert report(plan, 0, screens=LOADING)["id"] == 5 and not plan.clock.match.arena
 
 
 def test_detected_title_waits_for_players_and_respects_explicit_choices(plan):
     plan.configure(plan.settings.model_copy(update={"detect_loading_map": True}))
-    assert report(plan, 0, (), LOADING)["id"] == 1
+    assert report(plan, 0, (), LOADING)["id"] == 2
     plan.clock.match.arena = MAP
-    assert report(plan, 1, ("Terr",))["id"] == 1
+    assert report(plan, 1, ("Terr",))["id"] == 2
     assert report(plan, 2, ("Zerg", "Terr"))["id"] == 4
     for races in (("Terr", "Rand"), ("Terr", "Zerg", "Terr")):
         report(plan, 0, races, LOADING)
         plan.clock.match.arena = MAP
-        assert report(plan, 1, races)["id"] == 1
+        assert report(plan, 1, races)["id"] == 2
     report(plan, 0, screens=LOADING)
     plan.clock.match.arena = MAP
     plan.use_next_game(3)
     assert plan.opening_choices(plan.clock.match) == [3]
     assert report(plan, 1)["id"] == 3 and not plan.next_game
-    assert report(plan, 0, screens=LOADING)["id"] == 2
+    assert report(plan, 0, screens=LOADING)["id"] == 5
     plan.clock.match.arena = MAP
     assert plan.pick(plan.clock.match, 5)
     assert report(plan, 1)["id"] == 5
-    assert report(plan, 0, screens=LOADING)["id"] == 2
+    assert report(plan, 0, screens=LOADING)["id"] == 5
 
 
 def test_strategy_only_automatic_practice_for_saved_recordings(plan):
@@ -206,7 +208,8 @@ def test_v9_preserves_priority_and_original_backup(plan):
         try:
             cfg = reopened.presets
             assert cfg.enabled and cfg.race == "Terran"
-            assert cfg.choices(ALL_MAPS, "TvZ") == [2, 1, 3]
+            assert cfg.entries(ALL_MAPS, "TvZ") == [2, 1]
+            assert not cfg.choices(ALL_MAPS, "TvZ")
             assert cfg.choices(MAP, "TvZ") == [4]
             assert not cfg.choices(MAP, "TvP")
             assert cfg.entries(RETIRED, "TvP") == [3] and not cfg.choices(RETIRED, "TvP")
@@ -257,7 +260,7 @@ def test_one_match_snapshot_survives_aborts_preview_and_short_loading(plan, load
     assert report(plan, 1)["id"] == 5
     assert plan.next_game is None
     assert report(plan, 8)["id"] == 5 and not plan.pick(match, 4)
-    assert report(plan, 0, screens=LOADING)["id"] == 2
+    assert report(plan, 0, screens=LOADING)["id"] == 5
     assert plan.presets.model_dump() == before and plan.active == 1
 
 
@@ -350,7 +353,7 @@ def test_saved_openings_and_races_are_independent_across_restart(plan):
         restarted.refresh_plan_library()
         assert restarted.next_game is None and not restarted.presets.lists
         assert restarted.presets.by_race["Terran"] == terran
-        assert restarted.presets.entries(ALL_MAPS, "PvZ", race="Protoss") == [protoss]
+        assert restarted.presets.entries(DEFAULT, "PvZ", race="Protoss") == [protoss]
     finally:
         restarted.engine.dispose()
 
@@ -369,15 +372,8 @@ def test_picker_and_overlay_work_from_saved_steps_for_each_race(app, plan):
             ("Zerg", zerg, backup, "ZvP"),
             ("Protoss", protoss, other, "PvZ"),
         ):
-            page.show_multiplayer()
             page.race_picker.setCurrentText(race)
             assert set(keys(page.backlog)) == {key, second}
-            assert tuple(page.lists)[1:] == groups_for(race)
-            page.transfer(key, "", group)
-            page.transfer(second, "", DEFAULT)
-            assert keys(page.lists[group]) == [key, second]
-            assert page.lists[group].item(1).data(PlanCard.inherited)
-            page.show_strategy()
             page.assign(DEFAULT, group, second)
             page.assign(MAP, group, key)
             page.strategy.select(MAP, group, second)
@@ -396,14 +392,14 @@ def test_picker_and_overlay_work_from_saved_steps_for_each_race(app, plan):
             assert w.overlay.isVisible() and not w.macro.isVisible()
             report(plan, 0, ("Prot", "Zerg"), LOADING)
             w.tick()
-            assert keys(picker.list) == [key, second]
+            assert keys(picker.list) == [second]
             assert picker.buttons[group].isChecked() and picker.buttons[group].isVisible()
             assert not picker.context.isVisible()
             report(plan, 0, (), ["ScreenBackgroundSC2/"])
             w.tick()
         page.race_picker.setCurrentText("Terran")
         assert set(keys(page.backlog)) == set(plan.builds)
-        assert keys(page.lists["TvZ"]) == [2, 3, 1, 5]
+        assert page.strategy.slots[DEFAULT, 1].primary == 5
 
 
 def test_strategy_drag_drop_and_inherited_delete_rules(app, plan):
@@ -413,13 +409,6 @@ def test_strategy_drag_drop_and_inherited_delete_rules(app, plan):
         w.resize(1720, 1040)
         w.show_maps()
         page = w.maps
-        view = page.lists["TvZ"]
-        assert view.explicit == 2 and view.item(2).data(PlanCard.section)
-        assert not view.item(3).data(PlanCard.section)
-        view.setCurrentRow(2)
-        QTest.keyClick(view, Qt.Key_Delete)
-        assert keys(view) == [2, 3, 1, 5]
-        page.show_strategy()
         board = page.strategy
         app.processEvents()
         assert tuple(board.maps) == LADDER_MAPS
@@ -441,16 +430,13 @@ def test_strategy_drag_drop_and_inherited_delete_rules(app, plan):
                 cell.dropEvent(event)
             assert event.isAccepted()
         assert cell.primary == 2 and cell.backup == 5
-        assert keys(view) == [2, 3, 1, 5]
         QTest.mouseClick(cell, Qt.LeftButton, pos=QPoint(26, 3 * cell.height() // 4))
         assert board.selected == (MAP, "TvZ", 5)
         page.next_button.click()
         assert plan.next_game.keys == (5, 2)
-        page.show_multiplayer()
         assert page.banner.isVisible()
         page.cancel_next_game()
         assert not plan.next_game and not page.banner.isVisible()
-        page.show_strategy()
         QTest.keyClick(cell, Qt.Key_Delete)
         assert cell.primary is None and cell.backup == 5
         assert board.slots[DEFAULT, 1].primary == 5
@@ -476,7 +462,6 @@ def test_strategy_draws_reviewed_forces_and_picks_the_clicked_card(app, service,
         w.resize(1640, 1000)
         w.show_maps()
         page = w.maps
-        page.show_strategy()
         board = page.strategy
         board.select(MAP, "TvZ", 1)
         for _ in range(4):
@@ -530,7 +515,6 @@ def test_terrain_fills_the_row_behind_outlined_title_and_traits(app, plan, monke
         w.guide.enable(False)
         w.resize(1720, 990)
         w.show_maps()
-        w.maps.show_strategy()
         board = w.maps.strategy
         for _ in range(4):
             app.processEvents()
@@ -582,7 +566,6 @@ def test_strategy_banner_opens_the_uncropped_map_without_changing_selection(
     with opened(app, service) as window:
         window.guide.enable(False)
         window.show_maps()
-        window.maps.show_strategy()
         app.processEvents()
         strategy = window.maps.strategy
         selected = strategy.selected
@@ -609,26 +592,31 @@ def test_strategy_retries_missing_terrain_without_reloading_other_maps(app, plan
     preview.image.fill(Qt.black)
     calls = []
 
-    def submit(name, operation, done, failed):
+    from companion.browsing.jobs import Jobs
+
+    original = Jobs.submit
+
+    def submit(self, name, operation, done, failed):
+        if name not in LADDER_MAPS:
+            return original(self, name, operation, done, failed)
         if name == MAP and name not in calls:
             failed(OSError("offline"))
         else:
             done(preview)
         calls.append(name)
 
+    monkeypatch.setattr("companion.strategy_ui.Jobs.submit", submit)
     with opened(app, plan) as w:
         w.show_maps()
         board = w.maps.strategy
-        monkeypatch.setattr(board.jobs, "submit", submit)
-        w.maps.show_strategy()
         app.processEvents()
         cell = board.maps[MAP]
         assert calls == list(LADDER_MAPS)
         assert cell.image is None and cell.map_rect().isEmpty()
         assert cell.values == ("Long", "Short", "Long", "Short")
         assert board.slots[MAP, 1].primary == 4
-        w.maps.show_multiplayer()
-        w.maps.show_strategy()
+        w.show_library()
+        w.show_maps()
         app.processEvents()
         assert calls == [*LADDER_MAPS, MAP]
         assert cell.image is preview.image and cell.map_rect() == cell.banner_rect()
@@ -642,7 +630,6 @@ def test_responsive_map_board_preserves_matchup_pinned_defaults_and_sizes(app, p
         w.resize(1720, 990)
         w.show_maps()
         p = w.maps
-        p.show_strategy()
         board = p.strategy
         app.processEvents()
         board.select(MAP, "TvZ", 4)
@@ -702,7 +689,7 @@ def test_partial_roster_waits_for_confirmed_one_v_one(plan):
     assert plan.next_game and plan.clock.match.awaiting_players
     assert report(plan, 2)["id"] == 5
     assert not plan.next_game and not plan.clock.match.awaiting_players
-    assert report(plan, 0, screens=LOADING)["id"] == 2
+    assert report(plan, 0, screens=LOADING)["id"] == 5
 
 
 def test_pending_shortcut_can_pick_backup_without_auto_or_loading_report(app, plan):
@@ -731,12 +718,12 @@ def test_no_terran_fallback_for_unassigned_race_and_no_maps_in_picker(app, plan)
         page.race_picker.setCurrentText("Zerg")
         assert not plan.automatic and not page.action.isEnabled()
         assert report(plan, 1, ("Zerg", "Terr"))["id"] == 0
-        page.transfer(zerg, "", "ZvP")
+        page.assign(DEFAULT, "ZvP", zerg)
         assert plan.automatic
         report(plan, 0, (), LOADING)
         w.tick()
         picker = w.match_overlay.picker
-        assert picker.isVisible() and not keys(picker.list)
+        assert picker.isVisible() and keys(picker.list) == [zerg]
         assert picker.buttons[DEFAULT].isChecked()
         picker.buttons["ZvP"].click()
         assert keys(picker.list) == [zerg]
@@ -751,12 +738,12 @@ def test_no_terran_fallback_for_unassigned_race_and_no_maps_in_picker(app, plan)
         assert plan.presets.race == "Terran" and plan.automatic
 
 
-def test_legacy_activation_rearms_multiplayer_without_touching_lists(plan):
+def test_legacy_activation_rearms_strategy_without_touching_lists(plan):
     plan.set_race("Protoss")
     plan.control("disarm")
     plan.save(plan.get(1).model_copy(update={"name": "Copy"}), activate=True)
     assert plan.automatic and plan.presets.race == "Terran"
-    assert report(plan, 0, screens=LOADING)["id"] == 2
+    assert report(plan, 0, screens=LOADING)["id"] == 5
     assert plan.presets.choices(MAP, "TvZ") == [4, 5]
 
 
@@ -772,7 +759,7 @@ def test_broken_saved_store_keeps_plan_for_recovery(plan):
     saved.write_bytes(b"not a database")
     reopened = Service(path)
     try:
-        assert reopened.presets.entries(ALL_MAPS, "ZvP") == [zerg]
+        assert reopened.presets.entries(DEFAULT, "ZvP") == [zerg]
         assert reopened.plan_library.issue
         assert not report(reopened, 1, ("Zerg", "Prot"))["visible"]
         backup.replace(saved)
@@ -781,3 +768,76 @@ def test_broken_saved_store_keeps_plan_for_recovery(plan):
         assert report(reopened, 0, ("Zerg", "Prot"), LOADING)["opening"] == zerg
     finally:
         reopened.engine.dispose()
+
+
+def test_legacy_all_maps_ignored_and_random_shows_three_defaults(plan):
+    raw = plan.presets.model_dump()
+    raw["by_race"]["Terran"][ALL_MAPS] = {"TvZ": [1], DEFAULT: [1]}
+    loaded = Presets.model_validate(raw).clean(plan.builds)
+    assert loaded.entries(ALL_MAPS, "TvZ") == [1]
+    assert loaded.choices(ALL_MAPS, "TvZ") == []
+    plan.set_presets(loaded)
+    assert plan.opening_choices(
+        plan.clock.match or report(plan, 0, ("Terr", "Random"), LOADING) and plan.clock.match
+    ) == [2, 5, 3]
+    plan.clock.match.arena = ""
+    assert plan.opening_choices(plan.clock.match) == [2, 5, 3]
+    plan.clock.match.group = "TvZ"
+    plan.clock.match.random = False
+    assert plan.opening_choices(plan.clock.match) == [5]
+
+
+def test_game_plan_hover_shows_opening_timeline_popup(app, plan, monkeypatch):
+    zerg, _ = saved_pair(plan)
+    backup, _ = saved_pair(plan, 2)
+    plan.refresh_plan_library()
+    with opened(app, plan) as w:
+        w.timer.stop()
+        w.guide.enable(False)
+        w.resize(1540, 920)
+        w.show_maps()
+        page = w.maps
+        page.race_picker.setCurrentText("Zerg")
+        page.assign(DEFAULT, "ZvP", backup)
+        page.assign(MAP, "ZvP", zerg)
+        app.processEvents()
+
+        item = page.backlog.item(0)
+        item_key = item.data(Qt.UserRole)
+        item_rect = page.backlog.visualItemRect(item)
+        global_pos = page.backlog.viewport().mapToGlobal(item_rect.center())
+        monkeypatch.setattr("companion.maps_ui.QCursor.pos", lambda: global_pos)
+        page.backlog.hover_row = 0
+        page.backlog.show_summary()
+        app.processEvents()
+
+        hover = page.timeline_hover
+        assert hover.isVisible() and hover.current_key == item_key
+        assert hover.width() >= 760
+        assert hover.stack.currentIndex() == 0
+        assert not hover.track.interactive
+        assert hover.track.maximum() > 0 and len(hover.track.groups) > 0
+        hover.track.render(QImage(hover.track.size(), QImage.Format_RGB32))
+
+        page.backlog.cancel_summary()
+        assert not hover.isVisible()
+
+        cell = page.strategy.slots[MAP, 0]
+        assert cell.primary == zerg and cell.backup == backup
+        _, bottom = cell.choice_rects()
+        cell_center = cell.mapToGlobal(cell.rect().center())
+        monkeypatch.setattr("companion.strategy_ui.QCursor.pos", lambda: cell_center)
+        cell._hover_key = cell._hovered_key(QPoint(20, 20))
+        assert cell._hover_key == zerg
+        cell._show_hover()
+        app.processEvents()
+        assert hover.isVisible() and hover.current_key == zerg
+
+        cell._hover_key = cell._hovered_key(QPoint(20, bottom.center().y()))
+        assert cell._hover_key == backup
+        cell._show_hover()
+        app.processEvents()
+        assert hover.isVisible() and hover.current_key == backup
+
+        cell._cancel_hover()
+        assert not hover.isVisible()

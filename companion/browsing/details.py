@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QMenu,
+    QMessageBox,
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
@@ -17,7 +18,8 @@ from PySide6.QtWidgets import (
 
 from ..opponents.sources import ReplayUnavailable
 from ..opponents.tickets import MapUnavailable
-from ..play.replay_viewer import unsupported
+from ..play import client
+from ..play.replay_viewer import ClientDownloadRequired, parse_build, unsupported
 from ..sidebar import OpeningTitle
 from ..vod_ui import activate_link, video_icon
 from ..widgets import box, button, label, row, set_badge
@@ -138,6 +140,7 @@ class Details(QWidget):
         self.data = None
         self.item = None
         self.in_library = False
+        self._pending_map = None
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         self.title = OpeningTitle("title")
         self.badge = label()
@@ -147,7 +150,6 @@ class Details(QWidget):
         self.subtitle = OpeningTitle("hint")
         self.videos = Videos()
         self.command = button("", view.save, "primary")
-        self.review = button("Review / Edit", view.review)
         self.back = button("View replay", view.view_replay)
         self.viewer = view.host.replay_viewer
         self.watch = button("Watch in SC2", self.watch_replay)
@@ -155,7 +157,7 @@ class Details(QWidget):
         self.viewer.failed.connect(self.watch_failed)
         self.favorite = button("☆", view.favorite, tip="Toggle favorite")
         self.more = button("•••", self.menu, tip="Ticket options and video links")
-        for control in (self.command, self.review, self.back, self.watch, self.favorite, self.more):
+        for control in (self.command, self.back, self.watch, self.favorite, self.more):
             control.setStyleSheet("padding:6px 9px;")
         self.switcher = QFrame()
         self.switcher.setStyleSheet("""
@@ -179,7 +181,6 @@ class Details(QWidget):
             None,
             self.badge,
             self.info,
-            self.review,
             self.back,
             self.watch,
             self.command,
@@ -234,8 +235,17 @@ class Details(QWidget):
         caption = "Watch in SC2"
         tip = "Watch both players from the start in the offline StarCraft II client."
         reason = unsupported(card.version) or self.data.warning
+        build = parse_build(card.version)
+        if not reason and build and build != client.SUPPORTED_BUILD:
+            tip = f"Watch both players from the start in StarCraft II (requires build {build})."
         if active and active.origin == card.origin:
-            caption = "Stop replay" if self.viewer.started_playback else "Cancel launch"
+            caption = (
+                "Stop replay"
+                if self.viewer.started_playback
+                else "Cancel download"
+                if self.viewer.is_downloading
+                else "Cancel launch"
+            )
             tip = "Close the SC2 client opened for this replay."
             reason = "Closing SC2…" if self.viewer.stop_requested.is_set() else ""
         elif active:
@@ -245,17 +255,53 @@ class Details(QWidget):
         self.watch.setToolTip(reason or tip)
         self.watch.setAccessibleDescription(reason or tip)
 
-    def watch_replay(self, selected=None):
+    def confirm_download(self, version: str, build: int) -> bool:
+        label_text = version or f"build {build}"
+        reply = QMessageBox.question(
+            self,
+            "Download StarCraft II client?",
+            f"This replay was recorded on StarCraft II {label_text}, which isn't installed locally.\n\n"
+            "Download the matching StarCraft II client and game data from Battle.net to watch this replay? "
+            "Each client binary uses roughly ~110 MB (plus patch data) and can be removed later in Settings → App & updates.",
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.Yes,
+        )
+        return reply == QMessageBox.Yes
+
+    def watch_replay(self, selected=None, *, allow_download=False):
         if self.viewer.current:
             self.viewer.stop()
             return
+        card = self.item.card
+        build = parse_build(card.version)
+        if (
+            not allow_download
+            and build
+            and build != client.SUPPORTED_BUILD
+            and not client.has_build(build)
+        ):
+            if not self.confirm_download(card.version, build):
+                return
+            allow_download = True
+        self._pending_map = selected
         self.replay_map.pause()
         self.message()
         source = self.data.match.source if self.data.match else None
-        self.viewer.begin(self.item.card, self.view.store, self.view.archive, source, selected)
+        self.viewer.begin(
+            card,
+            self.view.store,
+            self.view.archive,
+            source,
+            selected,
+            allow_download=allow_download,
+        )
 
     def watch_failed(self, origin, error):
         if not self.isVisible() or not self.item or self.item.card.origin != origin:
+            return
+        if isinstance(error, ClientDownloadRequired):
+            if self.confirm_download(error.version, error.base_build):
+                self.watch_replay(self._pending_map, allow_download=True)
             return
         reason = str(error)[:250] or "SC2 could not open this replay."
         self.message(
@@ -324,7 +370,6 @@ class Details(QWidget):
         self.data, self.item, self.in_library = detail, item, member
         c = detail.recording.card
         saved = self.view.saved and member
-        self.review.setVisible(not item.replay and saved and c.practice_available)
         self.back.setVisible(not item.replay)
         self.update_watch()
         self.command.setVisible(not saved)
@@ -392,7 +437,6 @@ class Details(QWidget):
         self.badge.setVisible(bool(self.badge.text()) and (self.item.replay or not compact))
         self.info.setVisible(not self.item.replay and not compact)
         self.back.setText("Replay" if compact else "View replay")
-        self.review.setText("Edit" if compact else "Review / Edit")
         self.videos.fit(self.width())
 
     def resizeEvent(self, event):

@@ -1,9 +1,10 @@
 """Foreground-only loading choices."""
 
+from functools import partial
 from time import perf_counter as monotonic
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize, Qt
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -12,7 +13,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import map_depot, map_preview
 from .browsing.icons import BrowseArt
+from .browsing.jobs import Jobs
+from .ladder import LADDER
 from .loading_preview import LoadingPreview
 from .map_title import TitleReader
 from .maps import ALL_MAPS, DEFAULT, GROUPS, Match, groups_for
@@ -32,6 +36,60 @@ from .widgets import STYLE, box, button, label, row
 from .windows import bounds, find_game
 
 POSITION = "maps/pickerAnchor"
+
+
+def _map_thumbnail(folder, name, allow_download):
+    digest = LADDER.get(name)
+    if not digest:
+        return None
+    path = folder / "map-previews" / f"v1-{digest}.png"
+    if path.is_file() and (cached := map_preview.cached_preview(path)):
+        return cached
+    if not allow_download and not map_depot.cached_archive(digest):
+        return None
+    return map_preview.preview(folder, digest)
+
+
+class PickerMap(QWidget):
+    """Display the detected ladder map texture above the picker's opening list."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.image = None
+        self.zoom = 1.0
+        self.setAccessibleName("Map preview")
+        self.hide()
+
+    def set_image(self, image, name=""):
+        self.image = image
+        self.setAccessibleName(f"{name} map preview" if name else "Map preview")
+        self.setVisible(image is not None)
+        self.update()
+
+    def paintEvent(self, event):
+        if self.image is None:
+            return
+        avail = self.rect().adjusted(2, 2, -2, -2)
+        if avail.width() <= 0 or avail.height() <= 0:
+            return
+        size = self.image.size().scaled(avail.width(), avail.height(), Qt.KeepAspectRatio)
+        target = QRect(
+            avail.left() + (avail.width() - size.width()) // 2,
+            avail.top() + (avail.height() - size.height()) // 2,
+            size.width(),
+            size.height(),
+        )
+        radius = round(6 * self.zoom)
+        clip = QPainterPath()
+        clip.addRoundedRect(target, radius, radius)
+        with QPainter(self) as p:
+            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            p.save()
+            p.setClipPath(clip)
+            p.drawImage(target, self.image)
+            p.restore()
+            p.setPen(QPen(QColor("#4986b5"), 1))
+            p.drawRoundedRect(target, radius, radius)
 
 
 class PickerCard(OpeningCard):
@@ -164,6 +222,9 @@ class Picker(QWidget):
         self.done = done
         self.testing = backdrop is not None
         self.memory = host.geometry_memory.settings
+        self.jobs = Jobs(self)
+        self.map_name = ""
+        self.map_cache = {}
         self.state = None
         self.signature = None
         self.setAttribute(Qt.WA_ShowWithoutActivating, not self.testing)
@@ -205,6 +266,8 @@ class Picker(QWidget):
         self.context.setAlignment(Qt.AlignCenter)
         root.addWidget(self.context)
         self.context.hide()
+        self.map_preview = PickerMap(self)
+        root.addWidget(self.map_preview)
         self.buttons = {}
         self.nav = QButtonGroup(self)
         self.group_row = groups = row(gap=5)
@@ -230,6 +293,7 @@ class Picker(QWidget):
         if self.testing:
             self.note.setCursor(Qt.OpenHandCursor)
             self.auto.setCursor(Qt.OpenHandCursor)
+            self.map_preview.setCursor(Qt.OpenHandCursor)
             self.gizmo = Gizmo(self, "Resize opening picker", corners_only=True, visual=self)
             self.gizmo.selected.connect(self.select_gizmo)
             self.gizmo.edited.connect(self.resize_picker)
@@ -298,6 +362,43 @@ class Picker(QWidget):
         if not self.isVisible():
             self.show()
 
+    def update_map_preview(self, name, folder):
+        name = name if name in LADDER else ""
+        if name == self.map_name:
+            return
+        self.map_name = name
+        if not name:
+            self.map_preview.set_image(None)
+            return
+        if name in self.map_cache:
+            self.map_preview.set_image(self.map_cache[name], name)
+            return
+        path = folder / "map-previews" / f"v1-{LADDER[name]}.png"
+        if path.is_file() and (cached := map_preview.cached_preview(path)):
+            self.map_cache[name] = cached.image
+            self.map_preview.set_image(cached.image, name)
+            return
+        self.map_preview.set_image(None)
+        self.jobs.submit(
+            "map-preview",
+            partial(_map_thumbnail, folder, name, self.host.native),
+            lambda result, target=name: self._map_loaded(target, result),
+            lambda error, target=name: self._map_failed(target, error),
+        )
+
+    def _map_loaded(self, name, result):
+        image = result.image if result is not None else None
+        self.map_cache[name] = image
+        if self.map_name == name and image is not None:
+            self.map_preview.set_image(image, name)
+            self.place()
+
+    def _map_failed(self, name, error):
+        self.map_cache[name] = None
+
+    def shutdown(self):
+        self.jobs.shutdown()
+
     def refresh(self):
         s = self.host.service
         state = self.state
@@ -333,7 +434,7 @@ class Picker(QWidget):
                     "   ·   ".join(filter(None, (name, override.group, "Next game only")))
                 )
             elif arena:
-                source = "Strategy" if strategy else "Multiplayer"
+                source = "Strategy" if strategy else "Default"
                 self.context.setText(f"{arena.removesuffix(' LE')}   ·   {source}")
             self.list.clear()
             if self.testing:
@@ -344,6 +445,7 @@ class Picker(QWidget):
                 self.auto.setToolTip(self.auto.text())
                 self.source = ""
                 scene.set_match(ALL_MAPS, group)
+                self.update_map_preview("", s.folder)
                 self.place()
                 return
             keys = s.opening_choices(state)
@@ -365,10 +467,9 @@ class Picker(QWidget):
                     item = add_build(self.list, self.host.pack, key, b, opening(b), first=n == 0)
                 if (
                     not override
-                    and key not in strategy
                     and group != DEFAULT
-                    and key in s.presets.entries(ALL_MAPS, DEFAULT)
-                    and key not in s.presets.entries(ALL_MAPS, group)
+                    and key in s.presets.entries(DEFAULT, group)
+                    and (not strategy or key != strategy[0])
                 ):
                     item.setData(OpeningCard.default_choice, True)
             if state.chosen in keys:
@@ -379,9 +480,13 @@ class Picker(QWidget):
             else:
                 self.auto.setText("No openings assigned")
             self.auto.setToolTip(self.auto.text())
-            self.source = ""
-            if not override and not strategy and not s.presets.entries(ALL_MAPS, group):
-                self.source = "Default" if s.presets.entries(ALL_MAPS, DEFAULT) else ""
+            self.source = (
+                "Default"
+                if not override and not strategy and s.presets.choices(DEFAULT, group)
+                else ""
+            )
+            target_map = override.arena if override else arena
+        self.update_map_preview(target_map, s.folder)
         self.place()
 
     def select_gizmo(self):
@@ -399,6 +504,8 @@ class Picker(QWidget):
         self.list.viewport().update()
         self.header.setSpacing(round(10 * zoom))
         self.group_row.setSpacing(round(5 * zoom))
+        self.map_preview.zoom = zoom
+        self.map_preview.update()
 
     def place(self):
         rect = self.area
@@ -423,6 +530,9 @@ class Picker(QWidget):
         if self.context.isVisibleTo(self) and self.buttons[DEFAULT].isVisibleTo(self):
             # A detected map keeps the matchup buttons below its caption.
             chrome += 24
+        map_edge = 68 if short else 88 if compact else 108
+        if self.map_preview.isVisibleTo(self):
+            chrome += map_edge + gap
         rows = max(
             1,
             min(4, (round((rect.height() * 0.36 - top) / natural) - chrome) // OpeningCard.height),
@@ -446,6 +556,8 @@ class Picker(QWidget):
         limit = min(3, rect.width() / width, rect.height() / height)
         zoom = clamp(self.preferred or natural, 0.8, limit)
         self.set_zoom(zoom)
+        if self.map_preview.isVisibleTo(self):
+            self.map_preview.setFixedHeight(round(map_edge * zoom))
         self.layout().setContentsMargins(
             round(12 * zoom), round(pad * zoom), round(12 * zoom), round(pad * zoom)
         )
@@ -623,8 +735,11 @@ class MatchOverlay:
 
     def close(self):
         self.title_reader.close()
-        for widget in (self.picker, self.scene):
+        for widget in (self.picker, self.preview, self.scene):
             if widget:
-                widget.close()
-                widget.deleteLater()
+                if hasattr(widget, "shutdown"):
+                    widget.shutdown()
+                if widget is not self.preview:
+                    widget.close()
+                    widget.deleteLater()
         self.scene = self.preview = self.picker = None

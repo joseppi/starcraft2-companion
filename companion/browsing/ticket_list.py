@@ -3,8 +3,10 @@
 from contextlib import ExitStack
 
 from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QButtonGroup,
     QLineEdit,
     QListWidgetItem,
@@ -13,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..map_depot import MapCard
+from ..opening_hover import OpeningTimelineHover
 from ..play.ticket_art import symbol
 from ..replay_store import PAGE_SIZE
 from ..sidebar import OpeningCard, OpeningList, OpeningTitle
@@ -30,6 +33,54 @@ def selector(items, name):
     control.setMinimumWidth(54)
     control.setStyleSheet("padding:5px 8px;")
     return control
+
+
+class TicketResults(OpeningList):
+    """Show an opening timeline popup on Build Cards and a map popup only on Replay Cards."""
+
+    def __init__(self, view, folder=None):
+        super().__init__(folder)
+        self.view = view
+        self.timeline_hover = None
+
+    def cancel_summary(self, *_, crossing=False):
+        if self.timeline_hover:
+            self.timeline_hover.dismiss()
+        super().cancel_summary(crossing=crossing)
+
+    def resizeEvent(self, event):
+        if self.timeline_hover:
+            self.timeline_hover.dismiss()
+        super().resizeEvent(event)
+
+    def show_summary(self):
+        pos = QCursor.pos()
+        item = self.itemAt(self.viewport().mapFromGlobal(pos))
+        if (
+            item
+            and self.row(item) == self.hover_row
+            and self.isVisible()
+            and not QApplication.mouseButtons()
+        ):
+            target = self.link_at(self.viewport().mapFromGlobal(pos))
+            ticket = item.data(Qt.UserRole)
+            if not target and ticket is not None and not ticket.replay:
+                if self.timeline_hover is None:
+                    self.timeline_hover = OpeningTimelineHover(self)
+                rect = self.visualItemRect(item)
+                rect.moveTopLeft(self.viewport().mapToGlobal(rect.topLeft()))
+                self.timeline_hover.show_for_card(
+                    ticket.card,
+                    rect,
+                    pos,
+                    folder=self.view.service.folder,
+                    saved=self.view.saved,
+                    art=self.view.art.get(ticket.card.race),
+                    anchor_widget=self,
+                    store=self.view.store,
+                )
+                return
+        super().show_summary()
 
 
 class TicketList(QWidget):
@@ -100,7 +151,7 @@ class TicketList(QWidget):
         self.reverse = button("↓", self.direction, tip="Reverse sort direction")
         self.count = OpeningTitle("")
         self.count.setStyleSheet("font-weight:600;")
-        self.list = OpeningList(view.service.folder if view.host.native else None)
+        self.list = TicketResults(view, view.service.folder if view.host.native else None)
         self.list.setAccessibleName("Results")
         self.list.setItemDelegate(TicketDelegate(view))
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
@@ -123,6 +174,7 @@ class TicketList(QWidget):
         self.legacy = button(
             "Practice builds" if view.saved else "Practice catalog", view.practice, "flat"
         )
+        self.legacy.hide()
         self.clear = button("Clear filters", self.reset, "flat")
         self.scan.setVisible(not view.saved)
         self.videos.setVisible(True)
@@ -311,7 +363,10 @@ class TicketList(QWidget):
         row.setData(Qt.AccessibleTextRole, description)
         row.setData(OpeningCard.links, item.links)
         c = item.card
-        row.setData(OpeningCard.map_card, MapCard(c.map_name, c.origin, c.creator, description))
+        row.setData(
+            OpeningCard.map_card,
+            MapCard(c.map_name, c.origin, c.creator, description) if item.replay else None,
+        )
         row.setToolTip(description)
 
     def apply_orders(self, changed):

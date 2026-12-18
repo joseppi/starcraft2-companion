@@ -2,11 +2,15 @@
 
 from dataclasses import dataclass
 from math import isfinite
+from typing import TYPE_CHECKING
 
 from .opponents.rules import ADDONS, EVEN, FLYERS
 from .planning.extract import BUILDINGS
 from .replay_battles import Loss, battles
 from .replay_timeline import BASES, FACILITY_ORDER, FAMILY, UNIT_ORDER
+
+if TYPE_CHECKING:
+    from .replay_stats import Economy, ResearchSpan
 
 # The production comparison intentionally counts a smaller set. Map-only objects
 # must never affect its inventory, losses, or archived timeline format.
@@ -122,9 +126,14 @@ class Battlefield:
     births: tuple[Mark, ...] = ()
     relocations: tuple[Relocation, ...] = ()
     contacts: tuple[Mark, ...] = ()
+    casualties: tuple[tuple[int, int, str], ...] = ()
+    supply_caps: tuple[tuple[int, int, int], ...] = ()
+    economy: tuple[tuple[int, int, "Economy"], ...] = ()
+    research: tuple["ResearchSpan", ...] = ()
 
     def battles(self, end):
-        return battles(self.losses, end, contacts=self.contacts)
+        bases = tuple(s for s in self.structures if s.role == "base")
+        return battles(self.losses, end, contacts=self.contacts, bases=bases)
 
     @property
     def bounds(self):
@@ -170,6 +179,9 @@ class FieldRecorder:
         self.births = []
         self.losses = []
         self.contacts = []
+        self.casualties = []
+        self.supply_caps = []
+        self.economy = []
 
     def forget(self, tag, frame):
         if gap := self.unlocated.pop(tag, None):
@@ -259,10 +271,36 @@ class FieldRecorder:
                         self.unlocated[tag] = gap
             self.observe(event.frame, tag, unit, where)
 
+    def stats(self, event, players):
+        if event.pid in players:
+            from .replay_stats import Economy
+
+            raw_cap = getattr(event, "food_made", None)
+            cap = int(raw_cap) if isinstance(raw_cap, (int, float)) and 0 < raw_cap <= 200 else None
+            if cap is not None:
+                self.supply_caps.append((event.frame, event.pid, cap))
+            self.economy.append(
+                (
+                    event.frame,
+                    event.pid,
+                    Economy(
+                        minerals=max(0, int(getattr(event, "minerals_current", 0) or 0)),
+                        gas=max(0, int(getattr(event, "vespene_current", 0) or 0)),
+                        min_rate=max(0, int(getattr(event, "minerals_collection_rate", 0) or 0)),
+                        gas_rate=max(0, int(getattr(event, "vespene_collection_rate", 0) or 0)),
+                        min_lost=max(0, int(getattr(event, "minerals_lost", 0) or 0)),
+                        gas_lost=max(0, int(getattr(event, "vespene_lost", 0) or 0)),
+                        food_made=cap,
+                    ),
+                )
+            )
+
     def loss(self, event, unit, killer):
-        if unit.kind in UNIT_ORDER and (xy := point(getattr(event, "location", None))):
-            tag = getattr(event, "killing_unit_id", None) if killer else None
-            self.losses.append(Loss(event.frame, unit.owner, unit.kind, *xy, tag, killer))
+        if unit.kind in UNIT_ORDER:
+            self.casualties.append((event.frame, unit.owner, unit.kind))
+            if xy := point(getattr(event, "location", None)):
+                tag = getattr(event, "killing_unit_id", None) if killer else None
+                self.losses.append(Loss(event.frame, unit.owner, unit.kind, *xy, tag, killer))
 
     def finish(self):
         return Battlefield(
@@ -272,4 +310,7 @@ class FieldRecorder:
             tuple(self.births),
             tuple(self.relocations),
             tuple(self.contacts),
+            tuple(self.casualties),
+            tuple(self.supply_caps),
+            tuple(self.economy),
         )

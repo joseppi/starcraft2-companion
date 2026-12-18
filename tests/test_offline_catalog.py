@@ -9,7 +9,7 @@ import pytest
 
 from companion import app as desktop
 from companion import discovery, replay_store
-from companion.maps import ALL_MAPS, DEFAULT
+from companion.maps import DEFAULT
 from companion.model import Build, Settings, seed
 from companion.planning.benchmarks import fingerprint, milestones
 from companion.planning.catalog import CATALOG
@@ -43,7 +43,7 @@ def test_new_profile_saves_only_byun_and_discovers_the_historical_tank_drop(tmp_
         assert service.new_profile and list(service.builds) == [1]
         assert service.active == service.selected == 1
         assert service.get(1).origin == seed().origin
-        assert service.presets.lists == {ALL_MAPS: {DEFAULT: [1]}}
+        assert service.presets.lists == {DEFAULT: {"TvZ": [1]}}
         assert len(service.missing_starters()) == 5
         with closing(sqlite3.connect(tmp_path / "library.sqlite")) as db:
             prefs = dict(db.execute("SELECT name, value FROM prefs"))
@@ -77,11 +77,11 @@ def test_new_profile_saves_only_byun_and_discovers_the_historical_tank_drop(tmp_
 
         key = service.save(drop)
         assert service.selected == key and service.active == 1
-        assert service.presets.lists == {ALL_MAPS: {DEFAULT: [1]}}
+        assert service.presets.lists == {DEFAULT: {"TvZ": [1]}}
         service.use_default(key)
     with profile(tmp_path) as reopened:
         assert not reopened.new_profile and reopened.active == key
-        assert reopened.presets.lists == {ALL_MAPS: {DEFAULT: [key, 1]}}
+        assert reopened.presets.lists == {DEFAULT: {"TvZ": [1], "TvT": [key]}}
 
 
 def test_existing_empty_library_without_discover_stays_empty_until_explicit_install(tmp_path):
@@ -142,7 +142,7 @@ def test_interrupted_install_rolls_back_both_indexes_and_retries(tmp_path):
         assert db.execute("SELECT * FROM timelines").fetchall() == []
         db.execute("DROP TRIGGER interrupted")
     with profile(tmp_path) as service:
-        assert service.new_profile and service.presets.lists == {ALL_MAPS: {DEFAULT: [1]}}
+        assert service.new_profile and service.presets.lists == {DEFAULT: {"TvZ": [1]}}
         assert store.page().total == 1169
 
 

@@ -9,8 +9,9 @@ from PySide6.QtWidgets import QStyle, QStyledItemDelegate
 
 from ..model import stamp
 from ..opponents.tracker import FPS
-from ..play.ticket_art import ACCENT, INK, line, unit_label
+from ..play.ticket_art import ACCENT, line, unit_label
 from ..replay_battles import Battle
+from ..replay_stats import battle_cost, format_res
 from .opening_axis import paint_icon
 
 MUTED = "#abc0d6"
@@ -62,8 +63,10 @@ class Report:
             actor = players[int(bool(self.sides[0]))]
             lines.append(f"{actor.player}’s {self.source}")
         for side, counts in zip(players, self.sides, strict=True):
+            m, g = battle_cost(counts)
+            cost = f" ({m}M/{g}G)" if m or g else ""
             kinds = ", ".join(units(k, n) for k, n in counts.most_common())
-            lines.append(f"{side.player} · {kinds or 'No losses'}")
+            lines.append(f"{side.player}{cost} · {kinds or 'No losses'}")
         return "\n".join(lines)
 
 
@@ -84,26 +87,57 @@ def report(battle, camera):
     return Report(battle, title, subtitle, time, sides, source)
 
 
+def _card_scale(width):
+    return max(1.0, min(1.8, width / 310.0)) if width >= 360 else 1.0
+
+
 def replay_rect(rect):
-    pad = 11 if rect.width() >= 242 else 7
-    width = min(72, rect.width() - 2 * pad)
-    return QRect(rect.right() - width - pad, rect.bottom() - 37, width, 25)
+    s = _card_scale(rect.width())
+    r = rect.adjusted(1, 1, -2, -6)
+    w = r.width()
+    pad = round(10 * s) if w >= 239 else 6
+    btn_w = min(round(56 * s), max(36, w // 3))
+    right_reserve = round(23 * s) if w >= 239 else 0
+    return QRect(
+        r.right() - pad - right_reserve - btn_w, r.y() + round(6 * s), btn_w, round(20 * s)
+    )
 
 
-def expanded_height(card):
-    rows = max(map(len, card.sides))
-    return 118 + 25 * rows if not card.source else 112 + max(2, rows) * 23
+def _column_cols(width):
+    s = _card_scale(width)
+    col = max(60, (width - round(23 * s)) // 2)
+    pitch = round(27 * s)
+    return max(1, (col - round(4 * s)) // pitch)
+
+
+def expanded_height(card, width=268):
+    s = _card_scale(width)
+    cols = _column_cols(width)
+    rows = max(1, max(((len(c) + cols - 1) // cols for c in card.sides), default=1))
+    return round(62 * s) + round(27 * s) * rows
 
 
 def compact_grid(width):
-    # Keep names, totals and unit counts on one line unless the roster is very thin.
-    offset = 86 if width >= 160 else 0
-    return offset, max(1, (width - offset) // 44)
+    # Keep names, totals and unit icons on one line unless the roster is very thin.
+    offset = 78 if width >= 150 else 0
+    return offset, max(1, (width - offset) // 25)
 
 
 def compact_rows(counts, offset, columns):
     rows = (len(counts) + columns - 1) // columns
     return max(1, rows) if offset else 1 + rows
+
+
+def _draw_unit_badge(p, art, tile, kind, n, *, font_size=10):
+    paint_icon(p, art, tile, kind)
+    text = str(n)
+    bw = max(13, round(font_size * 0.65 * len(text) + 5))
+    bh = font_size + 3
+    badge = QRect(tile.right() - bw + 1, tile.bottom() - bh + 1, bw, bh)
+    p.setPen(QColor("#39536c"))
+    p.setBrush(QColor("#e80a141f"))
+    p.drawRoundedRect(badge, 3, 3)
+    line(p, badge, text, font_size, "#f3f9ff", True, Qt.AlignCenter)
 
 
 class ReportCard(QStyledItemDelegate):
@@ -118,8 +152,8 @@ class ReportCard(QStyledItemDelegate):
         if width < 242 or crowded:
             grid = compact_grid(width - (15 if width < 242 else 23))
             rows = sum(compact_rows(counts, *grid) for counts in card.sides)
-            return QSize(width, (58 if crowded else 90) + rows * 22)
-        return QSize(width, expanded_height(card))
+            return QSize(width, (42 if crowded else 48) + rows * 23)
+        return QSize(width, expanded_height(card, width))
 
     def paint(self, p, option, index):
         card = index.data(Qt.UserRole)
@@ -127,7 +161,7 @@ class ReportCard(QStyledItemDelegate):
             return
         view = self.parent()
         camera = view.camera
-        r = option.rect.adjusted(1, 1, -2, -7)
+        r = option.rect.adjusted(1, 1, -2, -6)
         w = r.width()
         crowded = self.crowded(card, option.rect.width())
         focused = card.battle.number == camera.focused
@@ -140,116 +174,116 @@ class ReportCard(QStyledItemDelegate):
         p.setPen(QPen(QColor(ACCENT if focused or hover else "#33495e"), 1.5 if focused else 1))
         p.setBrush(QColor("#143039" if focused else "#1a2c3f" if hover else "#132132"))
         p.drawRoundedRect(r, 9, 9)
-        pad = 10 if w >= 239 else 6
+        pad = round(10 * _card_scale(option.rect.width())) if w >= 239 else 6
+        s = _card_scale(option.rect.width())
         inside = r.adjusted(pad, 0, -pad, 0)
-        badge = QRect(inside.x(), r.y() + 10, 28, 28)
+        badge_sz = round(21 * s) if w >= 86 else 19
+        badge = QRect(inside.x(), r.y() + round(6 * s), badge_sz, badge_sz)
         if w < 86:
-            badge = QRect(inside.center().x() - 12, r.y() + 3, 24, 24)
+            badge = QRect(inside.center().x() - 10, r.y() + 3, 20, 20)
         p.setBrush(QColor(tint if focused else "#0a1927"))
         p.setPen(QColor(tint))
         p.drawEllipse(badge)
-        line(p, badge, card.battle.label, 12, "#0a1927" if focused else tint, True, Qt.AlignCenter)
-        title = QRect(badge.right() + 7, r.y() + 5, inside.width() - 34, 20)
+        line(
+            p,
+            badge,
+            card.battle.label,
+            round(10 * s),
+            "#0a1927" if focused else tint,
+            True,
+            Qt.AlignCenter,
+        )
+        bottom = replay_rect(option.rect)
         if w >= 239:
-            target = title.right() - 8
+            target = inside.right() - round(8 * s)
+            cy = bottom.center().y()
+            rad = round(6 * s)
+            arm = round(9 * s)
             p.setPen(QPen(QColor(ACCENT if focused or hover else MUTED), 1.4))
             p.setBrush(Qt.NoBrush)
-            p.drawEllipse(target - 6, title.center().y() - 6, 12, 12)
-            p.drawLine(target - 9, title.center().y(), target + 9, title.center().y())
-            p.drawLine(target, title.center().y() - 9, target, title.center().y() + 9)
-            title.adjust(0, 0, -23, 0)
+            p.drawEllipse(target - rad, cy - rad, 2 * rad, 2 * rad)
+            p.drawLine(target - arm, cy, target + arm, cy)
+            p.drawLine(target, cy - arm, target, cy + arm)
         if w >= 174:
-            line(p, title, card.title, 15 if w >= 239 else 13, INK, True)
-            subtitle = "Live · " + card.time if crowded else card.subtitle
-            line(p, title.translated(0, 18), subtitle, 12, LIVE if crowded else MUTED)
+            time_rect = QRect(
+                badge.right() + round(7 * s),
+                bottom.y(),
+                max(20, bottom.left() - badge.right() - round(11 * s)),
+                bottom.height(),
+            )
+            line(p, time_rect, card.time, round(11 * s), MUTED, False)
+            if card.live:
+                line(p, bottom, "Live", round(11 * s), LIVE, True, Qt.AlignCenter)
+            else:
+                p.setPen(QColor("#39776f"))
+                p.setBrush(QColor("#193e41"))
+                p.drawRoundedRect(bottom, 5, 5)
+                line(p, bottom, "Replay", round(11 * s), ACCENT, True, Qt.AlignCenter)
         elif w < 86:
-            start = QRect(inside.x(), r.y() + 26, inside.width(), 17)
-            line(p, start, stamp(card.battle.start / FPS), 11, MUTED, False, Qt.AlignCenter)
+            start = QRect(inside.x(), r.y() + 24, inside.width(), 15)
+            line(p, start, stamp(card.battle.start / FPS), 10, MUTED, False, Qt.AlignCenter)
         else:
-            short = card.source or card.title.removesuffix(" battle").removesuffix(" harass")
-            line(p, title, short, 12, INK, True)
-            line(p, title.translated(0, 18), stamp(card.battle.start / FPS), 12, MUTED)
+            time_rect = QRect(
+                badge.right() + 5,
+                r.y() + 6,
+                max(20, inside.right() - badge.right() - 5),
+                20,
+            )
+            line(p, time_rect, stamp(card.battle.start / FPS), 11, MUTED, False)
         if w < 239 or crowded:
             self.compact(p, inside, card, camera)
-        elif card.source:
-            self.kills(p, inside, card, camera)
         else:
-            self.columns(p, inside, card, camera)
-        if crowded:
-            p.restore()
-            return
-        bottom = replay_rect(option.rect)
-        p.setPen(QColor("#33495e"))
-        p.drawLine(inside.left(), bottom.top() - 5, inside.right(), bottom.top() - 5)
-        if w >= 174:
-            line(
-                p,
-                QRect(inside.x(), bottom.y(), bottom.left() - inside.x() - 2, 25),
-                card.time,
-                12,
-                MUTED,
-            )
-        if card.live:
-            line(p, bottom, "In progress" if w >= 239 else "Live", 12, LIVE, True, Qt.AlignCenter)
-        else:
-            p.setPen(QColor("#39776f"))
-            p.setBrush(QColor("#193e41"))
-            p.drawRoundedRect(bottom, 5, 5)
-            line(p, bottom, "Replay", 13, ACCENT, True, Qt.AlignCenter)
+            self.columns(p, inside, card, camera, s)
         p.restore()
 
     @staticmethod
-    def columns(p, rect, card, camera):
+    def columns(p, rect, card, camera, s=1.0):
         col = rect.width() // 2
-        y = rect.top() + 52
+        y = rect.top() + round(31 * s)
         p.setPen(QColor("#33495e"))
-        p.drawLine(rect.x() + col, y, rect.x() + col, rect.bottom() - 42)
+        p.drawLine(rect.x() + col, y, rect.x() + col, rect.bottom() - round(6 * s))
+        pitch = round(27 * s)
+        tile_sz = round(24 * s)
+        head_h = round(18 * s)
+        gap = round(6 * s)
+        cols = max(1, (col - gap) // pitch)
         for i, counts in enumerate(card.sides):
-            x = rect.x() + i * (col + 7)
-            header = QRect(x, y, col - 7, 21)
+            x = rect.x() + i * (col + gap)
+            header = QRect(x, y, col - gap, head_h)
+            color = camera.colors[i] if counts else MUTED
+            m, g = battle_cost(counts)
+            cost_txt = format_res(m + g) if (m or g) else "0"
             line(
-                p, header.adjusted(0, 0, -33, 0), camera.sides[i].player, 14, camera.colors[i], True
+                p,
+                header.adjusted(0, 0, -round(38 * s), 0),
+                camera.sides[i].player,
+                round(12 * s),
+                camera.colors[i],
+                True,
             )
-            line(p, header, str(counts.total()), 18, camera.colors[i], True, Qt.AlignRight)
-            if not counts:
-                line(p, header.translated(0, 26), "No losses", 13, MUTED)
+            line(p, header, cost_txt, round(13 * s), color, True, Qt.AlignRight)
             for j, (kind, n) in enumerate(counts.most_common()):
-                icon = QRect(x, y + 24 + j * 25, 22, 22)
-                paint_icon(p, camera.icon_pack(i), icon, kind)
-                line(p, QRect(x + 25, icon.y(), col - 30, 22), units(kind, n), 12, INK)
-
-    @staticmethod
-    def kills(p, rect, card, camera):
-        victim = int(bool(card.sides[1]))
-        killer = 1 - victim
-        y = rect.top() + 49
-        paint_icon(p, camera.icon_pack(killer), QRect(rect.left(), y + 2, 50, 50), card.source)
-        row = QRect(rect.left() + 57, y, rect.width() - 57, 21)
-        actor = f"{camera.sides[killer].player}’s {card.source}"
-        line(p, row, actor, 14, camera.colors[killer], True)
-        for j, (kind, n) in enumerate(card.sides[victim].most_common()):
-            text = ("Killed " if not j else "+ ") + units(kind, n)
-            line(p, row.translated(0, (j + 1) * 20), text, 13, INK, True)
+                dy, dx = divmod(j, cols)
+                tile = QRect(x + dx * pitch, y + head_h + 2 + dy * pitch, tile_sz, tile_sz)
+                _draw_unit_badge(p, camera.icon_pack(i), tile, kind, n, font_size=round(10 * s))
 
     @staticmethod
     def compact(p, rect, card, camera):
         offset, columns = compact_grid(rect.width())
-        y = rect.top() + 43
+        y = rect.top() + (38 if rect.width() >= 86 else 40)
         for i, counts in enumerate(card.sides):
-            row = QRect(rect.x(), y, offset - 6 if offset else rect.width(), 19)
+            row = QRect(rect.x(), y, offset - 5 if offset else rect.width(), 19)
             color = camera.colors[i]
             name = camera.sides[i].player
-            if row.width() < 65:
+            if row.width() < 60:
                 name = name[:1]
-            line(p, row.adjusted(0, 0, -28, 0), name, 12, color, True)
-            if card.source and not counts:
-                paint_icon(p, camera.icon_pack(i), QRect(row.right() - 22, y, 21, 21), card.source)
-            else:
-                line(p, row, str(counts.total()), 14, color, True, Qt.AlignRight)
-            top = y if offset else y + 22
+            line(p, row.adjusted(0, 0, -28, 0), name, 11, color, True)
+            m, g = battle_cost(counts)
+            cost_txt = format_res(m + g) if (m or g) else "0"
+            line(p, row, cost_txt, 11, color if counts else MUTED, True, Qt.AlignRight)
+            top = y if offset else y + 21
             for j, (kind, n) in enumerate(counts.most_common()):
                 dy, col = divmod(j, columns)
-                tile = QRect(rect.x() + offset + col * 44, top + dy * 22, 21, 21)
-                paint_icon(p, camera.icon_pack(i), tile, kind)
-                line(p, tile.translated(22, 0), str(n), 12, INK)
-            y += compact_rows(counts, offset, columns) * 22
+                tile = QRect(rect.x() + offset + col * 25, top + dy * 23, 21, 21)
+                _draw_unit_badge(p, camera.icon_pack(i), tile, kind, n, font_size=9)
+            y += compact_rows(counts, offset, columns) * 23

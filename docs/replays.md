@@ -20,7 +20,7 @@ The search reads match details locally and skips chat and gameplay events. Only 
 
 Close SC2, then choose **Watch in SC2** beside **View replay** or in the match header. The offline client starts at 0:00 with both players visible. Companion keeps your timeline position. Use **Stop replay** or close SC2 to finish.
 
-Playback requires the [matching game version and map](https://github.com/Blizzard/s2client-proto/blob/master/docs/protocol.md#game-versions). Companion supports Windows build 98745 and checks the original replay and local game data. Use **Locate map** if the map is missing. Other versions remain viewable in Companion.
+Playback requires the [matching game version and map](https://github.com/Blizzard/s2client-proto/blob/master/docs/protocol.md#game-versions). Companion checks the original replay and local game data. If the replay was recorded on another StarCraft II build that isn't installed locally, **Watch in SC2** asks before downloading the matching client and game data via Battle.net (~110 MB per client binary) and verifies Blizzard's signature before launching. Downloaded older clients can be inspected and removed under **Settings → App & updates**. Use **Locate map** if the map is missing. Replays with an unknown version remain viewable in Companion.
 
 ### Replay map
 

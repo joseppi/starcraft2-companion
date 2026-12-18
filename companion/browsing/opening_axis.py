@@ -174,6 +174,22 @@ def _number(p, rect, text, size, loss=False):
     p.restore()
 
 
+_SCALED_ICONS = {}
+
+
+def _scaled_icon(image, pw, ph):
+    if image.width() <= pw and image.height() <= ph:
+        return image
+    key = (image.cacheKey(), pw, ph)
+    scaled = _SCALED_ICONS.get(key)
+    if scaled is None:
+        if len(_SCALED_ICONS) >= 512:
+            _SCALED_ICONS.clear()
+        scaled = image.scaled(pw, ph, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        _SCALED_ICONS[key] = scaled
+    return scaled
+
+
 def paint_icon(painter, art, rect, name, count=None, lost=0):
     """Paint a local SC2 icon with optional stock and loss overlays."""
     if not rect.isValid():
@@ -185,9 +201,14 @@ def paint_icon(painter, art, rect, name, count=None, lost=0):
     target = QRect(rect)
     target.setSize(image.size().scaled(rect.size(), Qt.KeepAspectRatio))
     target.moveCenter(rect.center())
+    device = painter.device()
+    dpr = device.devicePixelRatioF() if device is not None else 1.0
+    drawn = _scaled_icon(
+        image, max(1, round(target.width() * dpr)), max(1, round(target.height() * dpr))
+    )
     painter.save()
     painter.setRenderHint(QPainter.SmoothPixmapTransform)
-    painter.drawImage(target, image)
+    painter.drawImage(target, drawn)
     if count is not None:
         painter.setRenderHint(QPainter.Antialiasing)
         size = min(60, max(12, round(min(rect.width(), rect.height()) * 0.40)))
@@ -286,14 +307,20 @@ def axis_layout(steps, width, height, end, x_at):
 class Track(QSlider):
     """Seek in game loops. A group is a visual aid, never a change to the clock."""
 
-    def __init__(self):
+    def __init__(self, *, interactive=True):
         super().__init__(Qt.Horizontal)
+        self.interactive = interactive
         self.setAccessibleName("Opening timeline in game loops")
         self.setAccessibleDescription("Drag or use arrow keys to seek. Hover for exact times.")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMinimumHeight(116)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setMouseTracking(True)
+        if interactive:
+            self.setCursor(Qt.PointingHandCursor)
+            self.setMouseTracking(True)
+        else:
+            self.setCursor(Qt.ArrowCursor)
+            self.setMouseTracking(False)
+            self.setFocusPolicy(Qt.NoFocus)
         self.setSingleStep(round(FPS))
         self.setPageStep(round(15 * FPS))
         self.setRange(0, 0)
@@ -323,7 +350,7 @@ class Track(QSlider):
     def reflow(self):
         self.start = max(25, min(54, self.width() // 46, self.height() // 7))
         self.ruler_height = max(20, self.fontMetrics().height() + 1)
-        self.floor = self.height() - self.ruler_height - 11
+        self.floor = self.height() - self.ruler_height - (11 if self.interactive else 4)
         self.lanes, self.groups, self.hits = axis_layout(
             self.steps, self.width(), self.floor - 7, self.maximum(), self.x_at
         )
@@ -404,7 +431,8 @@ class Track(QSlider):
             if self.goal <= self.maximum():
                 p.fillRect(self.x_at(self.goal) - 1, 0, 2, bottom, QColor("#f2c469"))
             cursor = self.x_at(self.value())
-            p.fillRect(cursor - 1, 0, 2, bottom, QColor("#8aeeda"))
+            if self.interactive:
+                p.fillRect(cursor - 1, 0, 2, bottom, QColor("#8aeeda"))
             for rect, group in self.hits:
                 total = group.count if group.count > 1 else None
                 if group.steps[0].action == "Upgrade":
@@ -419,6 +447,8 @@ class Track(QSlider):
                     for step in group.steps:
                         x = self.x_at(step.frame)
                         p.drawLine(x, y - 2, x, y + 1)
+            if not self.interactive:
+                return
             y = self.height() - 8
             p.setRenderHint(QPainter.Antialiasing)
             p.setPen(Qt.NoPen)

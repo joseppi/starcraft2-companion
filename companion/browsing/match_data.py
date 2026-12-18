@@ -9,6 +9,7 @@ from ..map_depot import remember_map
 from ..producer_replay import ProducerReplay
 from ..replay_field import Battlefield, FieldRecorder
 from ..replay_motion import Motion
+from ..replay_stats import extract_research
 from ..replay_timeline import PlayerTimeline, build_timelines
 from . import index, replay_landings
 from .extract import extract
@@ -126,8 +127,11 @@ def with_battlefield(match, archive, store=None):
         }:
             raise ValueError("Archived replay participants or duration changed.")
         match = replace(match, map_hash=fresh.map_hash, battlefield=fresh.battlefield)
-    if not match.battlefield.relocations and (
-        match.motion is not None or not match.battlefield.births
+    needs_research = not match.battlefield.research and any(t.upgrades for t in match.timelines)
+    if (
+        not match.battlefield.relocations
+        and not needs_research
+        and (match.motion is not None or not match.battlefield.births)
     ):
         return match
     # Only the map needs player commands. A tracker-only recording, missing
@@ -139,11 +143,24 @@ def with_battlefield(match, archive, store=None):
             raw = index.original(store, match.origin, path=match.source)
         if raw and sha256(raw).hexdigest() == match.origin:
             game = decode_replay(raw)
-            if match.battlefield.relocations:
-                match = replace(match, battlefield=replay_landings.restore(match.battlefield, game))
-            return replace(match, motion=Motion(match.battlefield, game))
+            field = match.battlefield
+            if field.relocations:
+                field = replay_landings.restore(field, game)
+            if not field.research and any(t.upgrades for t in match.timelines):
+                field = replace(field, research=extract_research(game, match.timelines))
+            motion = match.motion
+            if motion is None and field.births:
+                motion = Motion(field, game)
+            return replace(match, battlefield=field, motion=motion)
     except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError):
         pass
+    if not match.battlefield.research and any(t.upgrades for t in match.timelines):
+        return replace(
+            match,
+            battlefield=replace(
+                match.battlefield, research=extract_research(None, match.timelines)
+            ),
+        )
     return match
 
 

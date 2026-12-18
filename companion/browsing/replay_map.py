@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QGraphicsOpacityEffect, QWi
 from ..model import stamp
 from ..opponents.tracker import FPS
 from ..play.battle_camera import scheme
+from ..replay_stats import cumulative_losses, economy_at, supply_at, upgrades_at
 from ..widgets import box
 from .battle_reports import BattleReports
 from .battlefield import ReplayCamera, prepare
@@ -42,11 +43,11 @@ class ReplayMap(QWidget):
         self.reports = BattleReports(self.stage, self.camera)
         self.split = ReplaySplit(view.service.folder, self.camera, self.reports)
         box(self.stage).addWidget(self.split)
-        self.reports.raise_()
         self.reports.rows.replay_requested.connect(self.replay_battle)
-        self.reports.history_opened.connect(self.pause)
         self.reports.back.clicked.connect(self.return_to_replay)
         self.return_frame = self.stop_at = None
+        self._caps = {}
+        self._econ = {}
         self.controls = c = Transport(self.stage, self.camera)
         self.timer = QTimer(self, interval=33, timerType=Qt.PreciseTimer)
         self.timer.timeout.connect(self.tick)
@@ -99,9 +100,15 @@ class ReplayMap(QWidget):
         sides = tuple(r.card for r in self.match.pair)
         self.colors = scheme(sides)
         self.order = spawn_order(self.match)
+        art_pair = tuple(art[sides[j].race] for j in self.order)
         for panel, i in zip(self.split.rosters, self.order, strict=True):
             side = sides[i]
-            panel.bind(side, self.colors[i], art[side.race])
+            panel.bind(side, self.colors[i], art[side.race], art_pair)
+        self.split.header.bind(
+            tuple(sides[i] for i in self.order),
+            tuple(self.colors[i] for i in self.order),
+            art_pair,
+        )
         self.reports.rows.viewport().update()
 
     def ready(self, result):
@@ -112,6 +119,16 @@ class ReplayMap(QWidget):
             self.bind_art(self.art)
         self.camera.bind(self.match, terrain, self.art, self.order)
         self.reports.bind(index)
+        caps = {r.card.pid: [] for r in self.match.pair}
+        for frame, pid, cap in getattr(self.match.battlefield, "supply_caps", ()):
+            if pid in caps:
+                caps[pid].append((frame, cap))
+        self._caps = {pid: tuple(rows) for pid, rows in caps.items()}
+        econ = {r.card.pid: [] for r in self.match.pair}
+        for frame, pid, sample in getattr(self.match.battlefield, "economy", ()):
+            if pid in econ:
+                econ[pid].append((frame, sample))
+        self._econ = {pid: tuple(rows) for pid, rows in econ.items()}
         self.controls.drawing.setEnabled(bool(self.camera.bounds))
         self.split.fit()
         self.seek(self.axis.value())
@@ -128,6 +145,8 @@ class ReplayMap(QWidget):
             self.full.reject()
         self.view.jobs.cancel("battlefield")
         self.match = self.controls.track.match = None
+        self._caps = {}
+        self._econ = {}
         self.controls.drawing.reset()
         self.controls.drawing.setEnabled(False)
         self.camera.clear()
@@ -139,8 +158,19 @@ class ReplayMap(QWidget):
         self.controls.seek(frame)
         self.camera.seek(frame)
         self.reports.seek(frame, self.timer.isActive())
+        field = self.match.battlefield
+        research = getattr(field, "research", ()) if field is not None else ()
+        supplies, economies, upgrades_pair = [], [], []
         for panel, i in zip(self.split.rosters, self.order, strict=True):
-            panel.seek(self.match.timelines[i].at(frame))
+            timeline = self.match.timelines[i]
+            snapshot = timeline.at(frame)
+            caps = self._caps.get(timeline.pid, ())
+            supplies.append(supply_at(snapshot, caps, frame))
+            economies.append(economy_at(self._econ.get(timeline.pid, ()), frame))
+            upgrades_pair.append(upgrades_at(timeline, research, frame))
+            lost = cumulative_losses(field, timeline.pid, frame)
+            panel.seek(snapshot, lost=lost)
+        self.split.header.seek(tuple(supplies), tuple(economies), tuple(upgrades_pair))
 
     def scrub(self, frame):
         self.pause()
@@ -239,12 +269,15 @@ class ReplayMap(QWidget):
         box(self.full).addWidget(self.stage)
         self.full.finished.connect(self.restore)
         self.controls.fullscreen(True)
+        self.split.set_fullscreen(True)
         self.full.showFullScreen()
+        self.seek(self.axis.value())
         self.camera.setFocus()
         self.reveal()
 
     def restore(self):
         dialog, self.full = self.full, None
+        self.split.set_fullscreen(False)
         self.layout().addWidget(self.stage)
         self.stage.show()
         self.camera.setFocus()

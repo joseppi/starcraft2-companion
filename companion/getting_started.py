@@ -23,23 +23,23 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .maps import ALL_MAPS, GROUPS
+from .maps import DEFAULT, GROUPS
 from .planning.profiles import PROFILES, REPLAY_DEFAULTS, TANK_DROP
 from .widgets import Toggle, box, button, card, label, row
 
 TANK_NAME = REPLAY_DEFAULTS[TANK_DROP][0]
 FIRST_MATCH = {
     "find": (
-        f"Find {TANK_NAME}",
-        "Open the practice catalog in Discover. Choose Add and select build.",
+        "Add your first Build Card",
+        "Open Discover → Openings or import a replay, then choose Save opening.",
     ),
     "default": (
-        f"Use {TANK_NAME}",
-        "In Library, choose Use this Build Order to set the Game Plan default.",
+        "Use your Build Card",
+        "In Library, choose Use as default to set your Game Plan default.",
     ),
     "matchups": (
         "Set up every matchup",
-        "In Game Plan → Multiplayer, put Tank Drop first for TvT, TvP and TvZ.",
+        "In Game Plan, put a Build Card in the Default row for TvT, TvP and TvZ.",
     ),
     "overlay": (
         "Customize in-game overlay",
@@ -51,8 +51,8 @@ FIRST_MATCH = {
         "Open Settings and highlight the loading screen preview.",
     ),
     "match": (
-        "Play with Tank Drop",
-        "Start a regular Faster game in SC2 with Tank Drop selected. The Play tab uses ByuN.",
+        "Play with a Build Card",
+        "Start a regular Faster game in SC2 with your Build Card selected.",
     ),
 }
 EXPLORE = {
@@ -65,10 +65,6 @@ EXPLORE = {
         "In Discover → Openings, choose a player and select Save opening.",
     ),
     "practice": ("Start and reset practice", "Start manual practice, then reset the clock."),
-    "drill": (
-        "Finish a Recall exercise",
-        "In Library → Practice builds, choose Recall and finish the order. Any score counts.",
-    ),
 }
 GOALS = FIRST_MATCH | EXPLORE
 DEFAULT_WIDTH = 280
@@ -695,7 +691,7 @@ class GettingStarted(QWidget):
                 self.refresh()
 
     def assigned(self, race):
-        keys = self.service.presets.entries(ALL_MAPS, race, race="Terran")
+        keys = self.service.presets.entries(DEFAULT, race, race="Terran")
         return bool(keys) and is_tank_drop(self.service.builds.get(keys[0]))
 
     def update_headers(self):
@@ -705,7 +701,9 @@ class GettingStarted(QWidget):
 
     def update_use(self):
         shortcut = self.shortcuts["default"]
-        available = self.tank_drop is not None
+        host = self.window()
+        saved = bool(getattr(getattr(host, "browsing", None), "saved", None))
+        available = saved or bool(self.service.plan_library.cards) or self.tank_drop is not None
         shortcut.setEnabled(available)
         shortcut.setCursor(Qt.PointingHandCursor if available else Qt.ArrowCursor)
         hint = (

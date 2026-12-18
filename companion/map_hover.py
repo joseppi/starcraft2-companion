@@ -8,6 +8,19 @@ from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QAbstractButton, QApplication
 
 from . import map_depot, map_preview
+from .ladder import distance_label
+
+COLORS_BY_LENGTH = {
+    "Short": "#96dafa",
+    "Typical": "#dee6f1",
+    "Long": "#ffcc82",
+    "Varies": "#c6b5f6",
+}
+
+
+def _air_label(air_text):
+    parts = [int(part) for part in air_text.split("–") if part.isdigit()]
+    return distance_label("air", parts) if parts else ""
 
 
 class MapButton(QAbstractButton):
@@ -109,6 +122,8 @@ class MapHover(MapButton):
             try:
                 key, reference = map_depot.resolve(folder, card)
                 result = map_preview.preview(folder, key) if key else None
+                if result is not None:
+                    result = map_preview.enrich_routes(folder, key, result, card.title)
             except Exception:  # noqa: BLE001 - offline or third-party parser failure at the Qt boundary
                 result = None
             try:
@@ -143,10 +158,12 @@ class MapHover(MapButton):
         self.picture = QRect()
         height = 87
         if self.result:
-            edge = max(1, min(width - 28, bounds.height() - 138))
+            has_routes = bool(self.result.ground or self.result.natural or self.result.third)
+            footer = 68 if has_routes else 20
+            edge = max(1, min(width - 28, bounds.height() - 65 - footer))
             size = self.result.image.size().scaled(edge, edge, Qt.KeepAspectRatio)
             self.picture = QRect(QPoint((width - size.width()) // 2, 65), size)
-            height = self.picture.bottom() + 73
+            height = self.picture.bottom() + footer
         x = self.anchor.right() + 10
         if x + width > bounds.right():
             x = self.anchor.left() - width - 10
@@ -191,7 +208,7 @@ class MapHover(MapButton):
             p.drawRoundedRect(pill, 6, 6)
             text(
                 pill,
-                "1v1 Ladder" if active else "Off ladder",
+                "Live pool" if active else "Not in pool",
                 12,
                 "#81f1da" if active else "#c1d1e4",
                 bold=True,
@@ -208,15 +225,30 @@ class MapHover(MapButton):
 
             p.drawImage(self.picture, data.image)
             y = self.picture.bottom() + 10
-            cells = [
-                (f"{data.width} × {data.height}", data.size, "#ecf4ff"),
-                (f"{data.air} tiles", "Air distance", "#ecf4ff"),
-                (str(data.spawns), "Starts", "#62ffdf"),
-                (str(data.towers), "Towers", "#ffa76b"),
-            ]
-            x = 7
-            for share, (value, label, color) in zip((30, 30, 20, 20), cells, strict=True):
-                width = (w - 14) * share // 100
-                text(QRect(x, y, width, 23), value, 14, color, bold=True, center=True)
-                text(QRect(x, y + 23, width, 18), label, center=True)
-                x += width
+            if data.ground or data.natural or data.third:
+                p.setPen(QPen(QColor("#24384d"), 1))
+                mid = w // 2
+                p.drawLine(mid, y + 2, mid, y + 44)
+                air_rel = _air_label(data.air)
+                traits = (
+                    ("Ground distance", data.ground or "—"),
+                    ("Air distance", air_rel or "—"),
+                    ("Main → natural", data.natural or "—"),
+                    ("Natural → third", data.third or "—"),
+                )
+                for idx, (label, value) in enumerate(traits):
+                    col_i, row_i = divmod(idx, 2)
+                    x0 = mid + 12 if col_i else 15
+                    x1 = w - 15 if col_i else mid - 12
+                    ry = y + row_i * 23
+                    font.setPixelSize(12)
+                    font.setWeight(QFont.DemiBold)
+                    p.setFont(font)
+                    val_w = p.fontMetrics().horizontalAdvance(value)
+                    p.setPen(QColor(COLORS_BY_LENGTH.get(value, "#ecf4ff")))
+                    p.drawText(
+                        QRect(x1 - val_w, ry, val_w, 22),
+                        Qt.AlignRight | Qt.AlignVCenter,
+                        value,
+                    )
+                    text(QRect(x0, ry, max(1, x1 - x0 - val_w - 8), 22), label, 12, "#b4cbe0")

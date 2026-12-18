@@ -224,3 +224,51 @@ def test_hover_opens_beside_card_and_yields_to_link_and_scroll(app, tmp_path, mo
     finally:
         cards.close()
         cards.deleteLater()
+
+
+def test_hover_pool_labels_and_route_distance_metadata(app, tmp_path):
+    from companion.ladder import LADDER
+
+    cards = OpeningList(tmp_path)
+    cards.show()
+    popup = MapHover(cards, tmp_path)
+    box = QRect(0, 0, 280, 96)
+    base = sample()
+    try:
+        # Enriching a live-pool map populates relative ground, natural, and third labels.
+        enriched = map_preview.enrich_routes(tmp_path, LADDER["Blackrock LE"], base, "Blackrock LE")
+        assert enriched.ground in {"Short", "Typical", "Long", "Varies"}
+        assert enriched.natural in {"Short", "Typical", "Long", "Varies"}
+        assert enriched.third in {"Short", "Typical", "Long", "Varies"}
+
+        # Footer expands when route labels are present vs absent.
+        popup.request(MapCard("Taito Citadel LE", ORIGIN), box, box.center())
+        popup.finish(popup.card, base, False)
+        compact_h = popup.height()
+        popup.request(MapCard("Blackrock LE", ORIGIN), box, box.center())
+        popup.finish(popup.card, enriched, False)
+        expanded_h = popup.height()
+        assert expanded_h > compact_h
+        assert not popup.grab().isNull()
+
+        # cached_preview round-trips route labels and rejects invalid values.
+        png = tmp_path / "map-previews" / f"v1-{MAP}.png"
+        png.parent.mkdir(parents=True, exist_ok=True)
+        meta = {k: v for k, v in vars(enriched).items() if k != "image"}
+        enriched.image.setText("melee", json.dumps(meta))
+        assert enriched.image.save(str(png))
+        loaded = map_preview.cached_preview(png)
+        assert loaded is not None
+        assert (loaded.ground, loaded.natural, loaded.third) == (
+            enriched.ground,
+            enriched.natural,
+            enriched.third,
+        )
+
+        meta["ground"] = "Huge"
+        enriched.image.setText("melee", json.dumps(meta))
+        assert enriched.image.save(str(png))
+        assert map_preview.cached_preview(png) is None
+    finally:
+        cards.close()
+        cards.deleteLater()

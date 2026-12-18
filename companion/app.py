@@ -21,11 +21,11 @@ from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication, QKeySequenceEdit, QMessageBox
 
 from .api import Server, install_token
-from .dialogs import Preferences, Review
+from .dialogs import Preferences
 from .loading_preview import LoadingPreview
-from .maps import ALL_MAPS, DEFAULT
+from .maps import DEFAULT
 from .migrations import preflight
-from .model import Build, stamp
+from .model import Build
 from .replay_store import CATALOG_MIGRATIONS, ReplayStore
 from .service import LIBRARY_MIGRATIONS, Service
 from .session import Poller
@@ -54,14 +54,6 @@ def reload_command(executable, frozen):
 def unsaved(dialog):
     if isinstance(dialog, LoadingPreview):
         return False
-    if isinstance(dialog, Review):
-        return (
-            dialog.original is None
-            or dialog.build != dialog.original
-            or dialog.name.text() != dialog.original.name
-            or dialog.match.currentText() != dialog.original.matchup
-            or dialog.cut.text() != stamp(dialog.original.cutoff)
-        )
     if isinstance(dialog, Preferences):
         try:
             return (
@@ -150,8 +142,6 @@ class ReloadShortcut(QObject):
                     "replays" if page.replays else "openings"
                 )
                 break
-        if isinstance(dialog, Review) and dialog.key is not None:
-            view = "review"
         ms = getattr(dialog, "preview", self.window.preview).slider.value()
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYINSTALLER_RESET_ENVIRONMENT", "1")
@@ -169,9 +159,7 @@ class ReloadShortcut(QObject):
 
 
 def resume(window, view, ms):
-    if view == "review":
-        window.review(resume_ms=ms)
-    elif view == "maps":
+    if view == "maps":
         window.show_maps()
     elif view == "discover":
         window.show_discover()
@@ -276,7 +264,7 @@ def smoke(app, window, api, token, output):
         builds = client.get("/builds").raise_for_status().json()
         assert len(builds) == 1 and len(builds[0]["cues"]) == 21
         assert window.service.selected == window.service.active == 1
-        assert window.service.presets.lists == {ALL_MAPS: {DEFAULT: [1]}}
+        assert window.service.presets.lists == {DEFAULT: {"TvZ": [1]}}
         if not os.getenv("SC2_SMOKE_DISCOVER"):
             assert ReplayStore(window.service.folder / "discover").page().total == 1169
         assert not window.updates.busy
@@ -359,13 +347,11 @@ def smoke(app, window, api, token, output):
         window.activate.click()
         app.processEvents()
         maps = window.maps
-        assert maps.isVisible() and window.service.presets.entries(ALL_MAPS, DEFAULT) == [1]
-        assert maps.animation.duration() == 350
-        maps.finish_transfer()
+        assert maps.isVisible() and window.service.presets.entries(DEFAULT, "TvZ") == [1]
         for key, build in window.service.builds.items():
-            if build.matchup in maps.lists:
-                maps.transfer(key, "", build.matchup)
-        assert maps.lists["TvZ"].count() and window.service.active == 1
+            if build.matchup in maps.groups[1:]:
+                maps.assign(DEFAULT, build.matchup, key)
+        assert window.service.presets.entries(DEFAULT, "TvZ") and window.service.active == 1
         assert window.grab().save(str(output / "maps.png"))
         window.play_tab.click()
         app.processEvents()
@@ -395,7 +381,6 @@ def smoke(app, window, api, token, output):
         window.preview.slider.setValue(123000)
         for widget, name in [
             (window, "library"),
-            (Review(window, [window.service.get(1)], 1), "review"),
             (Preferences(window), "settings"),
         ]:
             widget.show()
@@ -471,7 +456,7 @@ def smoke(app, window, api, token, output):
             wait_for_tickets(app, saved)
             assert saved.isVisible() and not window.service.replays.cards()
             assert window.service.selected == window.service.active == 1
-            assert window.service.presets.entries(ALL_MAPS, DEFAULT) == [1]
+            assert window.service.presets.entries(DEFAULT, "TvZ") == [1]
             # Play loads lazily. The portable app excludes the private bot tooling.
             window.show_play()
             assert window.play.builtin.isChecked()

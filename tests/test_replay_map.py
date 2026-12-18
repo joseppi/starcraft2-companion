@@ -285,37 +285,34 @@ def test_map_priority_independent_edges_and_layout_persistence(app, tmp_path):
     camera = ReplayCamera()
     camera.bounds = (10, 8, 158, 156)
     splitter = ReplaySplit(tmp_path, camera)
-    splitter.resize(1336, 856)
+    splitter.resize(1396, 856)
     splitter.show()
     app.processEvents()
     try:
-        assert splitter.sizes() == [230, 856, 230]
-        splitter.resize(1736, 1156)
-        assert splitter.sizes() == [230, 1256, 230]
-        assert camera.viewport().height() == camera.viewport().width() == 1156
+        assert splitter.sizes() == [540, 846]
+        splitter.resize(1796, 1156)
+        assert splitter.sizes()[1] == 1106
+        assert camera.viewport().height() == camera.viewport().width() == 1106
         camera.magnify(2)
         camera.pan(QPointF(64, 80))
         center = camera.center
         QTest.keyClick(splitter.handle(1), Qt.Key_Right)
-        assert splitter.sizes() == [246, 1240, 230]
-        QTest.keyClick(splitter.handle(2), Qt.Key_Right)
-        assert splitter.sizes() == [246, 1256, 214] and camera.center == center
+        assert splitter.preferred == tuple(splitter.sizes())
+        assert camera.center == center
+        saved = splitter.preferred
         camera.reset()
         splitter.resize(460, 412)
-        assert splitter.sizes()[1] == camera.minimumWidth()
-        assert splitter.preferred == (246, 214)
-        splitter.resize(1736, 1156)
-        assert splitter.sizes() == [246, 1256, 214]
+        assert splitter.sizes()[1] >= camera.minimumWidth()
+        splitter.resize(1796, 1156)
+        assert splitter.sizes()[0] == round((1796 - splitter.handleWidth()) * saved[0] / sum(saved))
         other = ReplaySplit(tmp_path, ReplayCamera())
-        other.resize(1336, 856)
+        other.resize(1796, 1156)
         other.show()
         app.processEvents()
-        assert other.sizes() == [246, 856, 214]
+        assert other.sizes() == splitter.sizes()
         other.close()
-        splitter.moveSplitter(1650, 1)
-        assert splitter.sizes()[1:] == [120, 214]
-        QTest.mouseDClick(splitter.handle(2), Qt.LeftButton)
-        assert splitter.sizes() == [230, 1256, 230] and not splitter.preferred
+        QTest.mouseDClick(splitter.handle(1), Qt.LeftButton)
+        assert splitter.preferred is None
         for w, h in ((90, 180), (180, 90)):
             camera.bounds = (0, 0, w, h)
             splitter.fit()
@@ -395,7 +392,7 @@ def test_map_playback_uses_comparison_clock_and_survives_archival(
         assert [p.side.player for p in (left, right)] == ["Beta", "Alpha"]
         assert (left.color, right.color) == r.camera.colors == c.track.colors[::-1]
         assert r.camera.slots == {5: 0, 2: 1}
-        assert left.alive.accessibleName() == "Beta · Units alive"
+        assert left.alive.accessibleName() == "Beta · Troops alive"
         assert (left.alive.count(), right.alive.count()) == (1, 2)
         assert [t.pid for t in d.comparison.match.timelines] == [2, 5]
         assert len(r.camera.scene.sightings) == 1 and c.track.value() == 400
@@ -409,12 +406,15 @@ def test_map_playback_uses_comparison_clock_and_survives_archival(
         assert r.axis.value() == 400 + int(8 * FPS)
         assert not r.camera.scene.sightings
         assert (left.alive.count(), right.alive.count()) == (1, 1)
-        assert len(r.reports.completed) == 1 and not r.reports.cards
-        assert r.reports.completed[0].counts(2) == {"Marine": 1}
+        assert len(r.reports.active) == 1 and not r.reports.cards
         c.speed.setCurrentIndex(0)
         now[0] += 1
         r.tick()
         assert r.axis.value() == 400 + int(8 * FPS) + int(FPS)
+        now[0] += 15
+        r.tick()
+        assert len(r.reports.completed) == 1 and not r.reports.cards
+        assert r.reports.completed[0].counts(2) == {"Marine": 1}
         d.overview_button.click()
         assert not r.timer.isActive() and r.axis.minutes == 2
         assert all(side.frame == r.axis.value() for side in d.comparison.live)
@@ -457,7 +457,8 @@ def test_map_playback_uses_comparison_clock_and_survives_archival(
         assert [r.card.pid for r in page.cache[origin].pair] == [2, 5]
         assert [p.side.pid for p in d.replay_map.split.rosters] == [5, 2]
         d.replay_map.scrub(405)
-        assert d.replay_map.reports.cards[0].totals == (0, 1)
+        assert d.replay_map.reports.active[0].counts(2) == {"Marine": 1}
+        assert not d.replay_map.reports.cards
         assert len(d.replay_map.camera.field.at(400).sightings) == 1
 
 
@@ -552,3 +553,51 @@ def test_prepare_resolves_terrain_for_offline_watch_replay(tmp_path, monkeypatch
         battlefield._terrain_key(tmp_path, ladder_match, None, None)
         == map_depot.LADDER["Washout LE"]
     )
+
+
+def test_fullscreen_expands_rosters_with_supply_upgrades_and_losses_without_clobbering_widths(
+    app, service, local_replays
+):
+    (path, origin), _ = local_replays
+    with opened(app, service) as w:
+        w.scan_replays = False
+        w.import_build(str(path))
+        page = selected(app, w, False, origin)
+        d = page.details
+        r = d.replay_map
+        d.map_button.click()
+        until(app, lambda: r.camera.scene is not None)
+        assert r.split.header.isVisible()
+        assert all(panel.lost_grid.isVisible() for panel in r.split.rosters)
+        r.split.moveSplitter(560, 1)
+        app.processEvents()
+        saved = r.split.preferred
+        r.fullscreen()
+        app.processEvents()
+        assert r.full is not None
+        assert r.split.preferred == saved
+
+        # Dragging outer & inner dividers in fullscreen sticks independently of normal widths.
+        r.full.resize(1920, 1080)
+        app.processEvents()
+        r.split.moveSplitter(900, 1)
+        r.split.inner.moveSplitter(260, 1)
+        app.processEvents()
+        assert r.split.full_preferred is not None
+        assert r.split.full_inner_preferred is not None
+        assert r.split.sizes()[0] == r.split.full_preferred[0]
+        assert r.split.preferred == saved
+
+        # 4K height scales header, rosters, and unit icon cells.
+        r.split.reset_sizes()
+        r.full.resize(3840, 2160)
+        app.processEvents()
+        assert r.split.full_preferred is None
+        assert r.split.header.scale >= 1.9
+        assert all(panel.scale >= 1.9 for panel in r.split.rosters)
+        assert r.split.rosters[0].alive.gridSize().width() >= 120
+
+        r.restore()
+        app.processEvents()
+        assert r.full is None
+        assert r.split.preferred == saved

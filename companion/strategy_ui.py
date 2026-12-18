@@ -2,8 +2,16 @@
 
 from functools import partial
 
-from PySide6.QtCore import QRect, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor,
+    QCursor,
+    QFontMetrics,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+)
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -26,7 +34,7 @@ from .play.ticket_art import ACCENT, COLORS, INK, font, line
 from .sidebar import Divider, OpeningTitle
 from .widgets import art_scale, box, button, label
 
-DISTANCES = ("Ground", "Air", "Main → natural", "Natural → third")
+DISTANCES = ("Ground distance", "Air distance", "Main → natural", "Natural → third")
 COLORS_BY_LENGTH = {
     "Short": "#96dafa",
     "Typical": "#dee6f1",
@@ -208,8 +216,9 @@ class MapCell(MapButton):
             if cols == 2:
                 p.setPen(QColor(220, 235, 255, 90))
                 p.drawLine(width, banner.height() + s(6), width, self.height() - s(8))
+            rows = len(DISTANCES) // cols
             for n, (key, value) in enumerate(zip(DISTANCES, self.values, strict=True)):
-                row, col = divmod(n, cols)
+                col, row = divmod(n, rows)
                 y = banner.height() + s(21 + TRAIT_SPACING * row)
                 right = (col + 1) * width - pad - metrics.horizontalAdvance(value)
                 outlined_text(p, col * width + pad, y, key, face, "#dce9f8", stroke)
@@ -228,9 +237,15 @@ class Slot(QWidget):
         self.column = column
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAcceptDrops(True)
+        self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
         self.hover = False
         self.primary = self.backup = None
+        self._hover_key = None
+        self.hover_timer = QTimer(self)
+        self.hover_timer.setSingleShot(True)
+        self.hover_timer.setInterval(450)
+        self.hover_timer.timeout.connect(self._show_hover)
 
     @property
     def group(self):
@@ -264,6 +279,7 @@ class Slot(QWidget):
         )
 
     def dragEnterEvent(self, event):
+        self._cancel_hover()
         if self.accepts(event):
             self.hover = True
             self.update()
@@ -290,7 +306,51 @@ class Slot(QWidget):
         else:
             self.menu()
 
+    def _hovered_key(self, pos):
+        if not (self.primary or self.backup) or self.menu_rect().contains(pos):
+            return None
+        _, bottom = self.choice_rects()
+        if not bottom.isEmpty() and pos.y() >= bottom.top():
+            return self.backup
+        return self.primary or self.backup
+
+    def _cancel_hover(self):
+        self.hover_timer.stop()
+        self._hover_key = None
+        self.page.hide_timeline_hover()
+
+    def _show_hover(self):
+        if not self.isVisible() or self._hover_key is None:
+            return
+        rect = self.rect()
+        rect.moveTopLeft(self.mapToGlobal(rect.topLeft()))
+        self.page.show_timeline_hover(self._hover_key, rect, QCursor.pos())
+
+    def event(self, event):
+        if event.type() == QEvent.ToolTip and (self.primary or self.backup):
+            return True
+        return super().event(event)
+
+    def mouseMoveEvent(self, event):
+        if not event.buttons():
+            key = self._hovered_key(event.position().toPoint())
+            if key != self._hover_key:
+                self._cancel_hover()
+                if key is not None:
+                    self._hover_key = key
+                    self.hover_timer.start()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self._cancel_hover()
+        super().leaveEvent(event)
+
+    def hideEvent(self, event):
+        self._cancel_hover()
+        super().hideEvent(event)
+
     def mousePressEvent(self, event):
+        self._cancel_hover()
         if event.button() != Qt.LeftButton:
             return super().mousePressEvent(event)
         pt = event.position().toPoint()
@@ -345,7 +405,7 @@ class Slot(QWidget):
             top.setBottom(bottom.top() - gap - 1)
             return top, bottom
         if self.name != DEFAULT:
-            top.setHeight(min(top.height(), round(128 * scale)))
+            top.setHeight(min(top.height(), round(176 * scale)))
             top.moveCenter(self.rect().center())
         return top, QRect()
 
@@ -357,7 +417,7 @@ class Slot(QWidget):
         scale = self.card_scale(top)
         # The last unit can reach the right edge. Only the header opens the menu.
         width = round(36 * scale)
-        height = round(24 * scale) if self.name == DEFAULT else 7 + round(23 * scale)
+        height = 7 + round(23 * scale)
         return QRect(top.right() - width + 1, top.y(), width, height)
 
     def draw_default(self, p, rect, record, selected):
@@ -415,7 +475,16 @@ class Slot(QWidget):
             record = self.page.records[main]
             chosen = selected and key == main
             if pinned:
-                self.draw_default(p, top, record, chosen or focus)
+                draw_plan_panel(p, top, self.page.race, chosen or focus, self.hover, False)
+                draw_opening(
+                    p,
+                    top,
+                    self.page,
+                    record,
+                    scale,
+                    scale,
+                    action="···",
+                )
                 return
             inherited = not self.primary
             draw_plan_panel(p, top, self.page.race, chosen or focus, self.hover, inherited)
@@ -448,7 +517,7 @@ class Strategy(QFrame):
         self.page = page
         self.setObjectName("card")
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.jobs = Jobs(self)
+        self.jobs = Jobs(self, max_workers=1)
         self.scale = 1
         self.label_size = 13
         self.metric_cols = 2
@@ -597,8 +666,8 @@ class Strategy(QFrame):
             self.headers[n].setHidden(hidden)
             self.table.setColumnHidden(n, hidden)
         for section in self.defaults:
-            section.setFixedHeight(round(84 * self.scale))
-        self.split.setFixedHeight(round(128 * self.scale))
+            section.setFixedHeight(round(176 * self.scale))
+        self.split.setFixedHeight(round(220 * self.scale))
         self.split.fit()
         # Qt can resize the visible splitter children once more after a
         # tab or font change. Align against the settled header geometry.
@@ -645,8 +714,8 @@ class Strategy(QFrame):
             if left >= need * 2:
                 self.metric_cols = 2
                 break
-        banner = round(max(84 * self.scale, min(left * 0.315, 116 * self.scale)))
-        height = max(round(188 * self.scale), banner + traits_height(self))
+        banner = round(max(108 * self.scale, min(left * 0.42, 160 * self.scale)))
+        height = max(round(248 * self.scale), banner + traits_height(self))
         self.table.verticalHeader().setDefaultSectionSize(height)
         shape = (self.compact, height, self.table.viewport().height())
         if shape != getattr(self, "_shape", None):

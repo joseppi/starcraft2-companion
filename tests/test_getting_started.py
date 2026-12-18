@@ -16,7 +16,7 @@ from companion.getting_started import (
     GuideCue,
     is_tank_drop,
 )
-from companion.maps import ALL_MAPS, DEFAULT, GROUPS, LADDER_MAPS
+from companion.maps import DEFAULT, GROUPS, LADDER_MAPS
 from companion.service import Service
 from companion.window import Window
 
@@ -208,9 +208,9 @@ def test_discover_add_use_and_reopen_from_a_clean_profile(desktop, app):
     w = desktop()
     g, s = w.guide, w.service
     assert w.list.count() == 1 and not g.shortcuts["default"].isEnabled()
-    assert s.presets.lists == {ALL_MAPS: {DEFAULT: [1]}}
+    assert s.presets.lists == {DEFAULT: {"TvZ": [1]}}
     w.maps_tab.click()
-    assert w.maps.lists[DEFAULT].count() == 1
+    assert w.maps.strategy.slots[DEFAULT, 1].primary == 1
     QTest.mouseClick(g.shortcuts["find"], Qt.LeftButton)
     finish_route(w, w.discover_tab)
     app.processEvents()
@@ -235,7 +235,7 @@ def test_discover_add_use_and_reopen_from_a_clean_profile(desktop, app):
     app.processEvents()
     assert w.library.isVisible() and s.selected == 2 and is_tank_drop(s.get(2))
     assert g.done == {"find"} and s.active == 1 and g.shortcuts["default"].isEnabled()
-    assert s.presets.lists == {ALL_MAPS: {DEFAULT: [1]}}
+    assert s.presets.lists == {DEFAULT: {"TvZ": [1]}}
     assert not d.search.text() and d.compatible.isChecked()
     assert g.rows["default"][2].text() == "Use One-Base Tank Drop"
     check_landing(w, w.activate)
@@ -248,7 +248,7 @@ def test_discover_add_use_and_reopen_from_a_clean_profile(desktop, app):
     QTest.mouseClick(w.activate, Qt.LeftButton, pos=check_landing(w, w.activate))
     assert g.done == {"find", "default"} and s.selected == s.active == 2
     assert w.maps.isVisible() and GuideCue.current(w) is None
-    assert s.presets.lists == {ALL_MAPS: {DEFAULT: [2, 1]}}
+    assert s.presets.lists == {DEFAULT: {"TvZ": [1], "TvP": [2]}}
     select_tank(w)
     assert len(s.builds) == 2 and s.active == 2
     w.hide()
@@ -613,21 +613,17 @@ def test_promote_and_assign_only_global_first_positions(desktop, app):
     w.activate.click()
     app.processEvents()
     page = w.maps
-    page.finish_transfer()
     assert g.panel.isVisible() and g.done == {"find", "default"}
-    assert w.service.presets.entries(ALL_MAPS, DEFAULT) == [tank, 1]
-    page.show_strategy()
+    assert w.service.presets.entries(DEFAULT, "TvP") == [tank]
     for race in GROUPS[1:]:
         page.assign(LADDER_MAPS[0], race, tank)
     assert "matchups" not in g.done
-    page.show_multiplayer()
-    page.transfer(1, "", "TvT")
-    for race in GROUPS[1:]:
-        page.transfer(tank, "", race)
+    page.assign(DEFAULT, "TvT", 1)
     assert "matchups" not in g.done
-    page.transfer(tank, "TvT", "TvT", 0)
+    for race in GROUPS[1:]:
+        page.assign(DEFAULT, race, tank)
     assert g.done == {"find", "default", "matchups"}
-    page.transfer(tank, "TvT", "")
+    page.assign(DEFAULT, "TvT", None)
     assert "matchups" in g.done
 
 

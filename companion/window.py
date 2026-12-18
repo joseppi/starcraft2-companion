@@ -17,38 +17,32 @@ from PySide6.QtWidgets import (
 )
 from sqlalchemy.exc import SQLAlchemyError
 
-from .browsing.library import Browser, practice_source, reviewed_event, summary
+from .browsing.library import Browser, practice_source, summary
 from .browsing.openings import search_terms
-from .cards import BuildCard
-from .dialogs import Preferences, Review
+from .dialogs import Preferences
 from .discover_ui import Discover
 from .geometry import WindowGeometry, desktop_settings, text_size
 from .getting_started import GettingStarted, GuideCue, is_tank_drop
 from .macro import MacroPanel
-from .map_depot import MapCard
-from .maps import ALL_MAPS, DEFAULT
+from .maps import DEFAULT
 from .maps_ui import Maps
 from .match_ui import MatchOverlay
 from .model import MATCHES, stamp
-from .planning.catalog import TAGS, opening, presentation
-from .planning.readiness import build_benchmark
+from .planning.catalog import TAGS, presentation
 from .play.replay_viewer import ReplayViewer
 from .play.ticket_art import PlayArt
 from .replay_store import REVIEWED_NAME, ReplayStore
 from .sc2_icons import GameIcons
 from .sidebar import (
-    OpeningCard,
     OpeningList,
     OpeningTitle,
     SidebarSplit,
-    build_subtitle,
-    build_summary,
 )
 from .timeline import Timeline, emblem, placement
 from .updates import Updates
 from .version import VERSION
 from .vod_ui import VideoEditor
-from .vods import DEFAULTS, card_links, recording_key
+from .vods import DEFAULTS, recording_key
 from .widgets import (
     Preview,
     box,
@@ -212,7 +206,7 @@ class Window(QWidget):
             tip="Open saved replays and openings",
         )
         self.saved_tickets.setStyleSheet("padding:1px 3px;")
-        heading = row(label("PRACTICE", "small"), self.total, None, self.saved_tickets, gap=4)
+        heading = row(label("BUILD CARDS", "small"), self.total, None, self.saved_tickets, gap=4)
         left.addLayout(heading)
         self.search = QLineEdit()
         self.search.setClearButtonEnabled(True)
@@ -258,8 +252,7 @@ class Window(QWidget):
         self.meta.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.favorite = button("☆", self.fav, tip="Toggle favorite")
         self.options = button("•••", self.menu, tip="More opening options")
-        self.edit = button("Review / Edit", self.review)
-        headline = row(self.tag, self.title, self.favorite, self.edit, self.options)
+        headline = row(self.tag, self.title, self.favorite, self.options)
         headline.setStretch(1, 1)
         main.addLayout(headline)
         main.addWidget(self.meta)
@@ -293,16 +286,27 @@ class Window(QWidget):
         self.empty = QWidget()
         blank = box(self.empty)
         blank.addStretch()
-        blank.addWidget(label("Find your first opening", "title"), 0, Qt.AlignCenter)
+        blank.addWidget(label("Add your first Build Card", "title"), 0, Qt.AlignCenter)
         blank.addWidget(
-            label("Browse local games or import a replay.", "hint"),
+            label(
+                "Browse Discover or import a local .SC2Replay to save a Build Card to your Library.",
+                "hint",
+            ),
             0,
             Qt.AlignCenter,
         )
-        blank.addWidget(
-            button("Discover openings", lambda: self.show_tickets(False, replays=False), "primary"),
-            0,
-            Qt.AlignCenter,
+        blank.addLayout(
+            row(
+                None,
+                button(
+                    "Discover openings",
+                    lambda: self.show_tickets(False, replays=False),
+                    "primary",
+                ),
+                button("Import replay", lambda: self.import_build()),
+                None,
+                gap=8,
+            )
         )
         blank.addStretch()
         self.library = SidebarSplit(
@@ -323,7 +327,6 @@ class Window(QWidget):
         self.search.textChanged.connect(self.populate)
         self.filter.currentIndexChanged.connect(self.populate)
         self.list.currentItemChanged.connect(self.select)
-        self.list.itemDoubleClicked.connect(lambda *_: self.review())
         if native:
             self.keys = Hotkeys(self.control)
             try:
@@ -339,8 +342,7 @@ class Window(QWidget):
         self.tick()
         width = 1320 if self.guide.enabled else 1020
         self.geometry_memory = WindowGeometry(self, "library", QSize(width, 742))
-        if self.browsing.settings.value("tickets/start") == "saved":
-            self.show_tickets(True)
+        self.show_tickets(True, replays=False)
 
     def defer_update(self):
         self.updates.dismissed = True
@@ -427,19 +429,7 @@ class Window(QWidget):
             self.guide.complete("discover")
 
     def show_library(self):
-        self.hide_tickets()
-        self.browsing.settings.setValue("tickets/start", "practice")
-        if self.play:
-            self.play.hide()
-        self.hide_maps()
-        if self.discover:
-            self.discover.hide()
-            if self.custom_vods != self.discover.custom_vods:
-                self.custom_vods = self.discover.custom_vods
-                self.populate()
-        self.library_tab.setChecked(True)
-        self.library.show()
-        self.import_button.setVisible(self.browsing.terran)
+        self.show_tickets(True, replays=False)
 
     def show_maps(self):
         self.hide_tickets()
@@ -580,6 +570,12 @@ class Window(QWidget):
             self.tray.hide()
         if self.keys:
             self.keys.clear()
+        from . import map_preview
+
+        map_preview.preview.cache_clear()
+        from PySide6.QtCore import QThreadPool
+
+        QThreadPool.globalInstance().waitForDone(2000)
 
     def reset_filter(self, query=""):
         for chip in self.tag_filters.values():
@@ -595,73 +591,9 @@ class Window(QWidget):
         terms = search_terms(self.search.text())
         with s.lock, QSignalBlocker(self.list):
             rows = []
-            automatic = s.automatic_default
-            builds = s.builds if self.browsing.terran else {}
-            for i, b in sorted(
-                builds.items(),
-                key=lambda item: (not item[1].favorite, item[1].name.casefold()),
-            ):
-                if self.star.isChecked() and not b.favorite:
-                    continue
-                if self.filter.currentIndex() and b.matchup != self.filter.currentText():
-                    continue
-                card_info = opening(b)
-                title, tag = card_info.title, card_info.tag
-                if tags and tag not in tags:
-                    continue
-                opponent = b.track.opponent if b.track else ""
-                origin = recording_key(b)
-                detail = (
-                    f"{b.player} vs {opponent}   ·   {b.track.played[:10]}" if opponent else b.name
-                )
-                map_card = MapCard(b.map_name, origin or b.origin, b.creator, detail)
-                search = " ".join(
-                    (
-                        b.name,
-                        b.player,
-                        title,
-                        tag,
-                        b.matchup,
-                        reviewed_event(origin),
-                        b.creator,
-                        opponent,
-                        b.map_name,
-                        map_card.title,
-                        card_info.original,
-                        card_info.alias,
-                        *card_info.units,
-                    )
-                ).casefold()
-                if not all(term in search for term in terms):
-                    continue
-                prefix = "★  " if b.favorite else ""
-                point = build_benchmark(b, card_info)
-                subtitle = build_subtitle(b, card_info, with_map=False, point=point)
-                meta = (
-                    point.footer(b.matchup)
-                    if point
-                    else f"{b.matchup}  ·  Cutoff {stamp(b.cutoff)}"
-                )
-                links = card_links(origin, self.custom_vods.get(origin)) if origin else ()
-                name = b.name
-                if b.source == "Replay" and name == f"{b.player} · {b.map_name}":
-                    name = f"{b.player} vs {opponent}" if opponent else b.player
-                rows.append(
-                    (
-                        i,
-                        prefix + name,
-                        subtitle,
-                        meta,
-                        tag,
-                        point.counts if point else card_info.army,
-                        i == automatic,
-                        links,
-                        map_card,
-                    )
-                )
             self.browsing.append_rows(rows, tags, terms)
             choice = self.browsing.selected
-            available = bool(builds or self.browsing.saved)
+            available = bool(self.browsing.saved)
             # Selection alone must preserve the viewport, scroll position and row data.
             signature = (available, self.browsing.race, self.pack, rows)
             if signature == self.library_rows:
@@ -688,11 +620,6 @@ class Window(QWidget):
                 )
                 if isinstance(i, str):
                     item.setToolTip(summary(self.browsing.saved[i]))
-                else:
-                    build = builds[i]
-                    info = opening(build)
-                    item.setData(OpeningCard.build_card, BuildCard.from_build(build, info))
-                    item.setToolTip(build_summary(build, info, armed=armed))
                 if i == choice:
                     self.list.setCurrentItem(item)
             self.total.setText(str(self.list.count()))
@@ -731,14 +658,14 @@ class Window(QWidget):
             self.maps.refresh()
         self.last_revision = s.revision
         self.last_status = None
+        self.detail.hide()
+        if self.browsing.saved:
+            self.guide.complete("find")
         if self.browsing.render():
-            self.detail.hide()
             self.empty.hide()
             return
-        self.detail.setVisible(bool(s.selected))
-        self.empty.setVisible(not s.selected)
-        if not s.selected:
-            return
+        self.empty.show()
+        return
         b = s.get(s.selected)
         self.edit.setVisible(b.plan is None)
         title, tag = presentation(b)
@@ -909,16 +836,22 @@ class Window(QWidget):
                 self.tray.setToolTip((text + "  " + stamp(seconds) + "\n" + title)[:120])
                 self.tray_status.setText(text[:60])
             self.show_overlay.setVisible(state["hidden"])
+            selected_build = s.builds.get(state["selected"])
+            matchups = (
+                (selected_build.matchup,)
+                if selected_build and selected_build.matchup in ("TvP", "TvZ", "TvT")
+                else ("TvP", "TvZ", "TvT")
+            )
             using = bool(
                 s.automatic
                 and s.presets.race == "Terran"
-                and s.presets.entries(ALL_MAPS, DEFAULT)[:1] == [state["selected"]]
+                and all(s.presets.entries(DEFAULT, g) == [state["selected"]] for g in matchups)
             )
             self.activate.setText("Using as default" if using else "Use this Build Order")
             self.activate.setToolTip(
                 "View in Game Plan"
                 if using
-                else "Make this the default for all maps. Matchup presets take priority."
+                else "Set this as the Default in Game Plan. Map overrides take priority."
             )
             self.activate.setObjectName("using" if using else "primary")
             self.activate.style().unpolish(self.activate)
@@ -1052,7 +985,6 @@ class Window(QWidget):
 
     def use_opening(self):
         key = self.service.selected
-        old = self.service.presets.entries(ALL_MAPS, DEFAULT, race="Terran")[:1]
         try:
             self.service.use_default(key)
             if is_tank_drop(self.service.get(key)):
@@ -1063,7 +995,7 @@ class Window(QWidget):
             return
         self.show_maps()
         self.tick()
-        self.maps.reveal_default(key, animate=old != [key])
+        self.maps.reveal_default(key)
 
     def fav(self):
         s = self.service
@@ -1241,6 +1173,12 @@ class Window(QWidget):
             QTimer.singleShot(0, dlg, lambda: GuideCue(target, dlg.sections).start())
         if self.keys:
             self.keys.clear()
+        from . import map_preview
+
+        map_preview.preview.cache_clear()
+        from PySide6.QtCore import QThreadPool
+
+        QThreadPool.globalInstance().waitForDone(2000)
         if not dlg.exec() and self.keys:
             try:
                 self.keys.restore(self.service.settings)
@@ -1251,23 +1189,6 @@ class Window(QWidget):
         self.tick()
         if self.discover and self.discover.isVisible():
             self.discover.populate()
-
-    def review(self, *, resume_ms=None):
-        if not self.browsing.terran or self.browsing.reference:
-            return
-        key = self.service.selected
-        try:
-            if self.service.get(key).plan:
-                return
-            dlg = Review(self, [self.service.get(key)], key)
-        except KeyError:
-            return
-        if resume_ms is not None:
-            dlg.preview.slider.setValue(resume_ms)
-        if dlg.exec():
-            self.reset_filter()
-        dlg.deleteLater()
-        self.tick()
 
     def in_practice_history(self):
         page = self.collections.get(True)

@@ -40,8 +40,8 @@ def matchup(players, race="Terran") -> str:
 
 
 class Presets(BaseModel):
-    # All maps holds ordered Multiplayer lists. The Strategy Default row and
-    # individual melee maps each have at most one reference per matchup.
+    # The Strategy Default row and individual melee maps each have at most one
+    # reference per matchup. Legacy "All maps" entries are ignored.
     race: Race = "Terran"
     by_race: dict[Race, dict[str, dict[Group, list[OpeningKey]]]] = Field(default_factory=dict)
     enabled: bool = True
@@ -55,10 +55,10 @@ class Presets(BaseModel):
 
     def replace(self, arena, group, keys, *, race=None):
         race = race or self.race
-        if arena not in (ALL_MAPS, DEFAULT, *LADDER_MAPS) or group not in groups_for(race):
+        if arena not in (DEFAULT, *LADDER_MAPS) or group not in groups_for(race)[1:]:
             raise ValueError("Unknown map or group.")
         keys = list(dict.fromkeys(keys))
-        if arena != ALL_MAPS and (group == DEFAULT or len(keys) > 1):
+        if len(keys) > 1:
             raise ValueError("Choose one opening per Strategy matchup.")
         if race != "Terran" and any(isinstance(k, int) for k in keys):
             raise ValueError("Choose an opening for the selected race.")
@@ -75,8 +75,10 @@ class Presets(BaseModel):
         """Keep retired rotations. A temporarily unreadable replay store is not a deletion."""
         for race, lists in list(self.by_race.items()):
             for arena, groups in list(lists.items()):
-                if arena in (ALL_MAPS, DEFAULT, *LADDER_MAPS):
+                if arena in (DEFAULT, *LADDER_MAPS):
                     for group, keys in list(groups.items()):
+                        if group not in groups_for(race)[1:]:
+                            continue
                         valid = [
                             k
                             for k in keys
@@ -91,15 +93,14 @@ class Presets(BaseModel):
 
     def choices(self, arena, group):
         """Inheritance is derived, never copied into editable slots."""
-        if arena == ALL_MAPS:
-            extra = self.entries(ALL_MAPS, DEFAULT)
-        elif arena in LADDER_MAPS:
-            extra = self.entries(DEFAULT, group)
-        elif arena == DEFAULT:
-            extra = []
-        else:
-            return []
-        return list(dict.fromkeys([*self.entries(arena, group), *extra]))
+        targets = groups_for(self.race)[1:]
+        if arena == DEFAULT and group == DEFAULT:
+            return list(dict.fromkeys(k for g in targets for k in self.entries(DEFAULT, g)))
+        if arena == DEFAULT and group in targets:
+            return list(self.entries(DEFAULT, group))
+        if arena in LADDER_MAPS and group in targets:
+            return list(dict.fromkeys([*self.entries(arena, group), *self.entries(DEFAULT, group)]))
+        return []
 
 
 @dataclass(frozen=True)

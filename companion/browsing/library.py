@@ -254,7 +254,7 @@ class Browser(QObject):
 
     @property
     def selected(self):
-        return self.reference or (self.window.service.selected if self.terran else None)
+        return self.reference or None
 
     @property
     def prefix(self):
@@ -287,7 +287,7 @@ class Browser(QObject):
             chip.setChecked(tag in tags)
             text = TAGS[tag][2] if self.terran or tag != "Eco" else "Prioritizes a fast third base."
             chip.setToolTip(text + " Select multiple tags to match any.")
-        w.import_button.setVisible(self.terran and w.library_tab.isChecked())
+        w.import_button.setVisible(w.library_tab.isChecked())
         self.reload(prefs.value(key + "selected", "", type=str))
 
     def reload(self, selection):
@@ -299,7 +299,7 @@ class Browser(QObject):
             except ERRORS:
                 self.error = "Could not read the saved replay references."
         self.reference = selection if selection in self.saved else ""
-        if not self.reference and (not self.terran or not self.window.service.selected):
+        if not self.reference:
             self.reference = next(iter(self.saved), "")
 
     def prioritize_ui(self):

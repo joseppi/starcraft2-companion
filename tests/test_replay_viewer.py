@@ -7,7 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 from test_browsing import game
 from test_browsing_ui import opened, practice_state
 from test_ticket_browser import selected, until
@@ -53,10 +53,10 @@ def test_archived_original_precedes_a_changed_source_and_checks_the_actual_build
     match = match_data.import_file(store, recording.path)
     card = match.pair[1].card
     args = service.folder, card, store, service.replays, None, None
-    assert viewer.prepare(*args) == (RAW, MAP)
+    assert viewer.prepare(*args) == (RAW, MAP, client.SUPPORTED_BUILD)
     match_data.save_match(store, service.replays, match)
     recording.path.write_bytes(b"MPQ replacement")
-    assert viewer.prepare(*args) == (RAW, MAP)
+    assert viewer.prepare(*args) == (RAW, MAP, client.SUPPORTED_BUILD)
     recording.game.base_build -= 1
     with pytest.raises(ValueError, match="different version"):
         viewer.prepare(*args)
@@ -73,13 +73,13 @@ def test_private_preview_then_saved_history_never_uses_an_unrelated_index(
     match = match_data.import_file(store, recording.path, practice=True)
     card = match.pair[0].card
     args = service.folder, card, None, service.practice_history
-    assert viewer.prepare(*args, match.source, None) == (RAW, MAP)
+    assert viewer.prepare(*args, match.source, None) == (RAW, MAP, client.SUPPORTED_BUILD)
     match_data.save_match(store, service.practice_history, match)
     recording.path.unlink()
     monkeypatch.setattr(
         index, "original", Mock(side_effect=AssertionError("Unexpected index read"))
     )
-    assert viewer.prepare(*args, None, None) == (RAW, MAP)
+    assert viewer.prepare(*args, None, None) == (RAW, MAP, client.SUPPORTED_BUILD)
     assert not service.replays.contains(ORIGIN)
 
 
@@ -258,19 +258,36 @@ def test_button_is_separate_from_view_replay_and_stops_the_same_session_across_v
         assert practice_state(service) == before and not service.replays.contains(ORIGIN)
 
 
-def test_old_version_can_still_be_viewed_in_companion(app, service, recording):
+def test_old_version_prompts_before_download_and_unknown_version_stays_disabled(
+    app, service, recording, monkeypatch
+):
     recording.game.release_string = "3.7.1.47484"
+    recording.game.base_build = 47484
+    monkeypatch.setattr(client, "has_build", Mock(return_value=False))
+    ask = Mock(return_value=QMessageBox.No)
+    monkeypatch.setattr(QMessageBox, "question", ask)
     with opened(app, service) as window:
         window.import_build(str(recording.path))
         page = selected(app, window, False, ORIGIN)
         details = page.details
-        assert not details.watch.isEnabled() and "3.7.1.47484" in details.watch.toolTip()
+        assert details.watch.isEnabled() and "47484" in details.watch.toolTip()
         details.comparison.cards[0].click()
         selected(app, window, False, ORIGIN + ":2")
         details.watch.click()
+        assert ask.call_count == 1
+        assert "3.7.1.47484" in ask.call_args.args[2]
         assert not window.replay_viewer.current and details.back.isEnabled()
         details.back.click()
         selected(app, window, False, ORIGIN)
+        # Unknown version cannot be downloaded or launched, but remains viewable in Companion.
+        details.item = SimpleNamespace(
+            key=details.item.key,
+            replay=details.item.replay,
+            links=details.item.links,
+            card=SimpleNamespace(**{**details.item.card.__dict__, "version": "unknown"}),
+        )
+        details.update_watch()
+        assert not details.watch.isEnabled() and "unknown" in details.watch.toolTip()
     client.ensure_idle.assert_not_called()
 
 
@@ -316,3 +333,239 @@ def test_existing_game_or_moved_replay_does_not_replace_the_comparison(app, serv
         until(app, details.locate.isVisible)
         assert not details.locate_map.isVisible() and details.comparison.isVisible()
     client.single_client.assert_not_called()
+
+
+def test_locate_build_has_build_and_verify_signature(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    root = tmp_path / "StarCraft II"
+    (root / "Support64").mkdir(parents=True)
+    exe_current = root / "Versions" / f"Base{client.SUPPORTED_BUILD}" / "SC2_x64.exe"
+    exe_old = root / "Versions" / "Base47484" / "SC2_x64.exe"
+    exe_current.parent.mkdir(parents=True)
+    exe_old.parent.mkdir(parents=True)
+    exe_current.write_bytes(b"MZ")
+    exe_old.write_bytes(b"MZ")
+    monkeypatch.setattr(client, "install_roots", lambda: [root])
+    assert client.locate_build(47484) == exe_old
+    assert client.locate_build(99999) is None
+    assert client.has_build(47484)
+    assert not client.has_build(99999)
+    with pytest.raises(RuntimeError, match="Blizzard signature"):
+        client.verify_signature(exe_old)
+
+    real_sc2 = Path(
+        rf"C:\Program Files (x86)\StarCraft II\Versions\Base{client.SUPPORTED_BUILD}\SC2_x64.exe"
+    )
+    if real_sc2.is_file():
+        client.verify_signature(real_sc2)
+
+    monkeypatch.setattr(client, "install_roots", list)
+    assert not client.has_build(47484)
+    with pytest.raises(FileNotFoundError, match="Open StarCraft II"):
+        client.locate_build(47484)
+
+
+def test_open_client_passes_validated_data_version(tmp_path, monkeypatch):
+    root = tmp_path / "StarCraft II"
+    (root / "Support64").mkdir(parents=True)
+    exe = root / "Versions" / "Base98745" / "SC2_x64.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"MZ")
+    with (
+        pytest.raises(ValueError, match="data version"),
+        client.open_client(exe, tmp_path, 5000, None, lambda: False, data_version="bad!"),
+    ):
+        pass
+
+    launched_args = []
+    game = protocol()
+    monkeypatch.setattr(
+        client, "launch", lambda args, cwd, **kw: launched_args.append(args) or game.child
+    )
+    monkeypatch.setattr(client, "wait_for_socket", lambda child, port, cancelled: game.ws)
+    monkeypatch.setattr(client, "close_client", lambda child, g: None)
+    dv = "0123456789abcdef0123456789abcdef"
+    with client.open_client(exe, tmp_path, 5000, None, lambda: False, data_version=dv):
+        pass
+    assert ["-dataVersion", dv] == launched_args[0][-2:]
+
+
+def test_fetch_client_requests_download_data_and_reports_errors():
+    dv = "abcdef0123456789abcdef0123456789"
+    ws = Mock()
+    ws.recv.side_effect = [
+        sc.Response(
+            status=sc.launched,
+            replay_info={"base_build": 47484, "data_version": dv},
+        ).SerializeToString(),
+        sc.Response(
+            status=sc.launched,
+            replay_info={
+                "error": sc.ResponseReplayInfo.DownloadError,
+                "error_details": "Network offline",
+            },
+        ).SerializeToString(),
+    ]
+    child = Mock()
+    child.poll.return_value = None
+    game = LocalGame(child, ws, None)
+    game.status = sc.launched
+    assert viewer.fetch_client(game, RAW) == (47484, dv)
+    sent = requests(game)
+    assert sent[0].replay_info.download_data is True
+    with pytest.raises(RuntimeError, match="Network offline"):
+        viewer.fetch_client(game, RAW)
+
+
+def test_accepting_download_fetches_client_then_plays_matching_build(
+    app, service, recording, monkeypatch
+):
+    recording.game.release_string = "3.7.1.47484"
+    recording.game.base_build = 47484
+    dv = "fedcba9876543210fedcba9876543210"
+    builds = {client.SUPPORTED_BUILD: True}
+    monkeypatch.setattr(client, "has_build", lambda b: builds.get(b, False))
+    monkeypatch.setattr(
+        client,
+        "locate_build",
+        lambda b: service.folder / f"Base{b}/SC2_x64.exe" if builds.get(b) else None,
+    )
+    ask = Mock(return_value=QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "question", ask)
+
+    calls = []
+
+    @contextmanager
+    def fake_single(spec, folder, progress, cancelled, *, build=None, data_version=""):
+        calls.append((build, data_version))
+        yield ("game", build, data_version)
+
+    def fake_fetch(game, raw):
+        builds[47484] = True
+        return 47484, dv
+
+    played = []
+    monkeypatch.setattr(client, "single_client", fake_single)
+    monkeypatch.setattr(viewer, "fetch_client", fake_fetch)
+    monkeypatch.setattr(
+        viewer, "play", lambda g, raw, data, stop, ready: (played.append(g), ready())
+    )
+
+    with opened(app, service) as window:
+        window.import_build(str(recording.path))
+        details = selected(app, window, False, ORIGIN).details
+        details.watch.click()
+        until(app, lambda: window.replay_viewer.current is None and len(played) == 1)
+    assert ask.call_count == 1
+    assert calls == [(None, ""), (47484, dv)]
+    assert played == [("game", 47484, dv)]
+
+
+def test_installed_older_build_launches_without_prompt_and_prompts_on_data_mismatch(
+    app, service, recording, monkeypatch
+):
+    recording.game.release_string = "3.7.1.47484"
+    recording.game.base_build = 47484
+    dv = "11112222333344445555666677778888"
+    monkeypatch.setattr(client, "has_build", lambda b: True)
+    monkeypatch.setattr(client, "locate_build", lambda b: service.folder / f"Base{b}/SC2_x64.exe")
+    ask = Mock(return_value=QMessageBox.Yes)
+    monkeypatch.setattr(QMessageBox, "question", ask)
+
+    calls = []
+
+    @contextmanager
+    def fake_single(spec, folder, progress, cancelled, *, build=None, data_version=""):
+        calls.append((build, data_version))
+        yield ("game", build, data_version)
+
+    def fake_play(g, raw, data, stop, ready):
+        if g[2] == "":
+            raise ValueError("The replay and installed SC2 game data are from different versions.")
+        ready()
+
+    monkeypatch.setattr(client, "single_client", fake_single)
+    monkeypatch.setattr(viewer, "fetch_client", lambda game, raw: (47484, dv))
+    monkeypatch.setattr(viewer, "play", fake_play)
+
+    with opened(app, service) as window:
+        window.import_build(str(recording.path))
+        details = selected(app, window, False, ORIGIN).details
+        details.watch.click()
+        until(app, lambda: len(calls) == 3 and window.replay_viewer.current is None)
+    assert ask.call_count == 1
+    assert calls == [(47484, ""), (None, ""), (47484, dv)]
+
+
+def test_replay_builds_and_remove_build(tmp_path, monkeypatch):
+    root = tmp_path / "StarCraft II"
+    (root / "Support64").mkdir(parents=True)
+    for build, size in [(client.SUPPORTED_BUILD, 100), (47484, 2048), (45000, 1024)]:
+        exe = root / "Versions" / f"Base{build}" / "SC2_x64.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"X" * size)
+    (root / "Versions" / "Base40000").mkdir(parents=True)  # Empty leftover folder
+    monkeypatch.setattr(client, "install_roots", lambda: [root])
+
+    assert [(b, s, a) for b, _p, s, a in client.installed_builds()] == [
+        (client.SUPPORTED_BUILD, 100, True),
+        (47484, 2048, False),
+        (45000, 1024, False),
+    ]
+    found = client.replay_builds()
+    assert [(b, s) for b, _p, s in found] == [(47484, 2048), (45000, 1024)]
+
+    with pytest.raises(ValueError, match="active StarCraft II build"):
+        client.remove_build(client.SUPPORTED_BUILD)
+    client.remove_build(47484)
+    assert not (root / "Versions" / "Base47484").exists()
+    assert [(b, s) for b, _p, s in client.replay_builds()] == [(45000, 1024)]
+
+
+def test_settings_displays_and_cleans_up_older_replay_clients(app, service, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    from companion.dialogs import Preferences
+
+    root = tmp_path / "StarCraft II"
+    (root / "Support64").mkdir(parents=True)
+    for build, size in [
+        (client.SUPPORTED_BUILD, 100),
+        (47484, 5 * 1024 * 1024),
+        (45000, 3 * 1024 * 1024),
+    ]:
+        exe = root / "Versions" / f"Base{build}" / "SC2_x64.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"X" * size)
+    monkeypatch.setattr(client, "install_roots", lambda: [root])
+    monkeypatch.setattr(client, "ensure_idle", Mock())
+
+    with opened(app, service) as window:
+        prefs = Preferences(window)
+        assert "2 older SC2 replay clients" in prefs.replay_clients_summary.text()
+        assert "8.0 MB removable" in prefs.replay_clients_summary.text()
+        assert prefs.replay_clients_box.count() == 3
+
+        current_row = prefs.replay_clients_box.itemAt(0).widget()
+        assert current_row.findChildren(QPushButton) == []
+        assert any(w.text() == "Current client" for w in current_row.findChildren(QLabel))
+        older_row = prefs.replay_clients_box.itemAt(1).widget()
+        assert [b.text() for b in older_row.findChildren(QPushButton)] == ["Remove"]
+
+        monkeypatch.setattr(QMessageBox, "question", Mock(return_value=QMessageBox.No))
+        prefs.remove_replay_client(47484, 5 * 1024 * 1024)
+        assert (root / "Versions" / "Base47484").exists()
+
+        monkeypatch.setattr(QMessageBox, "question", Mock(return_value=QMessageBox.Yes))
+        prefs.remove_replay_client(47484, 5 * 1024 * 1024)
+        assert not (root / "Versions" / "Base47484").exists()
+        assert "1 older SC2 replay client" in prefs.replay_clients_summary.text()
+
+        prefs.remove_all_replay_clients()
+        assert not (root / "Versions" / "Base45000").exists()
+        assert (root / "Versions" / f"Base{client.SUPPORTED_BUILD}").exists()
+        assert prefs.replay_clients_box.count() == 1
+        assert prefs.remove_all_clients.isHidden()
+        assert "No older SC2 replay clients installed" in prefs.replay_clients_summary.text()
+        prefs.close()

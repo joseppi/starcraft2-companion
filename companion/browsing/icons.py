@@ -181,6 +181,16 @@ class BrowseArt:
         if local_name in self.installed:
             self.pack.images[name] = self.installed[local_name]
             return
+        for level in (" Level 3", " Level 2"):
+            if name.endswith(level):
+                base = name[: -len(level)]
+                for tier in (" Level 2", " Level 1"):
+                    alt = base + tier
+                    if alt != name:
+                        self.prepare(alt)
+                        if alt not in self.fallbacks:
+                            self.pack.images[name] = self.pack.images[alt]
+                            return
         self.fallbacks.add(name)
         self.pack.images[name] = fallback(name, self.race)
 
