@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from concurrent.futures import Future
 from contextlib import closing
 
 import pytest
@@ -9,6 +10,7 @@ from PySide6.QtCore import QEvent, QMimeData, QPoint, QPointF, QRect, QSettings,
 from PySide6.QtGui import QColor, QDragEnterEvent, QDragMoveEvent, QDropEvent, QImage, QMouseEvent
 from PySide6.QtTest import QTest
 
+from companion import map_title
 from companion.app import unsaved
 from companion.dialogs import Preferences
 from companion.maps import ALL_MAPS, DEFAULT, GROUPS, Presets, matchup
@@ -34,8 +36,8 @@ def test_use_build_goes_to_game_plan_and_promotes_only_all_maps_default(host, co
     w, s = host, configured
     w.maps_tab.click()
     page = w.maps
-    page.arena.setCurrentText(MAP)
-    page.transfer(5, "", DEFAULT)
+    page.show_strategy()
+    page.assign(MAP, "TvP", 5)
     page.search.setText("unrelated filter")
     w.show_library()
     s.control("disarm")
@@ -43,14 +45,14 @@ def test_use_build_goes_to_game_plan_and_promotes_only_all_maps_default(host, co
     w.tick()
     w.activate.click()
     app.processEvents()
-    assert page.isVisible() and page.arena.currentText() == ALL_MAPS
+    assert page.isVisible() and page.multiplayer_tab.isChecked()
     assert page.animation.duration() == 350
     assert page.flight.isVisible()
     assert s.active == 5 and s.presets.enabled
     assert s.presets.entries(ALL_MAPS, DEFAULT) == [5, 2]
     assert s.presets.entries(ALL_MAPS, "TvZ") == [3, 5]
-    assert s.presets.entries(MAP, DEFAULT) == [5]
-    assert s.presets.entries(MAP, "TvZ") == [4, 5]
+    assert s.presets.entries(MAP, "TvP") == [5]
+    assert s.presets.choices(MAP, "TvZ") == [4, 5]
     assert page.lists[DEFAULT].item(0).data(OpeningCard.default_choice)
     assert not page.lists[DEFAULT].item(1).data(OpeningCard.default_choice)
     w.show_library()
@@ -112,7 +114,8 @@ def configured(service):
     cfg = Presets()
     cfg.replace(ALL_MAPS, DEFAULT, [2])
     cfg.replace(ALL_MAPS, "TvZ", [3, 5])
-    cfg.replace(MAP, "TvZ", [4, 5])
+    cfg.replace(MAP, "TvZ", [4])
+    cfg.replace(DEFAULT, "TvZ", [5])
     s.set_presets(cfg)
     return s
 
@@ -172,6 +175,7 @@ def test_old_screen_reader_setting_is_retired_without_losing_presets(configured)
             assert reopened.active == s.active and reopened.selected == s.selected
             assert saved_presets(path) == s.presets.model_dump()
             assert "read_title" not in reopened.presets.model_dump()
+            assert not reopened.settings.detect_loading_map
             assert report(reopened, 0, screens=LOADING, arena=MAP)["id"] == 3
         finally:
             reopened.engine.dispose()
@@ -179,16 +183,93 @@ def test_old_screen_reader_setting_is_retired_without_losing_presets(configured)
     assert saved_presets(backup) == legacy
 
 
+def test_loading_map_option_requires_opt_in_and_apply(host, configured, app):
+    settings = Preferences(host)
+    settings.show()
+    settings.sections.setCurrentRow(2)
+    app.processEvents()
+    field = settings.options["detect_loading_map"]
+    assert field.isVisible() and not field.isChecked()
+    field.click()
+    assert settings.read_settings().detect_loading_map
+    assert not configured.settings.detect_loading_map
+    settings.defaults()
+    assert not field.isChecked()
+    field.click()
+    settings.apply()
+    assert configured.settings.detect_loading_map
+    reopened = Service(configured.folder / "library.sqlite")
+    try:
+        assert reopened.settings.detect_loading_map and reopened.presets == configured.presets
+    finally:
+        reopened.engine.dispose()
+
+
+@pytest.mark.parametrize("show_picker", [True, False])
+def test_picker_and_auto_follow_recognition_even_without_revision(
+    host, configured, app, monkeypatch, show_picker
+):
+    s = configured
+    s.configure(
+        s.settings.model_copy(
+            update={
+                "detect_loading_map": True,
+                "loading_enabled": show_picker,
+            }
+        )
+    )
+    overlay = host.match_overlay
+    job = Future()
+    monkeypatch.setattr(host, "native", True)
+    monkeypatch.setattr(overlay, "game_area", lambda: QRect(0, 0, 1920, 1080))
+    monkeypatch.setattr(map_title, "game_window", lambda: 5)
+    monkeypatch.setattr(map_title, "capture_title", lambda _: object())
+    monkeypatch.setattr(overlay.title_reader.worker, "submit", lambda *_: job)
+    before = s.revision
+    state = report(s, 0, screens=LOADING)
+    overlay.update_picker(state, 1)
+    assert state["id"] == 3 and not s.clock.match.arena
+    if show_picker:
+        assert not overlay.picker.context.isVisible()
+    job.set_result(MAP)
+    overlay.update_picker(state, 1.1)
+    app.processEvents()
+    assert s.clock.match.arena == MAP and s.snapshot()["id"] == 4 and s.revision == before
+    picker = overlay.picker
+    if show_picker:
+        assert picker.context.isVisible() and "Blackrock" in picker.context.text()
+        assert "Strategy" in picker.context.text() and "Local" in picker.auto.text()
+        assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [
+            4,
+            5,
+            3,
+            2,
+        ]
+        picker.buttons["TvP"].click()
+        assert "Multiplayer" in picker.context.text() and s.snapshot()["id"] == 2
+        picker.buttons["TvZ"].click()
+        assert (
+            picker.list.visualItemRect(picker.list.item(1)).bottom()
+            < picker.list.viewport().height()
+        )
+        click(picker.list, 2)
+    else:
+        assert picker is None
+    assert report(s, 1, now=2)["id"] == (3 if show_picker else 4)
+
+
 def test_options_survive_restart_rename_and_delete(configured):
     s = configured
     cfg = s.presets.model_copy(deep=True)
-    cfg.replace(MAP, "TvP", [4, 4, 99])
+    cfg.replace(MAP, "TvP", [4, 4])
+    cfg.replace(ALL_MAPS, "TvP", [4, 4, 99])
     s.set_presets(cfg)
     s.patch(4, {"name": "My opening"})
     db = s.folder / "library.sqlite"
     other = Service(db)
     try:
         assert other.presets.entries(MAP, "TvP") == [4]
+        assert other.presets.entries(ALL_MAPS, "TvP") == [4]
         assert other.get(4).name == "My opening"
         assert other.active == other.selected == 1
         other.delete(4)
@@ -197,7 +278,8 @@ def test_options_survive_restart_rename_and_delete(configured):
     again = Service(db)
     try:
         assert not again.presets.entries(MAP, "TvP")
-        assert again.presets.entries(MAP, "TvZ") == [5]
+        assert not again.presets.entries(MAP, "TvZ")
+        assert again.presets.choices(MAP, "TvZ") == [5]
         assert again.presets.entries(ALL_MAPS, "TvZ") == [3, 5]
     finally:
         again.engine.dispose()
@@ -227,42 +309,41 @@ def test_v1_profile_upgrade_preserves_choices_and_old_shortcuts(service):
         assert not db.execute("SELECT value FROM prefs WHERE name='map_presets'").fetchall()
 
 
-def test_only_matchup_is_automatic_and_manual_map_survives_late_reports(host, configured, app):
+def test_multiplayer_ignores_map_and_manual_choice_survives_late_reports(host, configured, app):
     s = configured
     host.maps_tab.click()
-    host.maps.arena.setCurrentText(MAP)
+    host.maps.show_strategy()
+    host.maps.strategy.select(MAP, "TvZ", 4)
     assert not hasattr(host.maps, "read_title")
     assert report(s, 0, (), LOADING, arena=MAP)["id"] == 2
     host.tick()
     app.processEvents()
     picker = host.match_overlay.picker
-    assert picker.isVisible() and picker.state.arena == ALL_MAPS
+    assert picker.isVisible() and not hasattr(picker, "location")
     assert picker.buttons[DEFAULT].isChecked()
     assert report(s, 0, screens=LOADING, arena=MAP)["id"] == 3
     host.tick()
     assert picker.buttons["TvZ"].isChecked()
-    assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [3, 5]
-    picker.location.click()
-    picker.map_buttons[MAP].click()
-    assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [4, 5]
-    assert report(s, 0, (), now=2)["id"] == 4
-    assert report(s, 0, screens=LOADING, arena="Rainfall LE", now=3)["id"] == 4
-    assert report(s, 1, now=4)["id"] == 4
+    assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [3, 5, 2]
+    click(picker.list, 1)
+    assert report(s, 0, (), now=2)["id"] == 5
+    assert report(s, 0, screens=LOADING, arena="Rainfall LE", now=3)["id"] == 5
+    assert report(s, 1, now=4)["id"] == 5
     assert report(s, 0, screens=LOADING, arena=MAP, now=5)["id"] == 3
-    assert s.clock.match.arena == ALL_MAPS
+    assert s.clock.match.override is None
 
 
-def test_loading_auto_fallback_and_manual_map(host, configured):
+def test_loading_auto_fallback_and_strategy_selection(host, configured):
     s = configured
     assert report(s, 0, (), LOADING)["id"] == 2
     assert report(s, 0, screens=LOADING)["id"] == 3
     host.tick()
-    host.match_overlay.picker.select_map(MAP)
+    s.use_next_game(4, MAP, "TvZ")
     assert report(s, 0, screens=LOADING, arena=MAP)["id"] == 4
     assert report(s, 1)["id"] == 4
     # Editing during a match never rewrites the selected default in the current game.
     cfg = s.presets.model_copy(deep=True)
-    cfg.replace(MAP, "TvZ", [5, 4])
+    cfg.replace(MAP, "TvZ", [5])
     s.set_presets(cfg)
     assert report(s, 9)["id"] == 4
     assert report(s, 10, screens=["Options"])["id"] == 4
@@ -385,16 +466,17 @@ def test_maps_filters_drop_order_and_details(host, configured, app):
     drag(page.backlog, 0, lane)
     drag(page.backlog, 0, lane)
     assert s.presets.entries(ALL_MAPS, "TvP") == [5]
-    assert lane.count() == 1 and not lane.item(0).icon().isNull()
+    assert lane.count() == 2 and not lane.item(0).icon().isNull()
+    assert lane.item(1).data(Qt.UserRole) == 2
     assert lane.item(0).data(OpeningCard.details)[2] == "Timing"
     assert lane.item(0).data(OpeningCard.details)[3] == (16, 2)
     assert "Third CC" in lane.item(0).toolTip() and lane.hover.interval() == 650
     assert page.backlog.count() == 1
     tvt = page.lists["TvT"]
     drag(lane, 0, tvt, control=True)
-    assert lane.count() == tvt.count() == 1
+    assert lane.count() == tvt.count() == 2
     drag(tvt, 0, page.backlog)
-    assert tvt.count() == 0 and len(s.builds) == 5
+    assert tvt.count() == 1 and tvt.item(0).data(Qt.UserRole) == 2 and len(s.builds) == 5
     z = page.lists["TvZ"]
     drag(z, 1, z, 0)
     assert s.presets.entries(ALL_MAPS, "TvZ") == [5, 3]
@@ -408,8 +490,9 @@ def test_maps_filters_drop_order_and_details(host, configured, app):
     w.maps_tab.click()
     assert page.search.text() == "Alternative"
     assert not w.match_overlay.picker
-    page.arena.setCurrentText(MAP)
-    assert z.item(0).data(Qt.UserRole) == 4
+    page.show_strategy()
+    assert page.strategy.slots[MAP, 1].primary == 4
+    assert page.strategy.slots[MAP, 1].backup == 5
     assert s.clock.match is None
 
 
@@ -426,7 +509,10 @@ def test_responsive_map_board_and_test_picker(host, app, size):
         view = page.lists[group]
         assert view.isVisible() and view.width() > 200
         assert page.rect().contains(QRect(view.mapTo(page, QPoint()), view.size()))
-    page.arena.setCurrentText(MAP)
+    page.show_strategy()
+    app.processEvents()
+    assert page.strategy.isVisible() and page.strategy.table.rowCount() == 9
+    assert page.strategy.table.horizontalScrollBar().maximum() == 0
     settings = Preferences(w)
     settings.show()
     settings.test_loading.click()
@@ -437,8 +523,8 @@ def test_responsive_map_board_and_test_picker(host, app, size):
     assert scene.rect().contains(picker.geometry()) and picker.parentWidget() is scene
     assert not scene.portraits.isNull()
     assert scene.scene == (ALL_MAPS, "TvZ")
-    picker.select_map(MAP)
-    assert scene.scene == (MAP, "TvZ")
+    picker.select_group("TvT")
+    assert scene.scene == (ALL_MAPS, "TvT")
     assert picker.isVisible() and picker.list.item(0).data(Qt.UserRole) == 0
     assert picker.list.count() == 1 and settings.sample.name in picker.auto.text()
     click(picker.list, 0)
@@ -509,7 +595,7 @@ def test_picker_remembers_position_and_maps_it_to_game_client(host, configured, 
     assert live.windowFlags() & Qt.WindowDoesNotAcceptFocus
     drag_picker(app, live, QPoint(5000, 5000))
     assert live.geometry().bottomRight() == area.bottomRight()
-    live.location.click()
+    live.buttons["TvP"].click()
     assert area.contains(live.geometry()) and live.geometry().bottomRight() == area.bottomRight()
     live.close_panel()
     dialog.show()
@@ -553,12 +639,12 @@ def test_loading_picker_default_and_override(host, configured, app):
     picker = w.match_overlay.picker
     assert picker.isVisible() and picker.buttons[DEFAULT].isChecked()
     assert not w.overlay.isVisible() and s.snapshot()["id"] == 2
-    picker.location.click()
-    picker.map_buttons[MAP].click()
+    s.use_next_game(4, MAP, "TvZ")
     report(s, 0, screens=LOADING)
     w.tick()
-    assert picker.list.item(0).data(Qt.UserRole) == 4
-    assert picker.buttons["TvZ"].isChecked()
+    assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [4, 5]
+    assert picker.context.isVisible() and "Blackrock" in picker.context.text()
+    assert not any(b.isVisible() for b in picker.buttons.values())
     click(picker.list, 1)
     assert not picker.isVisible() and s.snapshot()["id"] == 5
     report(s, 1)

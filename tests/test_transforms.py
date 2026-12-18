@@ -110,8 +110,8 @@ def test_picker_legacy_anchor_and_small_game_window(host, app):
         memory.setValue(PICKER_SCALE, "2.4")
         small = QRect(-450, 60, 420, 400)
         live.display(Match(), small)
-        for _ in range(2):
-            live.location.click()
+        for group in ("TvP", "TvZ"):
+            live.buttons[group].click()
             app.processEvents()
             assert small.contains(live.geometry())
         assert float(memory.value(PICKER_SCALE)) == 2.4

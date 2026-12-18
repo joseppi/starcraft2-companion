@@ -1,110 +1,146 @@
 """Ordered opening lists and transient choices for a single SC2 match."""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, PositiveInt
 
-# Published 1v1 pool, https://news.blizzard.com/en-us/article/24259080
-LADDER_MAPS = (
-    "At Eternity's Edge LE",
-    "Blackrock LE",
-    "Fear and Faith LE",
-    "Lockdown LE",
-    "Old Sun Temple LE",
-    "Rainfall LE",
-    "Rorschach LE",
-    "Sanctuary III LE",
-    "Washout LE",
-)
+from .ladder import LADDER_MAPS
+
 ALL_MAPS = "All maps"
 DEFAULT = "Default"
-GROUPS = (DEFAULT, "TvP", "TvZ", "TvT")
-Group = Literal["Default", "TvP", "TvZ", "TvT"]
+Race = Literal["Terran", "Protoss", "Zerg"]
+OpeningKey = PositiveInt | Annotated[str, Field(pattern=r"^[a-f0-9]{64}:(?:[1-9]|1[0-6])$")]
+Group = Literal["Default", "TvP", "TvZ", "TvT", "PvP", "PvZ", "PvT", "ZvP", "ZvZ", "ZvT"]
 COMPANION_KEY = "Ctrl+Alt+Shift+C"
 
 
-def matchup(players) -> str:
-    if len(players) != 2 or any(p.get("isObserver") or p.get("isSpectator") for p in players):
+def groups_for(race):
+    return (DEFAULT, *(race[0] + "v" + opponent for opponent in "PZT"))
+
+
+GROUPS = groups_for("Terran")
+
+
+def playing_pair(players):
+    return len(players) == 2 and not any(
+        p.get("isObserver") or p.get("isSpectator") for p in players
+    )
+
+
+def matchup(players, race="Terran") -> str:
+    if not playing_pair(players):
         return DEFAULT
     races = {"terr": "T", "terran": "T", "prot": "P", "protoss": "P", "zerg": "Z"}
     pair = [races.get(str(p.get("race", "")).casefold()) for p in players]
-    if "T" not in pair:
+    if race[0] not in pair:
         return DEFAULT
-    pair.remove("T")
-    return "Tv" + pair[0] if pair[0] else DEFAULT
+    pair.remove(race[0])
+    return race[0] + "v" + pair[0] if pair[0] else DEFAULT
 
 
 class Presets(BaseModel):
-    # The first entry in each group is the no-input choice. Only references, never copies.
-    lists: dict[str, dict[Group, list[PositiveInt]]] = Field(default_factory=dict)
+    # All maps holds ordered Multiplayer lists. The Strategy Default row and
+    # individual melee maps each have at most one reference per matchup.
+    race: Race = "Terran"
+    by_race: dict[Race, dict[str, dict[Group, list[OpeningKey]]]] = Field(default_factory=dict)
     enabled: bool = True
 
-    def entries(self, arena, group):
-        return self.lists.get(arena, {}).get(group, [])
+    @property
+    def lists(self):
+        return self.by_race.get(self.race, {})
 
-    def replace(self, arena, group, keys):
-        if arena not in (ALL_MAPS, *LADDER_MAPS) or group not in GROUPS:
+    def entries(self, arena, group, *, race=None):
+        return self.by_race.get(race or self.race, {}).get(arena, {}).get(group, [])
+
+    def replace(self, arena, group, keys, *, race=None):
+        race = race or self.race
+        if arena not in (ALL_MAPS, DEFAULT, *LADDER_MAPS) or group not in groups_for(race):
             raise ValueError("Unknown map or group.")
+        keys = list(dict.fromkeys(keys))
+        if arena != ALL_MAPS and (group == DEFAULT or len(keys) > 1):
+            raise ValueError("Choose one opening per Strategy matchup.")
+        if race != "Terran" and any(isinstance(k, int) for k in keys):
+            raise ValueError("Choose an opening for the selected race.")
         if keys:
-            self.lists.setdefault(arena, {})[group] = list(dict.fromkeys(keys))
-        elif arena in self.lists:
-            self.lists[arena].pop(group, None)
-            if not self.lists[arena]:
-                del self.lists[arena]
+            self.by_race.setdefault(race, {}).setdefault(arena, {})[group] = keys
+        elif arena in (lists := self.by_race.get(race, {})):
+            lists[arena].pop(group, None)
+            if not lists[arena]:
+                del lists[arena]
+            if not lists:
+                del self.by_race[race]
 
-    def clean(self, builds):
-        for arena, groups in list(self.lists.items()):
-            # Leave lists from earlier seasons intact, but ignore unknown maps at runtime.
-            if arena in (ALL_MAPS, *LADDER_MAPS):
-                for group, keys in list(groups.items()):
-                    self.replace(arena, group, [k for k in keys if k in builds])
+    def clean(self, builds, cards=None):
+        """Keep retired rotations. A temporarily unreadable replay store is not a deletion."""
+        for race, lists in list(self.by_race.items()):
+            for arena, groups in list(lists.items()):
+                if arena in (ALL_MAPS, DEFAULT, *LADDER_MAPS):
+                    for group, keys in list(groups.items()):
+                        valid = [
+                            k
+                            for k in keys
+                            if (
+                                k in builds
+                                if isinstance(k, int)
+                                else cards is None or k in cards and cards[k].race == race
+                            )
+                        ]
+                        self.replace(arena, group, valid, race=race)
         return self
 
     def choices(self, arena, group):
-        """Map-specific list wins, then the global list for the same matchup."""
-        return self.entries(arena, group) or self.entries(ALL_MAPS, group)
+        """Inheritance is derived, never copied into editable slots."""
+        if arena == ALL_MAPS:
+            extra = self.entries(ALL_MAPS, DEFAULT)
+        elif arena in LADDER_MAPS:
+            extra = self.entries(DEFAULT, group)
+        elif arena == DEFAULT:
+            extra = []
+        else:
+            return []
+        return list(dict.fromkeys([*self.entries(arena, group), *extra]))
 
-    def preferred(self, arena, group, armed):
-        return next(iter(self.choices(arena, group) or self.choices(arena, DEFAULT)), armed)
+
+@dataclass(frozen=True)
+class NextGame:
+    keys: tuple[int | str, ...]
+    group: str = ""
+    arena: str = ""
+
+
+@dataclass
+class Preparation:
+    """Shared across manual clock resets, never persisted across restarts."""
+
+    race: str = "Terran"
+    next_game: NextGame | None = None
 
 
 @dataclass
 class Match:
     loading: bool = True
     group: str = DEFAULT
-    arena: str = ALL_MAPS
-    chosen: int = 0
+    chosen: int | str = 0
     dismissed: bool = False
-    locked: int = 0
-    frozen: int | None = None
+    frozen: int | str | None = None
     manual_group: bool = False
     awaiting_players: bool = False
     last_loading: float = 0
     random: bool = False
+    eligible: bool | None = None
+    override: NextGame | None = None
+    arena: str = ""
 
-    def observe_players(self, players):
-        """Only the matchup is automatic. A map is chosen in the picker for one game."""
+    def observe_players(self, players, race):
+        if len(players) >= 2:
+            self.eligible = playing_pair(players)
         if self.manual_group:
             return
         if any(str(p.get("race", "")).lower() in ("rand", "random") for p in players):
             self.random = True
-        current = matchup(players)
+        current = matchup(players, race)
         if self.random:
             self.group = DEFAULT
-        elif current != DEFAULT or all(p.get("race") for p in players):
+        elif current != DEFAULT or players and all(p.get("race") for p in players):
             self.group = current
-
-    def resolve(self, presets, armed, builds):
-        if self.frozen is not None:
-            return self.frozen if self.frozen in builds else 0
-        if not armed or not presets.enabled:
-            return armed
-        if self.chosen in builds:
-            return self.chosen
-        if self.locked:
-            return self.locked if self.locked in builds else armed
-        key = presets.preferred(self.arena, self.group, armed)
-        if not self.loading and not self.awaiting_players:
-            self.locked = key
-        return key if key in builds else armed

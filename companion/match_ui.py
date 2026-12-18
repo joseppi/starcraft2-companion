@@ -7,15 +7,16 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
-    QGridLayout,
     QLabel,
     QStyleOptionViewItem,
     QWidget,
 )
 
+from .browsing.icons import BrowseArt
 from .loading_preview import LoadingPreview
-from .maps import ALL_MAPS, DEFAULT, GROUPS, LADDER_MAPS, Match
-from .maps_ui import add_build
+from .map_title import TitleReader
+from .maps import ALL_MAPS, DEFAULT, GROUPS, Match, groups_for
+from .maps_ui import add_build, add_recording
 from .planning.catalog import opening
 from .sidebar import OpeningCard, OpeningList, OpeningTitle
 from .transforms import (
@@ -57,7 +58,7 @@ class PickerCard(OpeningCard):
 
 
 class PickerGrip(QLabel):
-    """Keep dragging on the header separate from clicking builds or choosing a map."""
+    """Keep dragging on the header separate from clicking builds or switching matchups."""
 
     def __init__(self, picker):
         super().__init__("DRAG TO MOVE" if picker.testing else "CHOOSE OPENING", picker)
@@ -176,7 +177,6 @@ class Picker(QWidget):
             + """
             QWidget#openingPicker {border:1px solid #4986b5; border-top:2px solid #71cefa;
                 background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #142f4d,stop:0.25 #0c1929,stop:1 #091420);}
-            QWidget#mapChoices {background:transparent;}
             QLabel#pickerGrip {color:#ade4ff; padding-left:22px; font:600 12px 'Segoe UI'; letter-spacing:1.2px;}
             QLabel#pickerGrip:hover, QLabel#pickerGrip:focus {color:white; background:#1c4265;}
             QPushButton {padding:5px 7px; font-size:13px; border-radius:4px;}
@@ -201,26 +201,16 @@ class Picker(QWidget):
             header.addWidget(self.reset)
         header.addWidget(self.dismiss)
         root.addLayout(header)
-        self.location = button("All maps", self.toggle_maps, tip="Choose this match’s map")
-        self.location.setCheckable(True)
-        root.addWidget(self.location)
-        self.locations = QWidget()
-        self.locations.setObjectName("mapChoices")
-        grid = QGridLayout(self.locations)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(4)
-        self.map_buttons = {}
-        for n, arena in enumerate((ALL_MAPS, *LADDER_MAPS)):
-            btn = button(arena.removesuffix(" LE"), lambda a=arena: self.select_map(a))
-            self.map_buttons[arena] = btn
-            grid.addWidget(btn, n // 2, n % 2)
-        root.addWidget(self.locations)
-        self.locations.hide()
+        self.context = label("", "good")
+        self.context.setAlignment(Qt.AlignCenter)
+        root.addWidget(self.context)
+        self.context.hide()
         self.buttons = {}
         self.nav = QButtonGroup(self)
         self.group_row = groups = row(gap=5)
         for group in GROUPS:
-            btn = button(group, lambda g=group: self.select_group(g))
+            btn = button(group)
+            btn.clicked.connect(lambda checked=False, b=btn: self.select_group(b.text()))
             btn.setCheckable(True)
             self.nav.addButton(btn)
             self.buttons[group] = btn
@@ -245,7 +235,7 @@ class Picker(QWidget):
             self.gizmo.edited.connect(self.resize_picker)
             self.gizmo.finished.connect(self.save_size)
             self.gizmo.reset.connect(self.reset_position)
-            for btn in (self.location, *self.buttons.values()):
+            for btn in self.buttons.values():
                 btn.pressed.connect(self.select_gizmo)
 
     # Unhandled presses on the panel, including the caption and footer, can
@@ -283,18 +273,6 @@ class Picker(QWidget):
                 return True, 3  # MA_NOACTIVATE
         return super().nativeEvent(event_type, message)
 
-    def toggle_maps(self):
-        self.locations.setVisible(self.location.isChecked())
-        self.refresh()
-
-    def select_map(self, arena):
-        with self.host.service.lock:
-            if self.state.arena != arena:
-                self.state.chosen = 0
-            self.state.arena = arena
-        self.location.setChecked(False)
-        self.toggle_maps()
-
     def select_group(self, group):
         with self.host.service.lock:
             if self.state.group != group:
@@ -315,8 +293,6 @@ class Picker(QWidget):
             self.signature = None
             # The other picker may have saved a new size since the last match.
             self.preferred = None
-            self.location.setChecked(False)
-            self.locations.hide()
         self.area = area
         self.refresh()
         if not self.isVisible():
@@ -326,19 +302,39 @@ class Picker(QWidget):
         s = self.host.service
         state = self.state
         with s.lock:
-            arena = state.arena
             group = state.group
-            sig = (arena, group, state.chosen, s.revision, self.location.isChecked(), self.area)
+            override = None if self.testing else s.pending_for(state)
+            race = "Terran" if self.testing else s.presets.race
+            arena = state.arena if not self.testing and s.settings.detect_loading_map else ""
+            sig = (
+                race,
+                group,
+                arena,
+                state.eligible,
+                state.chosen,
+                s.revision,
+                override,
+                self.area,
+            )
             if sig == self.signature:
                 return
             self.signature = sig
-            self.buttons[group].setChecked(True)
-            self.location.setText(
-                f"{arena}     ▴" if self.location.isChecked() else f"{arena}     ▾"
-            )
-            for name, btn in self.map_buttons.items():
-                assigned = not self.testing and name in s.presets.lists
-                btn.setText(("◆  " if assigned else "") + name.removesuffix(" LE"))
+            targets = groups_for(race)
+            self.buttons = dict(zip(targets, self.buttons.values(), strict=True))
+            for name, btn in self.buttons.items():
+                btn.setText(name)
+                btn.setVisible(not override)
+            self.buttons.get(group, self.buttons[DEFAULT]).setChecked(True)
+            self.context.setVisible(bool(override or arena))
+            strategy = s.map_choices(state) if arena and not override else []
+            if override:
+                name = override.arena.removesuffix(" LE")
+                self.context.setText(
+                    "   ·   ".join(filter(None, (name, override.group, "Next game only")))
+                )
+            elif arena:
+                source = "Strategy" if strategy else "Multiplayer"
+                self.context.setText(f"{arena.removesuffix(' LE')}   ·   {source}")
             self.list.clear()
             if self.testing:
                 scene = self.parentWidget()
@@ -347,38 +343,45 @@ class Picker(QWidget):
                 self.auto.setText("Preview   ·   " + sample.name)
                 self.auto.setToolTip(self.auto.text())
                 self.source = ""
-                scene.set_match(arena, group)
+                scene.set_match(ALL_MAPS, group)
                 self.place()
                 return
-            available = s.presets.choices(arena, group)
-            chosen = available or s.presets.choices(arena, DEFAULT)
-            keys = [k for k in chosen if k in s.builds]
-            if not keys and s.active:
-                keys.append(s.active)
+            keys = s.opening_choices(state)
+            saved = s.plan_library.cards
+            art = (
+                BrowseArt(
+                    self.host.pack,
+                    race,
+                    self.host.browsing.installed if self.host.pack.folder else None,
+                )
+                if any(isinstance(k, str) for k in keys)
+                else None
+            )
             for n, key in enumerate(keys):
-                b = s.get(key)
-                add_build(self.list, self.host.pack, key, b, opening(b), first=n == 0)
-            if state.chosen in s.builds:
-                self.auto.setText("Selected   ·   " + s.get(state.chosen).name)
-                if state.chosen in keys:
-                    self.list.setCurrentRow(keys.index(state.chosen))
+                if isinstance(key, str):
+                    item = add_recording(self.list, art, saved[key], first=n == 0)
+                else:
+                    b = s.get(key)
+                    item = add_build(self.list, self.host.pack, key, b, opening(b), first=n == 0)
+                if (
+                    not override
+                    and key not in strategy
+                    and group != DEFAULT
+                    and key in s.presets.entries(ALL_MAPS, DEFAULT)
+                    and key not in s.presets.entries(ALL_MAPS, group)
+                ):
+                    item.setData(OpeningCard.default_choice, True)
+            if state.chosen in keys:
+                self.auto.setText("Selected   ·   " + s.target(state.chosen).name)
+                self.list.setCurrentRow(keys.index(state.chosen))
             elif keys:
-                self.auto.setText("Auto   ·   " + s.get(keys[0]).name)
+                self.auto.setText("Auto   ·   " + s.target(keys[0]).name)
             else:
                 self.auto.setText("No openings assigned")
             self.auto.setToolTip(self.auto.text())
-            source = ""
-            if not available:
-                source = (
-                    "Default list"
-                    if chosen
-                    else "Automatic fallback"
-                    if s.active
-                    else "Preview only"
-                )
-            elif arena != ALL_MAPS and not s.presets.entries(arena, group):
-                source = "All maps"
-            self.source = source
+            self.source = ""
+            if not override and not strategy and not s.presets.entries(ALL_MAPS, group):
+                self.source = "Default" if s.presets.entries(ALL_MAPS, DEFAULT) else ""
         self.place()
 
     def select_gizmo(self):
@@ -394,7 +397,6 @@ class Picker(QWidget):
         self.cards.zoom = zoom
         self.list.doItemsLayout()
         self.list.viewport().update()
-        self.locations.layout().setSpacing(round(4 * zoom))
         self.header.setSpacing(round(10 * zoom))
         self.group_row.setSpacing(round(5 * zoom))
 
@@ -402,7 +404,7 @@ class Picker(QWidget):
         rect = self.area
         width = min(436, max(348, round(rect.width() * 0.33)), rect.width() - 24)
         compact = rect.height() < 860
-        short = rect.height() < 740 and not self.location.isChecked()
+        short = rect.height() < 740
         gap = 4 if compact else 6
         pad = 4 if short else 6 if compact else 10
         top = 6 if short else min(24, rect.height() // 60)
@@ -417,31 +419,28 @@ class Picker(QWidget):
             if 0.8 <= value <= 3:
                 self.preferred = value
         # Keep a stable aspect during the drag. Extra builds are still scrollable.
-        chrome = 116 if short else 166 if compact else 186
+        chrome = 83 if short else 130 if compact else 145
+        if self.context.isVisibleTo(self) and self.buttons[DEFAULT].isVisibleTo(self):
+            # A detected map keeps the matchup buttons below its caption.
+            chrome += 24
         rows = max(
             1,
             min(4, (round((rect.height() * 0.36 - top) / natural) - chrome) // OpeningCard.height),
         )
+        if self.context.isVisibleTo(self):
+            rows = max(2, rows)
         height = chrome + min(rows, max(1, self.list.count())) * OpeningCard.height
-        map_rows = (len(self.map_buttons) + 1) // 2
-        extra = map_rows * 30 + (map_rows - 1) * 4 + gap if self.location.isChecked() else 0
-        maps_only = bool(extra) and chrome + OpeningCard.height + extra > rect.height() - 32
-        self.auto.setVisible(not maps_only and not short)
+        self.auto.setVisible(not short)
         self.note.setVisible(not short)
-        self.list.setVisible(not maps_only)
-        if maps_only:
-            height = chrome + extra
-            note = "Choose a map to see its openings."
+        height = min(height, rect.height() - 32)
+        if self.list.count() * OpeningCard.height > height - chrome:
+            note = f"Scroll to see all {self.list.count()} openings."
         else:
-            height = min(height + extra, rect.height() - 32)
-            if self.list.count() * OpeningCard.height > height - chrome - extra:
-                note = f"Scroll to see all {self.list.count()} openings."
-            else:
-                note = (
-                    "Size and position save automatically."
-                    if self.testing
-                    else "Click to choose for this match only."
-                )
+            note = (
+                "Size and position save automatically."
+                if self.testing
+                else "Click to choose for this match only."
+            )
         self.note.setText("   ·   ".join(filter(None, [self.source, note])))
         self.base_width = width
         limit = min(3, rect.width() / width, rect.height() / height)
@@ -452,7 +451,7 @@ class Picker(QWidget):
         )
         self.layout().setSpacing(round(gap * zoom))
         # A top-level picker retains the last native minimum until the layout
-        # has processed both the scaled controls and the map grid visibility.
+        # has processed both the scaled controls and the matchup buttons.
         self.layout().activate()
         self.resize(round(width * zoom), round(height * zoom))
         if self.testing:
@@ -505,6 +504,7 @@ class MatchOverlay:
         self.picker = None
         self.preview = None
         self.scene = None
+        self.title_reader = TitleReader()
         self.pending = None
         self.expiry = 0
 
@@ -553,9 +553,7 @@ class MatchOverlay:
             not s.settings.loading_enabled
             or state["manual"]
             or state["hidden"]
-            or not state["active"]
-            or not s.presets.enabled
-            or not s.presets.lists
+            or not s.picker_enabled
             or state["status"] in ("Replay", "Complete")
         ):
             return
@@ -582,40 +580,40 @@ class MatchOverlay:
         if self.pending and (
             not s.settings.loading_enabled
             or now >= self.expiry
-            or not s.active
+            or (not s.picker_enabled and not (match and match.override))
+            or (match and match.eligible is False)
             or state["manual"]
             or state["status"] == "Replay"
-            or not s.presets.enabled
         ):
             self.pending = None
         if self.pending and match:
             with s.lock:
                 pending = self.pending
-                match.arena = pending.arena
                 if pending.manual_group:
                     match.manual_group = True
                     match.group = pending.group
                 match.chosen = pending.chosen
                 match.dismissed = pending.dismissed
-                match.locked = 0
+                if pending.chosen and not match.loading:
+                    match.frozen = None
                 self.pending = None
         candidate = match or self.pending
-        if (
-            candidate
-            and s.settings.loading_enabled
+        loading = (
+            candidate is not None
             and candidate.loading
+            and candidate.eligible is not False
             and not candidate.dismissed
-            and s.active
-            and s.presets.lists
-            and s.presets.enabled
+            and s.picker_enabled
             and not self.host.trial
             and not self.testing
             and not state["manual"]
             and not state["hidden"]
             and not QApplication.activeModalWidget()
             and (candidate is self.pending or state["status"] == "Menu / loading")
-            and (area := self.game_area())
-        ):
+        )
+        if self.host.native and (self.title_reader.pending or (loading and s.has_map_plan)):
+            self.title_reader.update(s, match if loading else None, now)
+        if loading and s.settings.loading_enabled and (area := self.game_area()):
             if self.picker is None:
                 self.picker = Picker(self.host, self.done)
             self.picker.display(candidate, area)
@@ -624,6 +622,7 @@ class MatchOverlay:
             self.picker.hide()
 
     def close(self):
+        self.title_reader.close()
         for widget in (self.picker, self.scene):
             if widget:
                 widget.close()

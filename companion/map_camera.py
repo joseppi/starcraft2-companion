@@ -16,7 +16,7 @@ class MapCamera(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCursor(Qt.OpenHandCursor)
         self.drag = None
-        self.bounds = self.tile = None
+        self.bounds = self.tile = self.landmarks = None
         self.reset()
 
     def reset(self):
@@ -114,6 +114,8 @@ class MapCamera(QWidget):
         if area.isValid():
             if self.tile is not None:
                 painter.drawImage(area, self.tile)
+                if self.landmarks is not None:
+                    self.landmarks.paint(painter, area)
                 painter.fillRect(area, QColor(3, 14, 32, 115))
             else:
                 painter.fillRect(area, QColor("#162639"))

@@ -9,7 +9,7 @@ from math import dist, floor, log2
 from xml.etree import ElementTree
 
 import mpyq
-from PySide6.QtCore import QIODevice, QPointF, QSaveFile, Qt
+from PySide6.QtCore import QIODevice, QPointF, QRectF, QSaveFile, Qt
 from PySide6.QtGui import QColor, QImage, QImageReader, QPainter, QPen, QPolygonF
 
 from . import map_depot
@@ -50,7 +50,7 @@ def air_distance(starts):
     return str(low) if low == high else f"{low}–{high}"
 
 
-def terrain(info, minimap, objects):
+def terrain(info, minimap, objects, *, archive=None):
     width = info.camera_right - info.camera_left
     height = info.camera_top - info.camera_bottom
     if not (16 <= width <= 512 and 16 <= height <= 512):
@@ -69,7 +69,15 @@ def terrain(info, minimap, objects):
     scale = 2 ** floor(log2(min(raw.width() / width, raw.height() / height)))
     w, h = round(width * scale), round(height * scale)
     tile = raw.copy((raw.width() - w) // 2, (raw.height() - h) // 2, w, h)
-    tile = tile.scaled(EDGE, EDGE, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    detail = None
+    if archive is not None:
+        from .replay_terrain import detailed_tile
+
+        try:
+            detail = detailed_tile(archive, info, tile)
+        except Exception:  # noqa: BLE001 - optional MPQ layers may use unsupported compression.
+            detail = None
+    tile = detail or tile.scaled(EDGE, EDGE, Qt.KeepAspectRatio, Qt.SmoothTransformation)
     image = tile.convertToFormat(QImage.Format_RGB32)
     starts, towers, resources = [], [], []
     for obj in ElementTree.fromstring(objects):
@@ -95,24 +103,56 @@ def terrain(info, minimap, objects):
     if not 2 <= len(starts) <= 16:
         raise ValueError("Missing melee start positions")
 
-    def point(x, y):
-        return QPointF(x * image.width() / width, y * image.height() / height)
-
-    colors = {"mineral": "#74ceff", "gas": "#70ef9b", "rich": "#ffd04e"}
+    landmarks = Landmarks(width, height, starts, towers, resources)
+    measurements = (
+        width,
+        height,
+        len(starts),
+        len(towers),
+        air_distance(starts),
+        info.camera_left,
+        info.camera_bottom,
+    )
     with QPainter(image) as p:
         p.setRenderHint(QPainter.Antialiasing)
         # Lift the very dark in-game minimap while retaining terrain contrast.
         p.setCompositionMode(QPainter.CompositionMode_Screen)
         p.setOpacity(0.55)
         p.drawImage(0, 0, tile)
-        p.setOpacity(1)
-        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+        if archive is None:
+            p.setOpacity(1)
+            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+            landmarks.paint(p, QRectF(image.rect()))
+    if archive is not None:
+        return ReplayPreview(image, *measurements, landmarks=landmarks)
+    return Preview(image, *measurements)
+
+
+@dataclass(frozen=True)
+class Landmarks:
+    width: int
+    height: int
+    starts: list
+    towers: list
+    resources: list
+
+    def paint(self, p, area):
+        """Use the same map projection for cached previews and sharp zoomable landmarks."""
+        scale = max(area.width(), area.height()) / EDGE
+
+        def point(x, y):
+            return QPointF(x * area.width() / self.width, y * area.height() / self.height) / scale
+
+        colors = {"mineral": "#74ceff", "gas": "#70ef9b", "rich": "#ffd04e"}
+        p.save()
+        p.translate(area.topLeft())
+        p.scale(scale, scale)
         p.setPen(QPen(QColor("#071220"), 1.6))
-        for feature, x, y in resources:
+        for feature, x, y in self.resources:
             p.setBrush(QColor(colors[feature]))
             r = 5 if feature == "gas" else 4
             p.drawEllipse(point(x, y), r, r)
-        for x, y in towers:
+        for x, y in self.towers:
             center = point(x, y)
             p.setBrush(QColor("#ffa76b"))
             p.setPen(QPen(QColor("#281206"), 3))
@@ -121,7 +161,7 @@ def terrain(info, minimap, objects):
                     [center + QPointF(dx, dy) for dx, dy in ((0, -13), (11, 0), (0, 13), (-11, 0))]
                 )
             )
-        for x, y in starts:
+        for x, y in self.starts:
             center = point(x, y)
             p.setBrush(QColor("#07131e"))
             p.setPen(QPen(QColor("#05121e"), 8))
@@ -131,23 +171,19 @@ def terrain(info, minimap, objects):
             p.setBrush(Qt.white)
             p.setPen(Qt.NoPen)
             p.drawEllipse(center, 5, 5)
-    return Preview(
-        image,
-        width,
-        height,
-        len(starts),
-        len(towers),
-        air_distance(starts),
-        info.camera_left,
-        info.camera_bottom,
-    )
+        p.restore()
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReplayPreview(Preview):
+    landmarks: Landmarks
 
 
 def render(data):
     return load(data)[0]
 
 
-def load(data):
+def load(data, *, detailed=False):
     """Return the preview and its validated archive for optional terrain analysis."""
     from sc2reader.objects import MapInfo
 
@@ -160,7 +196,8 @@ def load(data):
     objects = mpq.read_file("Objects")
     if not info or not objects or len(objects) > 12 * 1024 * 1024:
         raise ValueError("Missing melee map data")
-    return terrain(MapInfo(info), mpq.read_file("Minimap.tga") or b"", objects), mpq
+    tile = mpq.read_file("Minimap.tga") or b""
+    return terrain(MapInfo(info), tile, objects, archive=mpq if detailed else None), mpq
 
 
 def cached_preview(path):

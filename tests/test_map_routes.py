@@ -77,9 +77,9 @@ def test_distance_labels_require_agreement_across_spawns():
     def legs(*values):
         return tuple(maps.Leg(n, ()) for n in values)
 
-    assert maps.route_length(legs(163, 191), 166, 181) == ""
-    assert maps.route_length(legs(162, 166), 166, 181) == "Short"
-    assert maps.route_length(legs(181, 190), 166, 181) == "Long"
+    assert maps.route_length(legs(163, 191), "ground") == ""
+    assert maps.route_length(legs(162, 166), "ground") == "Short"
+    assert maps.route_length(legs(181, 190), "ground") == "Long"
     candidates = SimpleNamespace(natural=legs(30, 34), third=legs(38, 42))
     assert "Long walk to third" in maps.expansion_note(candidates, "Probe")
     candidates.natural = legs(24, 25)
