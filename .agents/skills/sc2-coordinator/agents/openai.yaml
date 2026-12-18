@@ -1,0 +1,4 @@
+interface:
+  display_name: "SC2 Coordinator"
+  short_description: "Find plans in project chats and coordinate selected features"
+  default_prompt: "Use $sc2-coordinator to find pending plans in other SC2 Companion chats. Ask me which to implement, discard or leave for later. Bring the research, tests and visual evidence back here."

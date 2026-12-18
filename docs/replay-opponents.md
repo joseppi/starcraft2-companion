@@ -1,6 +1,6 @@
 # Practice against a replay opening
 
-**Play** supports a human Terran, Protoss or Zerg against **Companion Bot** in any of the nine matchups. The bot uses the local race controller to reproduce a chosen opening, then continues on its own. Install the optional [QueenBot and Ares runtime](queenbot.md) in the checkout. The pilot uses Windows SC2 build 98745, an exact local map and a fresh bot process per attempt.
+**Play** supports a human Terran, Protoss or Zerg against **Companion Bot** in any of the nine matchups. You can also watch two bots play. Install the optional [QueenBot and Ares runtime](queenbot.md) in the checkout. The pilot uses Windows SC2 build 98745, a local map and a fresh bot process per player and attempt.
 
 ## Choose a matchup
 
@@ -38,6 +38,21 @@ If a ticket changes while Play is open, choose **Check again**. Play reloads tes
 | Unsupported | The preparation dialog explains the problem. No launchable ticket is created. |
 | Custom | A synthetic scenario, kept separate from replay verification. |
 
+## Watch both players
+
+Choose two original replay openings in **Custom Match**, or select a game in **From Replay**. Check the map and choose **Watch bots**. If the openings come from different replays, both must work on the selected map. If the current map is unavailable, the recovery button offers the opponent's original map by name. Both openings stay selected.
+
+Both options start a fresh local match and save its replay. Both bots pay for their own units and play under normal fog. Your saved openings and Game Plan stay as they were.
+
+- **Watch live in SC2** opens the left card’s bot in real time and hides the right bot. **Play as** only changes your practice role. To watch the other player, use **Customize matchup** and put that player on the left with **Swap sides** if needed. You see the bot's own vision. This is a player window, so use camera controls only. Giving orders can change the match.
+- **Record only** hides both SC2 windows. After checking that the game clocks agree, Companion advances four game loops as soon as both bots finish their decisions. The footer shows game time and average speed since play started. Speed varies with the hardware and the action. The replay plays at the usual speed. A clock mismatch during loading can cause a retry before either bot receives control.
+
+During live play, Alt+Tab to Companion for a read-only map of both armies. Drag or use arrow keys to pan. Scroll to zoom, hover for details and press Space to fit the map. A red cross marks a confirmed loss. Each controller receives only its own observations. Choose **Return to SC2** to go back to the left bot.
+
+Keep SC2 closed before starting either mode. A built-in AI, an overlay-only build or a preset without two controllable replay sides cannot be watched this way. **Stop match** asks SC2 for a recording even if you finish early, though a match still loading may have no recording yet. **Review replay** opens the game in **Practice history**. **Show file** locates the original recording for playback in SC2. A stopped game has no winner. Neither player's attempt becomes a recommended opening.
+
+Companion keeps one verified copy of each map edition used by these matches in its local profile. SC2 records the map's location in the replay. Keep the map in place for offline playback.
+
 ## What happens after the opening
 
 For supported 2026 and 2025 games, Companion reads the selected player's later army, workers, bases, production structures, tech and research from the original replay. Both players must have a verified 12-worker start. The name on the ticket has no effect on strategy. The opening time sets the end of the scripted build. A push already in progress can continue while the bot starts the next phase.
@@ -58,7 +73,7 @@ For supported 2026 and 2025 games, Companion reads the selected player's later a
 - The replay bot has one strength setting. After the opening, combat decisions use a short reaction delay and alternate between fronts. Workers return to ordinary mining after the scripted build. Ares still automates routine actions, including individual worker movement during the opening. The built-in AI difficulty selector applies only to the built-in opponent.
 - The actual match can end earlier or last longer. Pathing, casualties, supply, tech and available resources affect timings and which units arrive. This is an approximation of the strategy. It cannot reproduce all of the player's orders or guarantee a skill rating.
 
-Earlier games and prepared openings without their original recordings use local follow-up decisions. The original QueenBot preset is unchanged. Practice recordings supply no strategy data.
+Earlier games and prepared openings without their original recordings use local follow-up decisions. The original QueenBot preset is unchanged. Personal games in Practice history supply no strategy data.
 
 ### Zerg ground attacks
 
@@ -115,6 +130,8 @@ The [opening analysis](../companion/opponents/anchors.py) associates each site w
 Play estimates terrain from the map's [cliff grid](https://github.com/sc2-arcade-watcher/sc2-file-format-docs/blob/main/t3synccliff.md), [pathing data](https://github.com/sebosp/s2protocol-rs/blob/main/src/cache_handles/pathing.rs), playable bounds and neutral objects. Missing or unsupported geometry stops preparation. The [worker](../tools/replay_bots/adapt.py) applies the same placement rules to observed grids and resources. It uses precomputed sites as search origins if the live layout is tighter. SC2 placement checks still apply.
 
 Terran and Protoss consider nearby Ares placements first where possible. Terran reserves space on the right for add-ons and preserves shared landing pads through swaps. Protoss checks power, including warp-ins, and can move unissued sites after a blocked Pylon. Zerg keeps QueenBot's creep checks and retries. The opening can replace a limited number of lost prerequisites after observed destruction. Normal production takes over at handoff. Full recovery after base loss remains outside this opening controller.
+
+When choosing Terran production sites, the bot leaves two tiles around each Barracks, Factory and Starport, including its future add-on. It checks for a two-tile route back to the rally point and protects existing routes from later construction. These checks also account for foundations assigned to workers. The original recorded opening keeps its scripted sites.
 
 Layouts are keyed by mode, format, source plan, target map digest, spawn coordinates and controller fingerprint. Changing a map or worker invalidates that combination. Adapted layouts and their diagnostics stay separate from the original ticket and its test evidence.
 

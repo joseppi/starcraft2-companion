@@ -11,7 +11,7 @@ uv run --locked python launch.pyw
 ```
 
 - Keep changes focused. Describe the player-facing behavior, how to reproduce the original issue and how you tested the fix.
-- Include a regression test for behavior changes. For UI work, check a compact window and a scaled desktop. Use the bundled artwork and a clean profile in screenshots.
+- Include a regression test for behavior changes. Show Josep one screenshot or short clip of the affected UI using a clean profile and local SC2 icons. Check another scale when relevant to the change. Use bundled artwork for public screenshots and reproducible gallery comparisons. See [visual review](docs/references.md).
 - Use synthetic replay fixtures, published references or reproducible measurements. Follow the [benchmark criteria](BENCHMARKS.md) for new practice targets. Keep personal replays, screenshots of private profiles, third-party art, credentials and database files out of the repository.
 - Changes to stored data need a migration, a backup and a test using an older profile. Keep the public ZIP independent of local assets.
 - Contribute original code and artwork under the [MIT license](LICENSE). Document the source and terms of new dependencies in [third-party notices](THIRD_PARTY_NOTICES.md).
@@ -22,4 +22,4 @@ uv run --locked python launch.pyw
 
 Before sharing changes, review `git status --short --untracked-files=all` and the staged diff locally. Keep credentials in the OS credential store or environment. [Git ignores untracked paths](https://git-scm.com/docs/gitignore), so it cannot detect secrets pasted into source or protect a file already tracked. With [Gitleaks](https://github.com/gitleaks/gitleaks) installed, use `gitleaks git --staged --redact` before committing. Revoke any credential that has already been exposed.
 
-Lint and manually check the changed behavior during development. Run the full suite before an authorized push to `main` and report what you checked. [Windows CI](docs/testing.md) runs on every push to `main`. Maintainers handle [tagged releases](docs/releases.md) separately.
+Run focused pytest cases, lint and manual checks for changed behavior during development. Run the full suite before an authorized push to `main` and report what you checked. [Windows CI](docs/testing.md) runs on every push to `main`. Maintainers handle [tagged releases](docs/releases.md) separately.

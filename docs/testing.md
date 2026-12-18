@@ -1,6 +1,10 @@
 # Testing on Windows
 
-Work directly on `main`. During development, use focused manual checks, lint and formatting. Run local pytest before an authorized push to `main` or when explicitly requested.
+Work directly on `main`. During development, run focused pytest cases alongside manual checks, lint and formatting. For example, use `uv run --locked pytest -q tests/test_producers.py` for production tracking. Run the full suite before an authorized push to `main` or when explicitly requested.
+
+For routine UI review, show Josep one screenshot or short clip with local SC2 icons. Use the saved opening when possible. See [replay and visual references](references.md) for selecting a single game and for optional wider checks.
+
+Use the [first-session playtest](playtest.md) to observe a new player and record where the Getting Started checklist needs work.
 
 [Windows CI](../.github/workflows/windows.yml) runs Ruff and pytest on every push to `main`, including direct commits. The commands below cover the local checks and the separate packaging checks for releases.
 
@@ -17,7 +21,7 @@ Start-Process -FilePath '.\dist\SC2Companion\SC2Companion.exe' -WindowStyle Hidd
 Get-Content .\previews\result.txt
 ```
 
-The packaging command already tests a copy extracted from the ZIP with a clean environment. The separate smoke test above uses temporary storage and saves Qt renders to the given output folder. It checks the ByuN production rows and drop benchmark, a full Recall attempt, promotion to Default in Game Plan, the picker, the macro reminder and both placement tools. CI needs no personal files, external art or live services. Optional checks use environment variables.
+The packaging command already tests a copy extracted from the ZIP with a clean environment. The separate smoke test above uses temporary storage and saves Qt renders to the given output folder. It checks the ByuN production rows and drop benchmark, a full Recall attempt, promotion to Default in Game Plan, the picker, the macro reminder and both placement tools. It also checks the scheduled overlay and simulates a late Supply Depot in Play. Look for **NOW +0.8s** in `overlay-practice.png`. CI needs no personal files, external art or live services. Optional checks use environment variables.
 
 The release tests exercise the PowerShell command and the workflow's publishing step with simulated Git and GitHub commands and a synthetic ZIP. They cover first and subsequent releases, automatic version increments, stale commits and tags, changed checksums and invalid input. The checklist tests verify that incomplete reviews block publication. No test creates a tag or publishes a release.
 

@@ -19,7 +19,7 @@ Saving through the API creates a practice build and leaves the current selection
 
 `POST /imports/text` and `POST /imports/spawning-tool` are retired and return HTTP 410.
 
-In `GET /session`, `id` identifies the opening driving the current strip. A [map preset](practice.md#game-plan-and-match-selection) or a loading choice can change it for one match. `active` is the Library fallback when all applicable preset lists are empty. `selected` is the opening being previewed. Disabling automatic practice sets `active` to zero.
+In `GET /session`, `id` identifies the practice build driving the strip. A saved replay opening sets `id` to zero and includes an `opening` string containing the replay digest and participant ID. [Game Plan](practice.md#game-plan-and-match-selection) or a loading choice can change the target for one match. `active` is the fallback practice build for Terran when the applicable lists are empty. `selected` is the practice build being previewed. Disabling automatic practice sets `active` to zero.
 
 The session keeps `elapsed` capped at the opening cutoff. During automatic post-opening reminders, `macro_active` is true and `game_time` contains the confirmed SC2 clock in seconds. Otherwise `game_time` is null. `macro_cycle` is the zero-based cycle number during each configured reminder window and null between reminders. `visible` indicates that the strip or reminder is requested after applying visibility settings. The desktop also checks foreground focus before rendering. With macro cycles enabled, status follows the live game or pause state after cutoff.
 

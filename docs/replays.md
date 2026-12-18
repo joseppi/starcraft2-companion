@@ -2,17 +2,31 @@
 
 ## Discover
 
-Choose **Replays** for a whole match or **Openings** for one player. Both tabs remember their filters, selection and page separately. A search such as `ByuN vs Dark` looks for the two participants in either order. The **TvZ** replay filter includes games listed as ZvT. In **Openings**, choose **Terran** for the opening race and **Zerg** for the opponent to get just the Terran side. A mirror has two distinct openings.
+Choose **Replays** for a whole match or **Openings** for one player. Both tabs remember their filters, selection and page separately. A search such as `ByuN vs Dark` looks for the two participants in either order. The **TvZ** replay filter includes games listed as ZvT. In **Openings**, choose **Terran** for the opening race and **Zerg** for the opponent to get just the Terran side. A mirror has two distinct player records. A 0:00 recording stays in Replays and provides no opening suggestions. **Openings** hides home defenses by default. Turn on **Include defenses** to show them. You can still inspect either participant from a replay and return to an explicitly saved defense in Library.
+
+**Any strategy** filters by the badge on the opening. Use **Any opener** independently to find a Drop, Harass, Poke or Scout before the main order. **No opener** finds recorded engagements without a distinct earlier action. A replay without a usable army order has too little evidence for that filter.
 
 Drag in an original `.SC2Replay` up to 16 MiB or choose **Import replay**. A game needs two opposing players on Faster and 12 distinct starting workers for each player. Both sides are skipped if either count is missing or different. **Rescan** checks local replay caches and approved tournament archives. The first scan runs in the background. Stop and resume it without saving anything to Library.
 
+When you open or locate a replay in Discover, Library or Play, Companion checks the StarCraft II accounts under your Windows Documents folder. It opens the folder with your most recent match against a human, based on the game time recorded by SC2. If you also saved a copy of that match, the picker prefers the **Multiplayer** folder.
+
+The account must have played against a human on another team. Spectating and playing alongside humans against the AI don't count. Team games help locate the folder. Imports still require a 1v1.
+
+The search reads match details locally and skips chat and gameplay events. Only the game you select is imported. If no qualifying match is found, the picker starts in the shared or account folder with the most recently modified `.SC2Replay`. With no files, it uses its usual location. On a slow search, choose **Browse now** to open the picker early.
+
 **Save replay** stores the original bytes and the comparison locally. The saved match can reopen after the source moves. **Save opening** stores only that participant's recording and available production history. Save either side, both or neither. Removing a saved match leaves the source file, saved openings and practice builds intact. If an unsaved original moves, use **Locate replay** to verify its replacement by checksum.
+
+### Watch in SC2
+
+Close SC2, then choose **Watch in SC2** beside **View replay** or in the match header. The offline client starts at 0:00 with both players visible. Companion keeps your timeline position. Use **Stop replay** or close SC2 to finish.
+
+Playback requires the [matching game version and map](https://github.com/Blizzard/s2client-proto/blob/master/docs/protocol.md#game-versions). Companion supports Windows build 98745 and checks the original replay and local game data. Use **Locate map** if the map is missing. Other versions remain viewable in Companion.
 
 ### Replay map
 
 Open a whole match and choose **Replay map**. The header shows the recorded winner or **Result unavailable**. Switch back to **Overview** at the same instant to inspect production. Opening another match pauses the first one.
 
-Use **Last 60 s** to watch the finish in 7.5 seconds at the default 8× speed. Drag the bottom timeline to pause and seek. Its bars show each player's unit losses.
+Use **Last 60 s** to watch the finish in 7.5 seconds at the default 8× speed. Drag the bottom timeline to pause and seek. Its bars show each player's unit losses. Gold ticks along the outer edges mark upgrades. Hover to see the player, upgrade and timing, or click a tick to jump to completion.
 
 The side panels show living units. The player whose main base started farther left stays on the left throughout the replay. Battle reports follow the same order. If either starting position is missing or the bases line up vertically, Companion keeps the replay's original player order.
 
@@ -28,9 +42,9 @@ Finished reports fade after eight real seconds at any speed. Hovering over a rep
 
 Select **Replay** on a report to watch from two seconds before the first loss until the fight closes. **Back to** returns to the previous replay time. With the report list focused, Enter toggles the camera and R replays the selected report.
 
-The map uses recorded events offline. Bases stay visible at confirmed locations. If the exact terrain is missing, a schematic shows the recorded positions.
+The map uses the original replay offline. Building icons stay visible even when the whole map fits on screen. A dashed border means construction is in progress. Lifted buildings and uprooted crawlers disappear until a new site can be identified. If the exact terrain is missing, a schematic shows the recorded positions.
 
-The map uses orders to estimate movement between recorded sightings. When updates stop, combat units stay visible at their last recorded or estimated position. A recorded death removes the unit immediately. Hover over a troop to check when it was last seen or whether its position is estimated.
+The map uses orders to estimate movement between recorded sightings. When updates stop, combat units stay visible at their last recorded or estimated position. A recorded death removes the unit immediately. Nearby troops can share an icon with a count. Zoom in for more detail or hover over an individual troop to check when it was last seen or whether its position is estimated.
 
 The side panels count all workers. The map hides routine mining and shows workers when orders send them scouting, fighting, repairing or moving away. A count beside a base shows workers ordered to repair it whose individual positions are still unknown. A direct order to gather minerals or gas hides the worker again. For queued orders, Companion estimates when the worker switches tasks. If the replay has no usable commands, workers stay off the map.
 
@@ -84,13 +98,91 @@ The replay's map checksum identifies the edition. For a known ladder title witho
 
 ## Reading the timeline
 
-**Replays** opens on **Full game**. Each player's lane shows completed construction at its recorded start time. Nearby starts of the same production building share a cumulative count at the latest start. Expansions keep separate markers. The starting base counts as one. Hover for individual start and completion times. Race-colored ticks end at each opening marker. Red ticks show unit losses through the whole game. Drag the cursor or use the arrow keys. Choose **4 min** or **2 min** and drag the overview to move the window.
+**Replays** opens on **Full game**. Each player's lane shows buildings and research throughout the match.
+
+- Gold borders mark **completed upgrades** such as Stimpack and Blink. Weapons, armor and shields get a separate icon for each level, with a gold **+1**, **+2** or **+3**. Gold ticks in the overview show when each upgrade became available.
+- Buildings appear at their construction start if they finished. Nearby starts of the same production building share a white cumulative count at the latest start. Expansions keep separate markers. The starting base counts as one.
+- Race-colored ticks end at each opening marker. Red ticks show unit losses through the whole game.
+
+Hover an icon for exact times. For verified opening research, the tooltip shows both the order and completion. Click to jump to the upgrade completion or building start. Drag the cursor or use the arrow keys. Choose **4 min** or **2 min** and drag the overview to move the window.
 
 The two panels below show living units and ready facilities at the cursor. Red unit losses cover the preceding ten seconds of enemy kills. A red deficit on a destroyed facility persists until its replacement finishes. A loss leaves historical construction totals unchanged.
 
 Select **View opening** on either side to see that player's first 7:30 or the end of a shorter match. The timeline groups nearby repeats and includes supply, technology, Queens and Overlords. Combat units appear in **Production**, which opens first. Expand bases to see worker assignments. When the game lacks reliable producer IDs the history groups completions by unit. **Build order** shows individual steps, sampled supply and known completion times. **View replay** returns to the comparison.
 
-Opening titles use recorded events and reviewed examples. **Produced by** includes units that later died or morphed. This count cannot establish a move-out or defensive commitment. In the reviewed Game 5, ByuN's ready force and departure have different times. Dark's **Group orders** describes commands recorded for that game. The evidence button explains the label. No text generation service is used.
+#### Reading an opening card
+
+The large icons show the completed units selected together for **one recorded order**. The clock above them shows when that player issued it, in minutes and whole seconds. The selected count, completed bases and workers refer to that moment. The inventory under **Units alive** may also include reserves, other squads and workers elsewhere.
+
+Discover, Library, Game Plan and Play use the same replay evidence. Open the information panel for the first order, unfinished units, readiness, the chosen order and losses, with precise times when available. If the engagement comes after 7:30, select the order time to jump to it in the full replay. Practice duration and coaching targets stay separate.
+
+For example, in the Game 5 reference, ByuN's earlier two-Medivac drop appears under **Opener**. His main order at 6:14 selected 28 Marines and two Medivacs. Dark's ticket uses Dark's own order.
+
+#### Reading the strategy badge
+
+The title describes the build. The badge estimates the player's plan. The smaller **Opener** icons show a separate trip before the army order. For example, an early third Command Center followed by a Marine drop can be **Macro**. A push after Stim and Combat Shield on two bases can be **Timing**.
+
+| Badge | Evidence |
+| --- | --- |
+| **Macro** | The player prioritized expansion. Evidence includes a third Command Center before the first Starport or early expansion with a growing or substantial workforce for the matchup. A player can still pressure with a drop. |
+| **Standard** | The player balanced the economy and army. Examples include Terran adding a third after 1-1-1 while training SCVs and troops, or an established economy funding a fourth base and a mixed army as worker production slows. |
+| **Timing** | A recent upgrade benefits a substantial part of the selected force. A delayed third Command Center can support a two-base Terran timing. An early Zerg attack can qualify when the player pauses Drone production to build an army and resumes before contact. |
+| **Pressure** | A forward force engages or draws a response without stronger evidence for another plan. |
+| **All-in** | A committed attack with a sustained worker cut, or repeated army production on a limited economy while workers and expansion are on hold. The player can finish saturating two bases as the army departs. A full two minutes without another worker or expansion can confirm the pause even after a burst of worker production. Failed attacks can qualify, and a high kill count alone is insufficient. |
+| **Unclear** | The evidence cannot distinguish the intended plan. This includes production estimates without a qualifying order. |
+
+The [strategy rules](../companion/browsing/intent.py) compare expansion starts and workforce size within each matchup. They use the third Command Center or Nexus and the fourth economic Hatchery. A Hatchery added at an existing mineral line does not count as another mining base. If the first expansion attempt failed, a later large workforce and enough established mining bases can still support Macro. The clock on the ticket still comes from the chosen order.
+
+For Terran, the order of investments helps distinguish **Macro** from **Standard**. The information panel counts Barracks, Factories and Starports started before the third Command Center. Only production buildings that finished count. A third before the first Starport with one Barracks and at most one Factory points to **Macro**. A third after one of each with continued SCV and army production can indicate **Standard**. If the player opens Macro and later balances expansion and army production, the badge retains the opening plan and the panel describes the follow-up.
+
+For Zerg, a third Hatchery can supply larvae for an attack. The detector follows gaps in Drone completions around orders in the first seven minutes and counts how much army the player produces during each gap. Resuming Drones before the first local loss supports a committed **Timing**. Sustained reinforcements on a limited workforce with no new Drones through the fight support **All-in**. A short gap by itself cannot establish either plan. Reinforcements help explain the badge and never increase the selected count on a ticket.
+
+A large worker pull can show a commitment even if some workers are still being trained. The order must include at least eight workers and a quarter of the workforce, most of the fighting army must join, and the tracker must show heavy army investment and contact. A small repair escort or workers fighting at home do not qualify. If the match ends during the first exchange, the rules check the worker pause, production and army investment before the attack. They never assume the player would have continued making troops after the recording ended.
+
+Open the information panel to check the expansion starts, relevant upgrade, worker production, production buildings and army completions around that order. Where the tracker supplies enough samples, the army share compares changes in the mineral value of completed assets, including losses on both sides of the calculation. It excludes gas and unfinished production. The loss section separates enemy workers killed by the selected units from all enemy workers lost in the same interval. These are clues to the plan. The replay cannot establish the player's intent with certainty.
+
+#### How the replay evidence is chosen
+
+- Both players must have a verified 12-worker start. The [order reader](../companion/browsing/attack_orders.py) follows each player's active selection and control groups. The [engagement rules](../companion/browsing/engagements/waves.py) use direct attack orders, their targets, physical unit identities and nearby losses to find the first substantial push or defense through 12:00. An additional minute of events can confirm the outcome.
+- Among orders in the same push, the largest group ready before local contact wins. A fully ready order breaks a tie, then the earlier order wins. Reinforcements from separate commands are never added together. A defender caught by surprise can have a first response after a worker loss.
+- **Pressure** can include drawing a response or denying a targeted expansion with few losses. The evidence panel also shows nearby expansion cancellations. Proximity alone cannot establish what caused a cancellation.
+- **Attack**, **Defense** and **Contest** use the fight's location relative to the players' established bases. The rules weigh military losses against elapsed time and look for the player's own participation. A force can win a decisive fight without taking casualties. If both armies disengage after a smaller exchange, it can still outrank a raid when no stronger engagement qualifies. A raid can remain **Harass** when it defines the opening.
+- When the game ends during a fight and the only earlier action was a smaller raid, a verified army order before the final fight can supply the benchmark. The selected army must be involved in substantial losses. A defense can also qualify when the selected troops fight at home as at least a quarter of the workforce is lost. An established earlier push keeps its place.
+- The details separate the observed encounter from the likely strategy. They show the last worker completion, the player's recent mineral collection and active Terran MULEs when available. A Zerg hatchery count alone cannot show whether the player stopped making Drones.
+- **Reactive all-in** marks a counterattack after a costly fight at home. The replay shows a sharp income drop, worker losses and enemy combat deaths at home, followed by a worker cut and a major army commitment. The detector checks around the last worker completion so it can find a raid more than a minute before departure. A burst at one mineral line can include simultaneous losses at another. Continued worker production argues against a switch, as does a worker cut well before the damage. An earlier forward order with the same workers also counts, even if the player moved them separately. If an earlier order already sent the army forward, only a new large worker pull can establish the switch. The details can flag a possible upgrade timing when the army left after the raid. The paired replay and any deliberate save keep the order and its evidence. This response stays out of opening suggestions even with **Include defenses** enabled.
+- **Interrupted** is reserved for an emergency defense against an all-in with severe worker losses and an income collapse. That side stays in the paired replay and any deliberate save. It drops out of ordinary opening suggestions. An established defense is available with **Include defenses** in Discover and Play. Its opening shows the count **defending** beside the order time. Saved openings stay available in Library.
+- **Opener** is optional. The [opener rules](../companion/browsing/engagements/openers.py) look for a distinct, smaller raid, poke, drop or sustained scouting trip by combat units. Routine vision from a lone Overlord, Overseer or Observer leaves this area blank. Selected support units still appear with an army.
+- A drop needs an unload and evidence connecting the same transports and passengers. The group must fit the transports using [Legacy of the Void cargo sizes](https://liquipedia.net/starcraft2/Unit_Statistics_%28Legacy_of_the_Void%29). Nearby unit sightings, combat or a matching passenger order help confirm the trip. The evidence panel names the link. Shared selection alone cannot establish who occupied each seat.
+- A split drop can share one **Opener** slot. The player must have directed one group too large for a single transport into two nearby transports in quick succession. Combat at two distinct unload locations must account for every passenger exactly once before the main push. The small icons count the whole group. The opening timeline shows both unload times together when space permits. The panel shows each load order, unload and inferred passenger group separately. Independent trips stay separate.
+
+#### When no order qualifies
+
+Some replays lack a clear engagement or usable commands. The card then uses the first available fallback.
+
+1. **Ready** shows the reviewed group at its first benchmark, even when it finishes after five minutes. Later waves stay on the timeline.
+2. **Est. ready** (or **Est.** on compact cards) shows when a recognizable group was complete. Replay estimates account for losses and morphs. Prepared openings without a replay use completion times alone. These groups may include defenders.
+3. **Produced by 5:00** counts completed units, including those later lost or morphed. Shorter recordings use their end time. A manual build without recorded production keeps its practice cutoff.
+
+These fallback times describe readiness or production. They cannot establish when a player launched an attack.
+
+#### How the cards estimate readiness
+
+The first pass looks for an opening group through 6:00, allowing Mutalisks through 6:30. If it finds no match, all three races get a second pass through 7:30 or the end of the replay, whichever comes first. A late transition cannot displace an existing estimate. This extra time applies only to the card and leaves the practice goals and duration unchanged.
+
+- **Zerg** first looks for three Mutalisks, then three Roaches and Ravagers combined, then six Zerglings and Banelings combined for an aggressive opening. Each minimum starts a search for the first wave. Standard and Eco openings can also qualify with three Hydralisks, four Queens and six Zerglings, three Queens and twelve Zerglings, or six Queens alone. These defensive groups keep their first qualifying time. Queens can be spread across bases.
+- **Protoss** looks for an Oracle, two Dark Templar, three Stalkers with Blink, or an Immortal. A Blink completion after 6:00 leaves earlier Gateway groups eligible. Blink itself requires three Stalkers alive at or after research completion. The cards also recognize two Phoenixes, a Void Ray, a Warp Prism with at least two Gateway fighters, or the first Archon, Disruptor, Colossus, Tempest or Carrier.
+- **Gateway groups** count Stalkers, Adepts and Zealots. Pressure, Timing and Proxy can qualify with two fighters. Standard and Eco need four fighters, three with a Sentry or two with an Observer. Support units must be alive alongside the fighters.
+- **Terran** keeps the existing air, drop, proxy and ground group priorities. The extended search applies only when none qualify in the first pass.
+
+#### Reading an estimated Zerg wave
+
+After the minimum group forms, the card follows that unit family for up to another minute, within the opening's 7:30 limit. A gap of more than 20 seconds between completions ends the wave. Two losses in the family within eight seconds also end it, just before the first loss. One isolated loss reduces the living count without ending the search.
+
+The card favors the largest group alive together. A morph removes its parent immediately and adds the new unit only when complete. At an equal headcount, the group with more completed Ravagers or Banelings wins. Otherwise the earliest completion wins.
+
+An attack order can distinguish the main group from a few later reinforcements. The estimate favors the largest group selected together if it includes every living member of that family at the time, reaches at least 75% of the wave's peak and includes at least as many completed morphs as the peak group. The evidence text gives the order time. The ticket time still marks the last unit's completion. An attack order can also be defensive or cancelled.
+
+Discover rechecks older tickets for expansion, upgrade and production evidence during the next local scan. Existing rows update as replays finish. A stopped scan can resume. Library can also read a saved original or a verified local source to upgrade an older opening. If the original is unavailable, the saved timeline can still supply production and losses. The upgrade preserves saved names, favorites, build steps, timelines and replay files.
 
 ### Practice timeline
 
@@ -138,10 +230,10 @@ Unmatched openings and edited variations retain the clickable action grid. The p
 
 Select **Review / Edit** to change a timed opening. Double-click an action or select it and choose **Edit**. You can change the start time, supply, building or research, and the parent of an add-on. **Add action** starts at the preview clock. **Remove** deletes the selected row from the draft. Uncheck a row to keep it for later. The preview sorts rows by time and checks icon spacing before you save.
 
-**Save copy** creates an independent variant and leaves the original intact. **Save** updates the selected opening, including its live overlay if active. **Save & use as default** also puts the build first in **Game Plan → All maps → Default**. **Cancel** discards the draft. The timeline shows construction, research and planned moves.
+**Save copy** creates an independent variant and leaves the original intact. **Save** updates the selected opening, including its live overlay if active. **Save & use as default** also puts the build first in **Game Plan → Multiplayer → Default**. **Cancel** discards the draft. The timeline shows construction, research and planned moves.
 
 New tickets come from replay files. Previously saved build sheets and personal variations remain editable in **Practice builds**. The desktop and local API no longer import pasted orders or build-sheet links as new content.
 
-On a saved Terran opening, **Review / Edit** opens the matching practice build or asks you to review a new one. **Use for the matchup** places the chosen build first under **All maps** for that matchup. The remaining choices keep their order. Default, map-specific overrides and any running session stay intact. Other races remain available for study and supported Play sessions.
+On a saved Terran opening, **Review / Edit** opens the matching practice build or asks you to review a new one. For all three races, the matchup button places the chosen opening first under **Game Plan → Multiplayer** for that matchup. The remaining choices keep their order. Default, Strategy assignments and the current match stay intact. Saved openings with usable construction timings also appear in Game Plan’s Library when you choose the corresponding race.
 
 Check the cutoff and tick the desired starts. When reviewing multiple players, each player keeps their own draft until you save or cancel. The matching ByuN Game 5 replay defaults to 4:35. Replays without a reviewed profile start with a five-minute cutoff. Cutoff is exclusive. Disabled and later rows stay available in **Review**. Yellow rows have warnings. Unconfirmed starts and canceled construction are excluded by default. A missing add-on parent prevents inclusion. If distinct starts cannot fit in three rows, exclude a cue or increase scroll speed. No times are shifted. Saving from a study ticket keeps the current practice selection. Duplicate reviews offer replacement or a separate copy.

@@ -1,12 +1,14 @@
 # Practice and keyboard shortcuts
 
-Choose an opening in **Library** to preview it. **Use this Build Order** opens **Game Plan**, moves that card to the front of **All maps → Default** and enables automatic practice. The white **Default** badge marks the first card. Existing map and matchup lists stay in place. Selecting another opening to study it leaves the default unchanged.
+Choose an opening in **Library** to preview it. **Use this Build Order** opens **Game Plan**, moves that card to the front of **Multiplayer → Default** and enables automatic practice. Existing matchup lists and Strategy choices stay in place. Selecting another opening to study it leaves the default unchanged.
 
-The status below **Units alive** shows the current practice clock. Choose **Disable automatic practice** in **Game Plan** to stop automatic selection.
+The status below **Units alive** shows the current practice clock. Turn off **Automatic practice** in **Game Plan → Multiplayer** to stop automatic selection.
 
 The close button hides the app if a system tray is available. Click the tray icon to bring it back or right-click and choose **Quit SC2 Companion** to stop the server, polling and shortcuts.
 
 **Ctrl+R** restarts Companion while it has focus. It restores the current tab. In Library or a saved Review it restores the preview time. Save edits first. Companion asks before discarding drafts or interrupting practice. In this checkout the desktop build reloads the latest saved Python files using the project's existing virtual environment. A portable copy outside the checkout restarts its installed executable.
+
+Press **Ctrl+↑** to enlarge the active Companion or Review window and **Ctrl+↓** to shrink it. Each press moves one step between 1280×720, 1920×1080, 2560×1440 and 3840×2160. The window centers on its current screen when it fits. These 16∶9 sizes apply to the content in logical pixels. Windows display settings and SC2 stay unchanged.
 
 ## Getting Started
 
@@ -16,7 +18,7 @@ Choose a checklist step marked **↗** to see a gold ball guide you to the next 
 
 **Find One-Base Tank Drop** searches the Discover practice catalog for a historical opening. Follow the ball to the card, then **Add and select build**. The ball points to **Use this Build Order** in Library. Your active opening stays unchanged until you click that button. Choose **Use One-Base Tank Drop** in the checklist to see the cue again.
 
-Put Tank Drop first in each matchup under **Game Plan → All maps**. The final first-match goal uses a regular SC2 match with the strip visible. Private **Play** uses its own opening selection and hides the checklist during the session.
+Put Tank Drop first in each matchup under **Game Plan → Multiplayer**. The final first-match goal uses a regular SC2 match with the strip visible. Private **Play** uses its own opening selection and hides the checklist during the session.
 
 ## Play against the AI
 
@@ -26,6 +28,10 @@ The private Windows build includes **Play** beside **Game Plan**. It uses the in
 2. **Use my hotkeys** starts on when Play finds a single compatible active SC2 profile. Play shows its name and uses a temporary copy at launch and restart. Your original stays unchanged. Turn the switch off to use offline controls for this session. If the profile is unavailable or ambiguous, Play uses SC2’s offline controls and leaves existing files alone.
 3. Click **Start practice**. You control the game with normal fog at Faster speed. Companion shows the build timeline while the practice game has focus. The overlay toggle and **Ctrl+Alt+F10** control its visibility.
 4. **Alt+Tab** back to Play to compare observed starts with your chosen opening. Choose **Return to game**, **Restart match** for a fresh attempt, or **End practice** to close the practice client. Display changes made in this session won’t be saved.
+
+Gold frames mark research. Weapons, armor and shields show their level, such as **+1 Infantry Weapons**. Start the upgrade as its icon reaches the line. In a replay opening, the cue uses the player's recorded order time. For example, ByuN orders Stimpack at 2:58 and it finishes at 4:59.
+
+Play includes an order before your cutoff even when the upgrade finishes later. It requires a single direct, unqueued order and a matching completion for the same player. If the replay only confirms completion, you can still see the upgrade in the replay. Play leaves that cue out of practice.
 
 With the optional bot runtime, choose **Companion Bot** to [practice against a recorded opening](replay-opponents.md). In **Custom Match**, choose openings independently. The selected map determines whether Play uses original or [adaptive placement](replay-opponents.md#practice-on-another-map). Dark’s [original QueenBot preset](queenbot.md) requires King Sejong Station LE. Switching back to **Built-in AI** restores your previous map, race and difficulty.
 
@@ -62,6 +68,16 @@ After each milestone, the next target moves by the difference between your start
 Use **Pause** or **Resume** in Play, or **Ctrl+Alt+F8** while the practice game has focus. Guided can pause once per milestone when the overlay is visible, the required resources and tech are available, no matching order is pending and recent observations show no disruption. A matching native order, Skip or changing modes releases an automatic pause. Hiding the overlay, losing focus or losing reliable samples also releases it. If frozen input stops working, play resumes after 15 real seconds and Guided falls back to delay indicators.
 
 The default shortcuts above follow the start/pause, reset and visibility bindings in Settings. Play keeps its coaching choices separate from saved openings, Game Plan and multiplayer.
+
+## Review a practice game
+
+In **Library → Practice history**, choose **Review a replay** or **Import replay**. The [replay picker](replays.md#discover) looks for the folder where you last played against another human. You can browse to any other folder to select a practice game.
+
+You can also drop a replay into Companion. Games against a computer and supported offline recordings open in **Practice history**. To review a human ladder game as practice, open **Practice history** first. Importing it elsewhere follows the usual replay flow.
+
+Drag the timeline to compare production, surviving units, buildings and losses. The counts come from the recorded game. The two sides are for review only. They never become opening suggestions, Play opponents or Game Plan selections.
+
+The preview stays unsaved until you choose **Keep in history**. Companion keeps the original replay with the review. **Remove from practice history** leaves the file you dropped and any separately saved study copy intact.
 
 ## Overlay and automatic practice
 
@@ -128,18 +144,48 @@ Select **Recall** beside the scrubber in **Library → Practice builds** or **Di
 
 ## Game Plan and match selection
 
-1. Choose **Game Plan → All maps** to set shared lists. Filter the Library backlog by name, unit, matchup or strategy. Drag a card into **Default** for unknown or Random opponents, or into **TvP**, **TvZ** or **TvT**. The first card wins. A white badge marks the Default choice and ◆ marks each matchup’s first choice.
-2. Drag to reorder, Ctrl-drag between groups to copy, or drag back to the backlog to remove an assignment. The Library entry stays intact. Right-click a card for the same actions. Hover for a short summary or click to open the full Library timeline.
-3. For an exception, select a specific [ladder map](https://news.blizzard.com/en-us/article/24259080/starcraft-ii-5-0-16-patch-notes) and fill the relevant lists. The picker tries the map's matchup list, then the same matchup under All maps, then the map's Default and the shared Default. If all applicable lists are empty, Companion uses the automatic fallback shown in Game Plan.
-4. Choose **Settings → Customization → Loading screen → Customize loading screen**. Drag the dotted header to move the picker. Drag any corner to resize the whole picker, including cards, text and icons. With the header focused, use the arrows for fine adjustments or hold Shift for steps of 10 pixels. Size and position save automatically. **Reset** restores the default size and upper-right placement. Click **Done** or press Esc to leave. The sample leaves your presets unchanged.
-5. If practice is off, choose **Enable automatic practice** in Game Plan. **Use this Build Order** in Library also turns it on.
-6. On a reported loading screen, choose the map or matchup if needed. Click a build to override the automatic choice for this match only. Closing the picker keeps the current choice. The picker disappears when the game clock starts. If loading goes unreported, press **Ctrl+Alt+Shift+C** with SC2 in front to make a pending selection for up to 30 seconds.
+Use **Playing as** to switch between Terran, Protoss and Zerg. Each race has its own saved openings, matchup lists and Strategy board. Filter the Library by name, unit, matchup or tag. Drag a divider to resize a panel or double-click it to reset. With a divider focused, use the arrow keys to resize or Home to reset. The chevron beside Library hides or restores the list.
+
+### Multiplayer
+
+Use this view for ladder and custom games. Turn on **Automatic practice** and drag openings into a matchup or use its **+** button. Reorder the cards to set priority. Ctrl-drag between lists to copy. To remove an assignment, drag it back to Library or select it and press Delete. The opening stays in Library.
+
+Companion uses the player races reported by SC2 and your **Playing as** choice to select a matchup. The picker shows those openings first, followed by every opening in **Default**, with duplicates removed. Edit the shared entries in the Default column. An empty matchup uses Default immediately. Unknown opponents use Default until their race is reported. An opponent reported as Random keeps Default.
+
+The first opening starts automatically. Click another card during loading to use it for this match only. Closing the picker keeps the current choice. No map selection is needed. If loading goes unreported, press **Ctrl+Alt+Shift+C** with SC2 in front to make a pending selection for up to 30 seconds.
+
+### Strategy
+
+Use this view to prepare openings for individual maps.
+
+1. In the pinned **Default** row, choose one backup per matchup. These backups belong to Strategy.
+2. Drag an opening onto a map and matchup to set its first choice. The matching backup appears beneath it, or on its own if the slot is empty. Duplicate choices appear once. On small screens, use the matchup tabs.
+3. Select either opening and click **Use for next game**. The banner shows the exact choice. You can change or cancel it from either view. For a single opening without a map, use the **···** menu on a Library or Multiplayer card in Game Plan.
+4. During loading, the selected opening comes first. The picker offers only the other Strategy choice for that slot, if available. If you do nothing the selected opening starts, even when loading is brief. Your regular choices resume after the game.
+
+**Use for next game** overrides automatic map selection for the next detected 1v1, regardless of the map SC2 loads. Canceled loads, replays and local Play sessions leave the choice queued. Changing your race, disabling automatic practice or restarting Companion clears it.
+
+The board uses the [current 1v1 melee pool](https://sc2.fyi/ladder/maps). **Ground** and **Air** compare main bases. **Main → natural** and **Natural → third** compare walks between bases. **Short**, **Typical** and **Long** compare each route with the full pool, using one median per map. A tie across a boundary counts as Typical. **Varies** means possible starting positions fall into different groups. These comparisons work even when map images are unavailable. Reopen Strategy to retry missing images.
+
+### Automatic map selection
+
+This option is **off by default**. Blizzard’s [license agreement](https://www.blizzard.com/en-gb/legal/08b946df-660a-40e4-a072-1fbde65173b1/blizzard-end-user-license-agreement) restricts unauthorized tools that collect game information or facilitate play. Blizzard hasn’t confirmed this use for ladder play.
+
+1. In **Game Plan → Strategy**, choose your race and assign an opening to a map and matchup. Turn on **Automatic practice**.
+2. In **Settings → Customization → Loading screen**, check **Read the map name during loading** and click **Apply**. This works even if you hide the picker.
+3. Keep SC2 in front while it loads. When Windows recognizes a current map title, the picker shows the map and the source of the automatic opening. For example, **Blackrock · Strategy** with **TvZ** selected uses your Blackrock TvZ opening first. Its Strategy backup and the usual Multiplayer choices follow, with duplicates removed.
+
+If there’s no usable opening assigned to that map and matchup, Multiplayer keeps its usual order. The shared Strategy backup alone never replaces Multiplayer. An unreadable title, a missed loading screen or a missing Windows OCR language also leaves Multiplayer in control. A click during loading takes priority for that game. The reader can’t switch builds once play begins.
+
+Companion reads a narrow strip under the map preview only when SC2 reports its loading screen. It can retry once during loading. The image stays in memory on your PC. Companion never saves or uploads it, scans the in-game minimap or sends game commands. **Customize loading screen** uses a fictional preview and does not run recognition.
+
+### Loading picker
+
+Choose **Settings → Customization → Loading screen → Customize loading screen**. Drag the dotted header to move the picker. Drag any corner to resize the whole picker, including cards, text and icons. With the header focused, use the arrows for fine adjustments or hold Shift for steps of 10 pixels. Size and position save automatically. **Reset** restores the default size and upper-right placement. Click **Done** or press Esc to leave. The sample leaves your presets unchanged.
 
 The initial picker size adapts to your display. The live picker uses your saved size and position, shrinking to fit smaller game windows when needed. You can also drag its header while a match loads. In **Customize loading screen**, click the background to move or resize it independently. Double-click the background to fit it to the screen again.
 
 The preview uses the display set in Settings, falling back to Companion's current display. Its [illustrative map and portraits](loading-art.md) are placement guides. Selecting a matchup changes the opponent portrait. To check a specific layout, put your own `loading-preview.png` or `loading-preview.jpg` in the data folder and reopen the test. The background appears only during the test.
-
-Each game starts with **All maps**. Companion uses the player races from SC2’s local API to select a matchup for a Terran player in a 1v1 game. While the races are unknown it shows **Default**. An opponent reported as Random keeps that list. Select a map in the loading picker to use its presets for this game only. Companion does not capture or read the loading screen.
 
 Change bindings in **Settings → Shortcuts**. Disable **Show opening picker during loading** to keep automatic selection without showing the picker.
 

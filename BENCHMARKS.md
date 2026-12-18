@@ -21,6 +21,8 @@ The other references apply when the corresponding games are imported.
 
 The first milestone in each row is the default practice goal. Cloaked Banshee and Raven Bio also have a gold ground-force goal. Contact uses the original three-unit rule for comparison. Missing contact does not imply a failed attack.
 
+Opening cards use the primary group alone. In Game 5, ByuN's 16 Marines and two Medivacs were ready at loop 6127, before the move order at 6181. Dark's opening card uses the two groups selected at loops 6725 and 6726. All five Queens and 18 completed Zerglings were available together at loop 6657 (4:57.19). The final two Zerglings were absent at 6656. The four eggs in the selection are excluded. This records readiness without assuming an attack or adding a separate practice goal.
+
 | Opening | Evidence | Practice markers | Original contact |
 |---|---|---|---|
 | [Clem vs ShoWTimE · Mine drop](https://drive.google.com/file/d/1Jg4EenHZ_6TvUJzICx2fkTLFR3oVRgui/view) | HomeStory Cup XXVIII 2026 · 10000 Feet | 3:58.84 3 Mines + Medivac / 4:02.81 Move out / 4:27.46 Unload order / 4:31.79 First Mine kill | 4:38.57 |

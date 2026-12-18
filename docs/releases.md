@@ -41,7 +41,7 @@ This creates `dist\SC2Companion\SC2Companion.exe`, the ZIP and its checksum.
 **Share only the ZIP and checksum.** The script never packages a previous `dist` directory.
 Use `-ZipOnly` to leave the unpacked development copy alone.
 
-[The builder](../tools/bundle.py) uses a temporary PyInstaller directory, adds the reviewed starter data and generated version file, collects notices and validates every archive path. It renders the 512×512 PNGs from the [original designs](../companion/artwork.py) in a fresh folder. Personal icon folders are never used as build inputs. It checks the Windows file version, extracts into a path containing spaces and exercises a new temporary profile with Python and the virtual environment removed from PATH. The final files appear only after this succeeds.
+[The builder](../tools/bundle.py) uses a temporary PyInstaller directory, adds the reviewed starter data, offline Discovery catalogue and generated version file, collects notices and validates every archive path. It renders the 512×512 PNGs from the [original designs](../companion/artwork.py) in a fresh folder. Personal icon folders are never used as build inputs. It checks the Windows file version, extracts into a path containing spaces and exercises a new temporary profile with Python and the virtual environment removed from PATH. The final files appear only after this succeeds.
 
 File order and ZIP entry dates are fixed. Native tools, interpreter builds and PE timestamps may still differ between builds. Compare a download against its own release's checksum.
 

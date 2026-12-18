@@ -15,7 +15,7 @@ Practice Terran openings in StarCraft II with a moving build-order overlay. Foll
 1. Download **SC2Companion-Windows-x64.zip** from [Releases](https://github.com/joseppi/starcraft2-companion/releases/latest) and choose **Extract All**.
 2. Open the extracted **SC2Companion** folder and run **SC2Companion.exe**. Keep the whole folder together. The original 512×512 icons are included for offline use. You don't need Python or a GitHub account.
 3. In **Library → Practice builds**, pick a build. Scrub the timeline to see **Units alive** and **Production history**. Choose **Recall** to learn the order from memory.
-4. Click **Use this Build Order**. Companion opens **Game Plan** and places the opening first in **All maps → Default**. Matchup lists still take priority. You can override the choice for one game during loading.
+4. Click **Use this Build Order**. Companion opens **Game Plan** and places the opening first in **Multiplayer → Default**. Matchup lists still take priority. You can override the choice for one game during loading.
 5. In **Settings → Customization**, position the in-game overlay and loading picker. Enable **Macro cycles** for optional reminders after the opening.
 
 Start a Faster game. Begin each action when its icon’s **left edge reaches the white line**. Selecting another opening in Library only changes the preview.
@@ -46,7 +46,7 @@ Open **Getting Started** beside **Settings**, or choose **Settings → Getting S
 - **Library** starts with ByuN’s 2-1-1 as the default for all maps. Browse by army, matchup or strategy. Save a copy to try a different timing.
 - **Discover → Replays** compares both players on a full-game timeline. Drop a local `.SC2Replay` or use **Import replay**. Companion checks that both players started with 12 workers in a Faster 1v1. **Save replay** stores a private copy of the exact file.
 - **Discover → Openings** filters by opening race and opponent race. Choose either player, scrub the opening and inspect **Production** or **Build order**. **Save opening** keeps just that side. The two tabs in **Library** keep these saves separate from practice builds.
-- **[Game Plan](docs/practice.md#game-plan-and-match-selection)** lets you drag openings from Library into Default, TvP, TvZ and TvT lists. Companion uses player races from SC2’s local API to choose a list under **All maps**. To use a map-specific list, select the map in the loading picker.
+- **[Game Plan](docs/practice.md#game-plan-and-match-selection)** keeps separate plans for each race. **Multiplayer** shows your matchup openings followed by Default. **Strategy** lets you compare the live melee maps, assign an opening per map and matchup, and queue a choice for one game. Optional [loading-screen recognition](docs/practice.md#automatic-map-selection) puts that map’s opening first. It’s off by default.
 - **Library** and **Discover** share a [timeline and production view](docs/replays.md#reading-the-timeline). In ByuN vs Dark, all 16 Marines and both Medivacs were ready at **4:33.53**. The move-out order followed at **4:35.94**.
 - **[Recall](docs/practice.md#recall-the-opening)** hides the timeline so you can practice the opening from memory. Pick the actions in order, skipping add-ons and Orbital Command upgrades, then jump back to any missed step. Find the reviewed Tank Drop through **Getting Started** or **Discover → Practice catalog**.
 
