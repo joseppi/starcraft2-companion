@@ -2,27 +2,34 @@
 
 import os
 from hashlib import sha256
+from itertools import combinations
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
+from unittest.mock import Mock
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
+from test_attack_stream import order
 from test_browsing import event, game
 from test_browsing_ui import opened, pair, practice_state
 
+from companion import sc2_paths
 from companion.browsing import extract, index, match_data
 from companion.browsing.benchmarks import benchmark, short_title
-from companion.browsing.comparison import Position
+from companion.browsing.comparison import Comparison, Position
 from companion.browsing.details import resolve
+from companion.browsing.icons import BrowseArt
 from companion.browsing.openings import matches_players, versus
+from companion.browsing.replay_controls import CombatTrack
 from companion.browsing.store import BrowseStore
 from companion.browsing.tickets import Deck, Filters
 from companion.maps import ALL_MAPS, DEFAULT, LADDER_MAPS
 from companion.planning.reference import GAME5_HASH
 from companion.replay_store import PAGE_SIZE
+from companion.timeline import Pack
 
 
 def until(app, predicate):
@@ -67,6 +74,98 @@ def local_game(tmp_path, monkeypatch):
     raw = b"MPQ two players"
     path.write_bytes(raw)
     return path, sha256(raw).hexdigest()
+
+
+def test_map_upgrade_ticks_identify_player_and_seek_without_snapping_the_middle(app, monkeypatch):
+    replay = game(
+        events=[
+            event("UpgradeCompleteEvent", 4012, pid=2, upgrade_type_name="Stimpack"),
+            event("UpgradeCompleteEvent", 4012, pid=2, upgrade_type_name="ShieldWall"),
+            event("UpgradeCompleteEvent", 4014, pid=5, upgrade_type_name="ZerglingMovementSpeed"),
+        ]
+    )
+    monkeypatch.setattr(match_data, "decode_replay", lambda *a, **k: replay)
+    match = match_data.decode(b"MPQ synthetic map research")
+    track = CombatTrack()
+    track.bind(match, ("blue", "red"))
+    track.show()
+    try:
+        for width in (410, 1030):
+            track.resize(width, 38)
+            app.processEvents()
+            x = round(track.x_at(4012))
+            for y, frame, text in ((4, 4012, "Stimpack"), (33, 4014, "Metabolic Boost")):
+                pos = QPoint(x, y)
+                QTest.mouseMove(track, pos)
+                assert text in track.toolTip()
+                assert ("Combat Shield" in track.toolTip()) == (y == 4)
+                QTest.mouseClick(track, Qt.LeftButton, pos=pos)
+                assert track.value() == frame
+            QTest.mouseClick(track, Qt.LeftButton, pos=QPoint(x, 19))
+            assert track.value() == track.frame_at(x)
+    finally:
+        track.close()
+
+
+def test_upgrade_icons_seek_exact_completions_in_crowded_and_zoomed_lanes(
+    app, tmp_path, monkeypatch
+):
+    replay = game(
+        "Terran",
+        "Protoss",
+        events=[
+            event("UnitInitEvent", 6719, 1000, 2, "Barracks"),
+            event("UnitDoneEvent", 7040, 1000, 2, "Barracks"),
+            event("UpgradeCompleteEvent", 6720, pid=2, upgrade_type_name="Stimpack"),
+            event("UpgradeCompleteEvent", 6720, pid=2, upgrade_type_name="ShieldWall"),
+            event(
+                "UpgradeCompleteEvent", 6721, pid=2, upgrade_type_name="TerranInfantryWeaponsLevel1"
+            ),
+            event("UpgradeCompleteEvent", 11000, pid=5, upgrade_type_name="BlinkTech"),
+        ],
+    )
+    replay.game_events = [order(4032, "ResearchStimpack", name="BasicCommandEvent")]
+    monkeypatch.setattr(match_data, "decode_replay", lambda *a, **k: replay)
+    match = match_data.decode(b"MPQ synthetic research")
+    panel = Comparison(tmp_path)
+    axis = panel.axis
+    panel.resize(940, 720)
+    panel.show()
+    try:
+        pack = Pack("")
+        panel.load(match, {race: BrowseArt(pack, race) for race in ("Terran", "Protoss")})
+        for minutes in (0, 2, 4):
+            axis.setValue(6720)
+            panel.set_zoom(minutes)
+            app.processEvents()
+            axis.grab()
+            icons = [(r, tip, at) for r, tip, at in axis.hits if at is not None]
+            assert len(icons) == (4 if minutes else 5)
+            assert all(not a[0].intersects(b[0]) for a, b in combinations(icons, 2))
+            for rect, tip, frame in icons:
+                assert axis.rect().contains(rect)
+                assert ("Started" in tip) == (frame == 6719)
+                assert ("Upgrade ready" in tip) == (frame != 6719)
+                QTest.mouseMove(axis, rect.center())
+                assert axis.toolTip() == tip
+                QTest.mouseClick(axis, Qt.LeftButton, pos=rect.center())
+                assert axis.value() == frame and all(p.frame == frame for p in panel.live)
+            assert any(
+                "Stimpack" in tip and "Ordered 3:00" in tip and "Upgrade ready 5:00" in tip
+                for _, tip, _ in icons
+            )
+            assert all("Ordered" not in tip for _, tip, _ in icons if "Stimpack" not in tip)
+            assert any("Infantry Weapons Level 1" in tip for _, tip, _ in icons)
+            assert any("Blink" in tip for _, tip, _ in icons) == (minutes == 0)
+        # A drag starting on an icon must still scrub freely.
+        start = next(r.center() for r, tip, _ in icons if "Stimpack" in tip)
+        end = axis.tracks()[0].topRight()
+        QTest.mousePress(axis, Qt.LeftButton, pos=start)
+        QTest.mouseMove(axis, end)
+        QTest.mouseRelease(axis, Qt.LeftButton, pos=end)
+        assert axis.value() == axis.start + axis.span
+    finally:
+        panel.close()
 
 
 def test_deck_per_match_per_player_and_both_orientations(service):
@@ -223,7 +322,8 @@ def test_open_save_archive_reopen_and_remove_are_independent(app, service, local
         d.command.click()
         lib = selected(app, w, True, origin + ":5")
         assert not service.replays.contains(origin)
-        assert not lib.side.plan.isVisible() and not lib.details.review.isVisible()
+        assert lib.side.plan.isVisible() and not lib.details.review.isVisible()
+        assert not lib.side.use.isEnabled()  # This synthetic side only recorded a unit birth.
         assert lib.details.preview.stack.currentIndex() == 0
         lib.details.favorite.click()
         until(app, lambda: lib.details.favorite.text() == "★" and not lib.jobs.tasks)
@@ -274,7 +374,50 @@ def test_open_save_archive_reopen_and_remove_are_independent(app, service, local
         assert practice_state(service) == before
 
 
-def test_bad_file_and_lost_source_do_not_save_a_partial_replay(app, service, local_game):
+def test_review_picker_follows_latest_practice_replay(app, service, local_game, monkeypatch):
+    path, origin = local_game
+    root = path.parent / "Redirected Documents" / "StarCraft II"
+    monkeypatch.setattr(sc2_paths, "documents", lambda: root)
+    picker = Mock(return_value=("", ""))
+    monkeypatch.setattr("PySide6.QtWidgets.QFileDialog.getOpenFileName", picker)
+    with opened(app, service) as w:
+        page = w.show_tickets(True, history=True)
+        until(app, lambda: page.ready and page.retry.isVisible())
+        assert page.retry.text() == "Review a replay"
+        page.retry.click()
+        picker.assert_called_once_with(w, "Review practice game", "", "SC2 replay (*.SC2Replay)")
+        assert page.history and not page.selected
+
+        shared = root / "Replays" / "Multiplayer"
+        account = root / "Accounts" / "123" / "2-S2-1-456" / "Replays" / "Multiplayer"
+        for folder in (account, shared):
+            folder.mkdir(parents=True)
+        older = shared / "old.SC2Replay"
+        older.touch()
+        os.utime(older, (1000, 1000))
+        latest = path.rename(account / "game.sc2replay")
+        (shared / "unrelated.txt").touch()
+        (shared / "folder.SC2Replay").mkdir()
+        page.retry.click()
+        assert picker.call_args.args[2] == str(account)
+
+        latest = latest.rename(shared / latest.name)
+        picker.return_value = (str(latest), "")
+        w.import_button.click()
+        assert picker.call_args.args[2] == str(shared)
+        history = selected(app, w, True, origin)
+        assert history.history and history.details.data.match.practice
+        assert not service.practice_history.cards()
+
+        w.discover_tab.click()
+        picker.return_value = ("", "")
+        w.import_button.click()
+        assert picker.call_args.args[1:3] == ("Open replay", str(shared))
+
+
+def test_bad_file_and_lost_source_do_not_save_a_partial_replay(
+    app, service, local_game, replay_picker
+):
     path, origin = local_game
     store = BrowseStore(service.folder)
     with pytest.raises(ValueError, match="different replay"):
@@ -287,6 +430,9 @@ def test_bad_file_and_lost_source_do_not_save_a_partial_replay(app, service, loc
         path.write_bytes(b"changed")
         page.details.command.click()
         until(app, lambda: page.details.locate.isVisible())
+        picker, replay = replay_picker
+        page.details.locate.click()
+        assert picker.call_args.args[1:3] == ("Locate the original replay", str(replay.parent))
         assert not service.replays.contains(origin)
         assert page.details.command.isEnabled() and page.details.command.text() == "Retry save"
         assert len(service.builds) == 1
@@ -360,13 +506,15 @@ def test_game5_full_window_real_import_both_sides_and_game_plan(app, service):
         w.import_build(str(path))
         page = selected(app, w, False, GAME5_HASH)
         d = page.details
-        assert d.comparison.axis.position() == Position(6726)
+        assert d.comparison.axis.position() == Position(8615)
         assert len(d.videos.controls) >= 2 and "ByuN" in d.title.text()
         d.comparison.axis.setValue(9184)
         one, two = d.comparison.live
         assert next(u for u in one.snapshot.units if u.kind == "Marine").lost == 6
         assert next(u for u in two.snapshot.units if u.kind == "Zergling").lost == 17
-        for pid, at in ((2, 6726), (1, 6127)):
+        # Both views use the exact order loop. The original training goal stays separate.
+        for pid, at in ((2, 8615), (1, 8383)):
+            assert benchmark(d.comparison.cards[pid - 1].recording, replay=True).frame == at
             d.comparison.cards[pid - 1].click()
             selected(app, w, False, f"{GAME5_HASH}:{pid}")
             assert d.preview.track.value() == at
@@ -374,7 +522,7 @@ def test_game5_full_window_real_import_both_sides_and_game_plan(app, service):
             lib = selected(app, w, True, f"{GAME5_HASH}:{pid}")
             assert lib.details.preview.timeline.id == lib.selected.key
             assert lib.details.preview.track.value() == at
-            assert lib.side.plan.isVisible() == (pid == 1)
+            assert lib.side.plan.isVisible()
             assert practice_state(service) == before
             if pid == 2:
                 lib.details.back.click()
@@ -390,4 +538,12 @@ def test_game5_full_window_real_import_both_sides_and_game_plan(app, service):
         assert w.maps.records[service.selected].origin == GAME5_HASH + ":1"
         w.maps.open.click()
         selected(app, w, True, GAME5_HASH + ":1")
+        w.show_tickets(True, replays=False, key=GAME5_HASH + ":2")
+        lib = selected(app, w, True, GAME5_HASH + ":2")
+        assert lib.side.use.isEnabled() and "ZvT" in lib.side.use.text()
+        lib.side.use.click()
+        until(app, lambda: w.maps.isVisible() and w.maps.race == "Zerg")
+        assert service.presets.entries(ALL_MAPS, "ZvT") == [GAME5_HASH + ":2"]
+        assert service.presets.entries(ALL_MAPS, "TvZ", race="Terran") == [service.selected]
+        assert w.maps.backlog.count() == 1 and w.maps.focus_key == GAME5_HASH + ":2"
         assert not service.replays.cards()

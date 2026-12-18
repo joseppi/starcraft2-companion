@@ -9,6 +9,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+from test_attack_stream import order
 from test_browsing import event, game
 
 from companion import discovery, migrations
@@ -17,7 +18,9 @@ from companion.browsing import extract, index, match_data
 from companion.browsing.openings import LOCAL
 from companion.browsing.store import TIMINGS, BrowseStore, schema
 from companion.imports import decode_replay
+from companion.plan_library import PlanLibrary
 from companion.planning.reference import GAME5_HASH
+from companion.play.roster import ReadOnlyTickets
 from companion.replay_timeline import PlayerTimeline, build_timelines
 
 RAW = b"MPQ synthetic mirror"
@@ -184,6 +187,142 @@ def test_v7_upgrade_backs_up_edits_and_rejects_an_unavailable_backup(tmp_path, m
             ).fetchone() == ("My edited build",)
     finally:
         upgraded.engine.dispose()
+
+
+def test_v8_history_upgrade_keeps_original_replays_and_backs_up_library(
+    tmp_path, mirror, monkeypatch
+):
+    pair, data = mirror
+    path = tmp_path / "library.sqlite"
+    with monkeypatch.context() as old:
+        old.setattr(practice, "LIBRARY_MIGRATIONS", practice.LIBRARY_MIGRATIONS[:8])
+        legacy = practice.Service(path)
+        legacy.replays.save(pair, RAW, data)
+        legacy.patch(1, {"name": "My edited build", "favorite": True})
+        legacy.engine.dispose()
+    now = practice.Service(path)
+    try:
+        assert now.replays.load(ORIGIN) == pair
+        assert now.replays.original(ORIGIN) == RAW
+        assert not now.practice_history.cards()
+        assert now.builds == legacy.builds
+        assert now.presets == legacy.presets
+        assert (now.selected, now.active) == (legacy.selected, legacy.active)
+        (backup,) = (tmp_path / "backups").glob("library-v8-*.sqlite")
+        with closing(sqlite3.connect(backup)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (8,)
+            assert db.execute("SELECT original FROM saved_replays").fetchone() == (RAW,)
+            assert db.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+    finally:
+        now.engine.dispose()
+
+
+@pytest.mark.parametrize("history", [False, True])
+def test_v16_research_backfill_is_lazy_and_preserves_saved_data(tmp_path, monkeypatch, history):
+    replay = game(
+        events=[
+            event("UpgradeCompleteEvent", 4000, pid=2, upgrade_type_name="Stimpack"),
+            event("UpgradeCompleteEvent", 11500, pid=5, upgrade_type_name="ZergMeleeWeaponsLevel3"),
+        ]
+    )
+    monkeypatch.setattr(extract, "decode_replay", lambda *a, **k: replay)
+    replay.game_events = [order(1200, "ResearchStimpack", name="BasicCommandEvent")]
+    pair = extract.extract(replay, ORIGIN)
+    if history:
+        pair = tuple(
+            r.model_copy(update={"card": r.card.model_copy(update={"practice_match": True})})
+            for r in pair
+        )
+    expected = snapshot(replay, pair)
+    data = snapshot(replay, pair)
+    for track in data["timelines"]:
+        track.pop("upgrades")
+    path = tmp_path / "library.sqlite"
+    with monkeypatch.context() as old:
+        old.setattr(practice, "LIBRARY_MIGRATIONS", practice.LIBRARY_MIGRATIONS[:16])
+        legacy = practice.Service(path)
+        archive = legacy.practice_history if history else legacy.replays
+        archive.save(pair, RAW, data)
+        with archive.connect() as db:
+            table = "practice_history" if history else "saved_replays"
+            db.execute(f"""UPDATE {table} SET
+                cards=json_remove(cards,'$[0].research','$[1].research'),
+                recordings=json_remove(recordings,'$[0].card.research','$[1].card.research')""")
+        legacy.engine.dispose()
+
+    calls = []
+
+    def decode(raw, **kwargs):
+        calls.append(raw)
+        return replay
+
+    monkeypatch.setattr(extract, "decode_replay", decode)
+    now = practice.Service(path)
+    try:
+        archive = now.practice_history if history else now.replays
+        assert not calls
+        assert archive.cards()[0][0].research[0].frame == 1200
+        assert archive.snapshot(ORIGIN) == expected
+        assert archive.snapshot(ORIGIN) == expected and calls == [RAW]
+        assert archive.original(ORIGIN) == RAW and archive.load(ORIGIN) == pair
+        (backup,) = (tmp_path / "backups").glob("library-v16-*.sqlite")
+        with closing(sqlite3.connect(backup)) as db:
+            assert db.execute("PRAGMA user_version").fetchone() == (16,)
+            assert db.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+            assert db.execute(f"SELECT original FROM {table}").fetchone() == (RAW,)
+    finally:
+        now.engine.dispose()
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_v9_saved_opening_recovers_verified_orders_without_changing_steps(
+    tmp_path, monkeypatch, available
+):
+    replay = game(
+        events=[
+            event("UnitInitEvent", 125, 50, 2, "Barracks"),
+            event("UnitDoneEvent", 500, 50),
+            event("UpgradeCompleteEvent", 7200, pid=2, upgrade_type_name="Stimpack"),
+        ]
+    )
+    replay.game_events = [order(4500, "ResearchStimpack", name="BasicCommandEvent")]
+    monkeypatch.setattr(extract, "decode_replay", lambda *a, **k: replay)
+    pair = extract.extract(replay, ORIGIN)
+    key = pair[0].card.id
+    store = BrowseStore(tmp_path)
+    path = tmp_path / "source.SC2Replay"
+    path.write_bytes(RAW)
+    store.publish([(ORIGIN, LOCAL, "", pair)], 9, sources=[index.source_hint(ORIGIN, path)])
+    store.save(key)
+    store.edit(key, name="My opening", favorite=True)
+    with store.connect() as db:
+        db.execute("UPDATE sides SET card=json_remove(card,'$.research')")
+        db.execute("UPDATE saved SET card=json_remove(card,'$.research')")
+        db.execute("PRAGMA user_version=9")
+    if not available:
+        path.write_bytes(b"Different replay")
+    store = BrowseStore(tmp_path)
+    assert ORIGIN not in store.indexed(index.REVISION)[1]
+    assert [side.id for side in store.pending_saved()] == [key]
+    tickets = ReadOnlyTickets(store)
+    selected = tickets.detail(tickets.read().saved[key])
+    assert selected.recording.card.research == (pair[0].card.research if available else None)
+    assert store.load(key, saved=True).card.research is None
+    index.refresh_saved(store, [])
+    assert not store.pending_saved()
+    saved = store.load(key, saved=True)
+    assert saved.card.name == "My opening" and saved.card.favorite
+    assert saved.steps == pair[0].steps
+    assert saved.card.research == (pair[0].card.research if available else None)
+    plans = PlanLibrary(tmp_path)
+    assert plans.refresh(6)
+    assert [c.structure for c in plans.timings[key].visible] == (
+        ["Barracks", "Stimpack"] if available else ["Barracks"]
+    )
+    (backup,) = (tmp_path / "backups").glob("races-v9-*.sqlite")
+    with closing(sqlite3.connect(backup)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (9,)
+        assert db.execute("PRAGMA quick_check").fetchall() == [("ok",)]
 
 
 def test_index_v1_upgrade_keeps_saved_opening_and_refills_hints_without_decode(

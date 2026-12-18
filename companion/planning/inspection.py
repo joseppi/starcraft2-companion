@@ -60,11 +60,15 @@ def encounters(game, pid, last):
     return proxy, disruption, engagement
 
 
-def milestone(units, buildings, proxy):
-    """Earliest co-existence of the named units, never cumulative training counts."""
-    starts = buildings[CC][0]
-    third = starts[2] if len(starts) >= 3 else None
-    fast = third is not None and third < 215 * LOOPS
+def army_checkpoint(units, proxy, *, fallback_limit=None):
+    """Earliest co-existence of the first matching composition in priority order."""
+    primary = _checkpoint(units, proxy, 360 * LOOPS, 345 * LOOPS)
+    if primary or not fallback_limit or fallback_limit <= 360 * LOOPS:
+        return primary
+    return _checkpoint(units, proxy, fallback_limit, fallback_limit)
+
+
+def _checkpoint(units, proxy, through, first_air_limit):
 
     def goal(names):
         changes = sorted(
@@ -88,8 +92,7 @@ def milestone(units, buildings, proxy):
         for k in ("Medivac", "Viking", "Raven", "Liberator", "Banshee", "Battlecruiser")
         if (births := units.get(k, ([],))[0])
     ]
-    first = min(air)[1] if air and min(air)[0] <= 345 * LOOPS else None
-    three_rax = sum(f <= 180 * LOOPS for f in buildings.get("Barracks", ([],))[0]) >= 3
+    first = min(air)[1] if air and min(air)[0] <= first_air_limit else None
     candidates = []
     if proxy:
         candidates.extend(
@@ -123,26 +126,37 @@ def milestone(units, buildings, proxy):
     )
     for title, names in candidates:
         ready = goal(names)
-        if not ready or ready > 360 * LOOPS:
+        if not ready or ready > through:
             continue
         if first and title != first and not proxy and ready - min(air)[0] > 45 * LOOPS:
             continue
-        if proxy:
-            tag = "Proxy"
-        elif fast:
-            tag = "Eco"
-        elif three_rax:
-            tag = "Timing"
-        elif title in ("2 Mines + Medivac", "Banshee", "Liberator"):
-            tag = "Harass"
-        elif title == "2 Medivacs":
-            tag = "Timing"
-        elif first == "Medivac" or title in ("4 Hellions", "2 Cyclones"):
-            tag = "Pressure"
-        else:
-            tag = "Standard"
-        return title, ready, tag
+        return title, ready, first
     return None
+
+
+def milestone(units, buildings, proxy):
+    result = army_checkpoint(units, proxy)
+    if not result:
+        return None
+    title, ready, first = result
+    starts = buildings[CC][0]
+    fast = len(starts) >= 3 and starts[2] < 215 * LOOPS
+    three_rax = sum(f <= 180 * LOOPS for f in buildings.get("Barracks", ([],))[0]) >= 3
+    if proxy:
+        tag = "Proxy"
+    elif fast:
+        tag = "Eco"
+    elif three_rax:
+        tag = "Timing"
+    elif title in ("2 Mines + Medivac", "Banshee", "Liberator"):
+        tag = "Harass"
+    elif title == "2 Medivacs":
+        tag = "Timing"
+    elif first == "Medivac" or title in ("4 Hellions", "2 Cyclones"):
+        tag = "Pressure"
+    else:
+        tag = "Standard"
+    return title, ready, tag
 
 
 def inspect_opening(game, player, build):

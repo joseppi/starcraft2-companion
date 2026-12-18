@@ -4,15 +4,18 @@ import re
 from collections import Counter
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 from ..discovery import EVENTS
-from ..opponents.tracker import FPS, LIMIT
+from ..opponents.tracker import LIMIT
 from ..planning.benchmarks import fingerprint
 from ..planning.catalog import CATALOG
 from ..planning.profiles import PROFILES
+from ..planning.readiness import PRODUCTION_LIMIT
 from ..planning.reference import GAME5_HASH, is_game5
-from ..research import COMPLETIONS
+from ..research import RESEARCH_NAMES, replay_label
+from .engagements.evidence import FINAL_WINDOW, HORIZON, Engagement, TerranProduction
+from .intent import assess, reactive_all_in
 
 RACES = ("Terran", "Protoss", "Zerg")
 LOCAL = "local"
@@ -32,9 +35,7 @@ REVIEW = {
     if origin and key in CATALOG
 }
 REVIEW[GAME5_HASH, 1] = ("ByuN · 2-1-1 vs Dark", "16 Marines + 2 Medivacs", "Timing")
-# The brief strategy description uses the same part of every game. The timeline
-# also keeps later production and tech, up to 7:30 or the end of the game.
-FOCUS = round(300 * FPS)
+FOCUS = PRODUCTION_LIMIT
 LABELS = {
     "GHOSTALTERNATE": "Ghost",
     "VIKINGFIGHTER": "Viking",
@@ -45,18 +46,6 @@ LABELS = {
     "OVERLORDTRANSPORT": "Transport Overlord",
     "NYDUSCANAL": "Nydus Worm",
     "TEMPLARARCHIVE": "Templar Archives",
-    "WARPGATERESEARCH": "Warp Gate research",
-    "BLINKTECH": "Blink",
-    "ADEPTPIERCINGATTACK": "Resonating Glaives",
-    "PSISTORMTECH": "Psionic Storm",
-    "DARKTEMPLARBLINKUPGRADE": "Shadow Stride",
-    "VOIDRAYSPEEDUPGRADE": "Flux Vanes",
-    "TEMPESTGROUNDATTACKUPGRADE": "Tectonic Destabilizers",
-    "ZERGLINGMOVEMENTSPEED": "Metabolic Boost",
-    "OVERLORDSPEED": "Pneumatized Carapace",
-    "CENTRIFICALHOOKS": "Centrifugal Hooks",
-    "EVOLVEGROOVEDSPINES": "Grooved Spines",
-    "EVOLVEMUSCULARAUGMENTS": "Muscular Augments",
 }
 
 
@@ -109,13 +98,7 @@ def reviewed_side(build):
 
 
 def label_for(raw):
-    """Keep unknown research readable even when its protocol predates our list."""
-    kind = raw.upper()
-    if kind in LABELS:
-        return LABELS[kind]
-    if raw.lower() in COMPLETIONS:
-        return COMPLETIONS[raw.lower()]
-    return re.sub(r"(?<=[a-z])(?=[A-Z0-9])", " ", raw).replace("Armors", "Armor")
+    return LABELS.get(raw.upper()) or replay_label(raw)
 
 
 class Record(BaseModel):
@@ -144,6 +127,26 @@ class Step(Record):
         return self
 
 
+class Estimate(Record):
+    frame: int = Field(ge=1, le=LIMIT)
+    counts: tuple[tuple[str, PositiveInt], ...] = Field(min_length=1, max_length=4)
+    order_frame: int | None = Field(default=None, ge=1, le=LIMIT)
+
+    @model_validator(mode="after")
+    def order_after_completion(self):
+        if self.order_frame is not None and self.order_frame < self.frame:
+            raise ValueError("The group cannot receive an order before it is ready.")
+        return self
+
+
+class ResearchOrder(Record):
+    """A direct research order backed by the same player's later completion."""
+
+    name: str
+    frame: PositiveInt
+    ready: PositiveInt
+
+
 class Card(Record):
     origin: str = Field(pattern=r"^[a-f0-9]{64}$")
     pid: int = Field(ge=1, le=16)
@@ -162,7 +165,93 @@ class Card(Record):
     end: int = Field(ge=0, le=LIMIT)
     frames: int | None = Field(default=None, ge=0)
     army: tuple[tuple[str, int], ...]
+    estimate: Estimate | None = None
+    engagement: Engagement | None = None
+    # Legacy saves have no order evidence. An empty tuple means the replay was checked.
+    research: tuple[ResearchOrder, ...] | None = None
+    renamed: bool = False
     favorite: bool = False
+    practice_match: bool = False
+
+    @model_validator(mode="after")
+    def check_evidence(self):
+        if self.engagement and (not self.frames or self.engagement.order.frame > self.frames):
+            raise ValueError("The opening order must fall within the recorded replay.")
+        seen = set()
+        for order in self.research or ():
+            if (
+                order.name not in RESEARCH_NAMES
+                or order.name in seen
+                or order.frame > self.end
+                or not order.frame < order.ready <= (self.frames or self.end)
+            ):
+                raise ValueError("Invalid opening research order.")
+            seen.add(order.name)
+        return self
+
+    @property
+    def needs_order_check(self):
+        """Old summaries do not retain all transport orders or late combat events."""
+        if not self.frames:
+            return False
+        if not self.engagement or self.engagement.role == "Harass":
+            return self.frames <= HORIZON + FINAL_WINDOW
+        # A split opener needs two ships and at least one passenger in each,
+        # and must be smaller than the selected army.
+        return self.engagement.order.total > 4
+
+    def with_terran_production(self, steps):
+        """Use the same verified construction starts on import and on cached recordings."""
+        e = self.engagement
+        v = e and e.investment
+        if self.race != "Terran" or not v or not v.third or v.third.abandoned or v.terran:
+            return self
+        third = v.third.frame
+        if third > min(self.end, e.first):
+            return self
+        # Ignore relocations, add-ons and starts that never completed. If the
+        # Starport is missing, we cannot establish the order of the two decisions.
+        kinds = ("Barracks", "Factory", "Starport")
+        builds = [s for s in steps if s.action == "Build" and s.ready and s.name in kinds]
+        if len({s.name for s in builds}) < len(kinds) or any(s.frame == third for s in builds):
+            return self
+        production = TerranProduction(
+            counts=tuple(
+                sum(s.count for s in builds if s.name == k and s.frame < third) for k in kinds
+            ),
+            first_starport=min(s.frame for s in builds if s.name == "Starport"),
+        )
+        updated = v.model_copy(update={"terran": production})
+        return self.model_copy(update={"engagement": e.model_copy(update={"investment": updated})})
+
+    @property
+    def interrupted(self):
+        return self.engagement is not None and self.engagement.role == "Interrupted"
+
+    @property
+    def replay_only(self):
+        return self.interrupted or (
+            self.engagement is not None and reactive_all_in(self.engagement)
+        )
+
+    @property
+    def defending(self):
+        return self.engagement is not None and self.engagement.role == "Defense"
+
+    @property
+    def opener(self):
+        if not self.engagement:
+            return ""
+        early = self.engagement.opener
+        return early.role if early else "No opener"
+
+    @property
+    def badge(self):
+        # A legacy practice record without replay length or an order still
+        # has its original curated label. A replay uses one inferred plan.
+        if not self.engagement and self.frames is None:
+            return self.tag
+        return assess(self).style
 
     @property
     def id(self):
@@ -171,6 +260,10 @@ class Card(Record):
     @property
     def race(self):
         return next(r for r in RACES if r[0] == self.matchup[0])
+
+    @property
+    def practice_available(self):
+        return self.race == "Terran" and not self.practice_match
 
     @property
     def creator(self):
@@ -185,12 +278,14 @@ class Card(Record):
                 self.opponent,
                 *self.aliases,
                 self.matchup,
-                self.tag,
+                self.badge,
+                "Proxy" if self.tag == "Proxy" else "",
                 self.map_name,
                 self.version,
                 self.creator,
                 self.event,
                 self.played,
+                *(self.engagement.terms if self.engagement else ()),
                 *(unit for unit, _ in self.army),
             )
         ).casefold()

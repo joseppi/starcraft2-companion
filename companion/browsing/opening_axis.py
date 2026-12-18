@@ -6,6 +6,7 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QSizePolicy, QSlider
 
+from ..cue_highlights import draw_upgrade
 from ..model import precise, stamp
 from ..opponents.tracker import FPS
 from ..planning.cards import loss_tint
@@ -81,6 +82,14 @@ def time_text(frame):
     return precise(frame / FPS)
 
 
+def upgrade_timing(name, ready, research):
+    finish = f"Upgrade ready {time_text(ready)}"
+    for order in research or ():
+        if order.name == name and order.ready == ready:
+            return f"Ordered {time_text(order.frame)}   →   {finish}"
+    return finish
+
+
 def landmark(step):
     return step.action in {"Build", "Morph", "Upgrade", "Overlord"} or (
         step.action == "Unit" and step.name in {"Queen", "Overlord"}
@@ -103,10 +112,12 @@ class Group:
     def center(self):
         return (self.steps[0].frame + self.steps[-1].frame) / 2
 
-    def tooltip(self, *, reviewed_orders=False):
+    def tooltip(self, *, reviewed_orders=False, research=()):
         rows = [self.name + (f"  × {self.count}" if self.count > 1 else "")]
         for step in self.steps:
-            if step.ready is None:
+            if step.action == "Upgrade" and step.ready is None:
+                text = upgrade_timing(step.name, step.frame, research)
+            elif step.ready is None:
                 text = f"Completed   {time_text(step.frame)}"
             else:
                 action = "Started" if step.action == "Build" else "Ordered"
@@ -132,9 +143,13 @@ def groups(steps, gap=16 * FPS):
     return tuple(sorted((Group(tuple(g)) for g in result), key=lambda g: g.center))
 
 
-def preferred_lane(step):
+def preferred_lane(step, rows=3):
     if step.name in {"Supply Depot", "Pylon", "Overlord"}:
-        return 2
+        return rows - 1
+    if rows >= 4 and step.name in {"Extractor", "Refinery", "Assimilator", "Queen"}:
+        return rows - 2
+    if rows >= 5 and step.name in {"Command Center", "Hatchery", "Nexus"}:
+        return rows - 3
     if step.action == "Build" and step.name not in {"Extractor", "Refinery", "Assimilator"}:
         return 1
     return 0
@@ -175,11 +190,25 @@ def paint_icon(painter, art, rect, name, count=None, lost=0):
     painter.drawImage(target, image)
     if count is not None:
         painter.setRenderHint(QPainter.Antialiasing)
-        size = min(28, max(12, round(min(rect.width(), rect.height()) * 0.40)))
+        size = min(60, max(12, round(min(rect.width(), rect.height()) * 0.40)))
         _number(painter, rect, str(count), size)
         if lost:
             _number(painter, rect, f"−{lost}", max(11, round(size * 0.8)), True)
     painter.restore()
+
+
+def paint_upgrade(p, art, rect, name):
+    side = min(rect.width(), rect.height())
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    radius = max(3, side // 7)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#211e19"))
+    p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), radius, radius)
+    inset = max(2, side // 16)
+    paint_icon(p, art, rect.adjusted(inset, inset, -inset, -inset), name)
+    draw_upgrade(p, rect, name)
+    p.restore()
 
 
 def _spread(centers, size, width):
@@ -200,10 +229,10 @@ def placed(groups, width, height, x_at, rows=3, minimum=29):
     """Never evict another building to fit a larger icon."""
     if not groups or width < rows or height < rows:
         return
-    max_size = min(53, height // rows, width // ((len(groups) + rows - 1) // rows))
+    max_size = min(108, height // rows, width // ((len(groups) + rows - 1) // rows))
     if not max_size:
         return
-    targets = [(g, x_at(g.center), preferred_lane(g.steps[0])) for g in groups]
+    targets = [(g, x_at(g.center), preferred_lane(g.steps[0], rows)) for g in groups]
     for size in range(max_size, min(max_size, minimum) - 1, -1):
         lanes = [[] for _ in range(rows)]
         for group, x, preferred in targets:
@@ -229,17 +258,19 @@ def placed(groups, width, height, x_at, rows=3, minimum=29):
 
 
 def axis_layout(steps, width, height, end, x_at):
-    """On dense finishes, group nearby repeats before adding a fourth lane.
+    """Spend extra height on separate landmarks before compressing dense finishes.
 
     The opening still spans the whole panel. Keep exact ticks under moved
     sprites instead of letting a late cluster displace the first few minutes.
     """
     per_pixel = end / max(1, x_at(end) - x_at(0))
     gap = max(16 * FPS, min(42 * FPS, 36 * per_pixel))
-    dense = 4 if height >= 88 else 3
+    normal = 5 if height >= 425 else 4 if height >= 245 else 3
+    dense = normal + 1 if height >= 88 else normal
+    preferred = max(29, min(72, height // (normal + 1)))
     for rows, spacing, minimum, tolerance in (
-        (3, 16 * FPS, 29, 0.70),
-        (3, gap, 28, 0.78),
+        (normal, 16 * FPS, preferred, 0.70),
+        (normal, gap, preferred - 1, 0.78),
         (dense, gap, 22, 1.10),
         (dense, max(gap, min(48 * FPS, 48 * per_pixel)), 22, 1.10),
     ):
@@ -261,7 +292,6 @@ class Track(QSlider):
         self.setAccessibleDescription("Drag or use arrow keys to seek. Hover for exact times.")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setMinimumHeight(116)
-        self.setMaximumHeight(206)
         self.setCursor(Qt.PointingHandCursor)
         self.setMouseTracking(True)
         self.setSingleStep(round(FPS))
@@ -271,9 +301,10 @@ class Track(QSlider):
         self.steps = self.groups = self.hits = self.losses = ()
         self.goal = 0
 
-    def load(self, steps, art, goal, losses, *, reviewed_orders=False):
+    def load(self, steps, art, goal, losses, *, reviewed_orders=False, research=()):
         self.steps, self.art, self.goal = steps, art, goal
         self.reviewed_orders = reviewed_orders
+        self.research = research
         for step in steps:
             if landmark(step):
                 art.prepare(step.name)
@@ -290,7 +321,9 @@ class Track(QSlider):
         return round(max(0, min(1, fraction)) * self.maximum())
 
     def reflow(self):
-        self.floor = self.height() - 31
+        self.start = max(25, min(54, self.width() // 46, self.height() // 7))
+        self.ruler_height = max(20, self.fontMetrics().height() + 1)
+        self.floor = self.height() - self.ruler_height - 11
         self.lanes, self.groups, self.hits = axis_layout(
             self.steps, self.width(), self.floor - 7, self.maximum(), self.x_at
         )
@@ -318,7 +351,9 @@ class Track(QSlider):
             return
         for rect, group in self.hits:
             if rect.contains(pos):
-                self.setToolTip(group.tooltip(reviewed_orders=self.reviewed_orders))
+                self.setToolTip(
+                    group.tooltip(reviewed_orders=self.reviewed_orders, research=self.research)
+                )
                 return
         nearby = []
         if self.floor - 7 <= pos.y() <= self.floor:
@@ -350,7 +385,11 @@ class Track(QSlider):
                 p.setPen(QColor("#2b4056"))
                 p.drawLine(x, 0, x, bottom)
                 p.setPen(QColor("#b4c8dd"))
-                p.drawText(QRect(x - 25, bottom, 50, 20), Qt.AlignCenter, clock(at))
+                p.drawText(
+                    QRect(x - self.start, bottom, 2 * self.start, self.ruler_height),
+                    Qt.AlignCenter,
+                    clock(at),
+                )
             for i in range(1, self.lanes):
                 p.fillRect(
                     0, round(i * (bottom - 7) / self.lanes), self.width(), 1, QColor("#1b2b3d")
@@ -362,12 +401,16 @@ class Track(QSlider):
                 )
             for at in self.losses:
                 p.fillRect(self.x_at(at) - 1, bottom - 7, 3, 7, QColor("#ff807e"))
-            p.fillRect(self.x_at(self.goal) - 1, 0, 2, bottom, QColor("#f2c469"))
+            if self.goal <= self.maximum():
+                p.fillRect(self.x_at(self.goal) - 1, 0, 2, bottom, QColor("#f2c469"))
             cursor = self.x_at(self.value())
             p.fillRect(cursor - 1, 0, 2, bottom, QColor("#8aeeda"))
             for rect, group in self.hits:
                 total = group.count if group.count > 1 else None
-                paint_icon(p, self.art, rect, group.name, total)
+                if group.steps[0].action == "Upgrade":
+                    paint_upgrade(p, self.art, rect, group.name)
+                else:
+                    paint_icon(p, self.art, rect, group.name, total)
                 first, last = self.x_at(group.steps[0].frame), self.x_at(group.steps[-1].frame)
                 if last - first >= 4 or abs(rect.center().x() - first) > 5:
                     y = rect.bottom()

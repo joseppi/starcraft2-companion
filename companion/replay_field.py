@@ -3,20 +3,75 @@
 from dataclasses import dataclass
 from math import isfinite
 
+from .opponents.rules import ADDONS, EVEN, FLYERS
+from .planning.extract import BUILDINGS
 from .replay_battles import Loss, battles
 from .replay_timeline import BASES, FACILITY_ORDER, FAMILY, UNIT_ORDER
 
+# The production comparison intentionally counts a smaller set. Map-only objects
+# must never affect its inventory, losses, or archived timeline format.
+STRUCTURES = {
+    **BUILDINGS,
+    **{name.replace(" ", ""): name for name in FACILITY_ORDER},
+    **{
+        name.replace(" ", ""): name
+        for name in (
+            "Pylon",
+            "Assimilator",
+            "Forge",
+            "Photon Cannon",
+            "Shield Battery",
+            "Extractor",
+            "Evolution Chamber",
+            "Spine Crawler",
+            "Spore Crawler",
+            "Creep Tumor",
+            "Tech Lab",
+            "Reactor",
+        )
+    },
+    **{
+        producer + addon.replace(" ", ""): producer + " " + addon
+        for producer in ("Barracks", "Factory", "Starport")
+        for addon in ("Tech Lab", "Reactor")
+    },
+    "SupplyDepotLowered": "Supply Depot",
+    "CreepTumorQueen": "Creep Tumor",
+    "CreepTumorBurrowed": "Creep Tumor",
+    "LurkerDenMP": "Lurker Den",
+    "TemplarArchive": "Templar Archives",
+    "NydusCanal": "Nydus Worm",
+    "AutoTurret": "Auto-Turret",
+    "OracleStasisTrap": "Stasis Ward",
+}
+SUMMONS = {
+    "MULE": "MULE",
+    "LocustMP": "Locust",
+    "LocustMPFlying": "Locust",
+    "Broodling": "Broodling",
+    "BroodlingEscort": "Broodling",
+    "Interceptor": "Interceptor",
+    "InfestorTerran": "Infested Terran",
+}
+MOVING = {name + "FLYING" for name in FLYERS} | {"SPORECRAWLERUPROOTED", "SPINECRAWLERUPROOTED"}
+EVEN_FOOTPRINT = (
+    EVEN | ADDONS | {"TECHLAB", "REACTOR", "SUPPLYDEPOTLOWERED", "GREATERSPIRE", "AUTOTURRET"}
+)
+
 
 def map_kind(raw, kind):
-    """Use the tracker's unit identity without adding temporary workers to production."""
-    if raw.endswith("Flying"):
+    """Resolve the tracker form without inventing a site for a building in transit."""
+    if raw.upper() in MOVING:
         return None
-    if kind in FACILITY_ORDER:
-        return kind, "base" if FAMILY.get(kind, kind) in BASES else "structure"
+    name = STRUCTURES.get(raw.removeprefix("Rich").removesuffix("Rich"))
+    if name:
+        return name, "base" if FAMILY.get(name, name) in BASES else "structure"
     if kind in UNIT_ORDER:
         return kind, "army"
-    if raw == "MULE":
-        return raw, "army"
+    if raw.startswith("Changeling"):
+        return "Changeling", "army"
+    if raw in SUMMONS:
+        return SUMMONS[raw], "army"
     return None
 
 
@@ -39,6 +94,19 @@ class Mark:
         return self.frame <= frame and (self.until is None or frame < self.until)
 
 
+@dataclass(slots=True)
+class Relocation:
+    """A confirmed return to the ground, pending a location from the recording."""
+
+    tag: int
+    owner: int
+    name: str
+    role: str
+    lifted: int
+    frame: int
+    until: int | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class Scene:
     structures: tuple[Mark, ...]
@@ -52,6 +120,7 @@ class Battlefield:
     sightings: tuple[Mark, ...]
     losses: tuple[Loss, ...]
     births: tuple[Mark, ...] = ()
+    relocations: tuple[Relocation, ...] = ()
     contacts: tuple[Mark, ...] = ()
 
     def battles(self, end):
@@ -59,7 +128,7 @@ class Battlefield:
 
     @property
     def bounds(self):
-        """Fit the entire recording, when terrain is missing."""
+        """Fit the entire recording, including recovered landings, when terrain is missing."""
         events = self.structures + self.sightings + self.births + self.losses
         if not events:
             return None
@@ -93,6 +162,9 @@ class FieldRecorder:
         self.current = {}
         self.kinds = {}
         self.pending = {}
+        self.moving = {}
+        self.unlocated = {}
+        self.relocations = []
         self.structures = []
         self.sightings = []
         self.births = []
@@ -100,6 +172,8 @@ class FieldRecorder:
         self.contacts = []
 
     def forget(self, tag, frame):
+        if gap := self.unlocated.pop(tag, None):
+            gap.until = frame
         old = self.current.pop(tag, None)
         if old is not None:
             old.until = frame
@@ -148,6 +222,11 @@ class FieldRecorder:
         if event.name in ("UnitBornEvent", "UnitInitEvent"):
             self.by_index[index] = tag
             where = point(getattr(event, "location", None))
+            if where and tag in self.kinds and self.kinds[tag][1] != "army":
+                # Tracker foundations use integer cells. Odd footprints sit on half tiles.
+                raw = event.unit_type_name.upper()
+                if raw not in EVEN_FOOTPRINT and all(type(v) is int for v in where):
+                    where = (where[0] + 0.5, where[1] + 0.5)
             self.observe(event.frame, tag, unit, where, birth=True)
         elif event.name == "UnitDiedEvent":
             if self.by_index.get(index) == tag:
@@ -155,6 +234,7 @@ class FieldRecorder:
             self.forget(tag, event.frame)
             self.kinds.pop(tag, None)
             self.pending.pop(tag, None)
+            self.moving.pop(tag, None)
         elif event.name in ("UnitDoneEvent", "UnitTypeChangeEvent", "UnitOwnerChangeEvent"):
             if event.name == "UnitDoneEvent" and (where := self.pending.pop(tag, None)):
                 self.observe(event.frame, tag, unit, where, birth=True)
@@ -163,10 +243,20 @@ class FieldRecorder:
             if old and old.role == "army" and self.kinds.get(tag) == (old.name, old.role):
                 return  # A mode change doesn't refresh the time of a sighting.
             old = self.forget(tag, event.frame)
-            # A type change alone cannot locate a landing.
+            # A type change alone cannot locate a landing or a re-rooted crawler.
             where = point(getattr(event, "location", None))
             if not where and old and old.role != "army":
                 where = (old.x, old.y)
+            if event.name == "UnitTypeChangeEvent":
+                raw = event.unit_type_name.upper()
+                if raw in MOVING:
+                    self.moving[tag] = event.frame
+                elif tag in self.moving and tag in self.kinds:
+                    lifted = self.moving.pop(tag)
+                    if not where:
+                        gap = Relocation(tag, unit.owner, *self.kinds[tag], lifted, event.frame)
+                        self.relocations.append(gap)
+                        self.unlocated[tag] = gap
             self.observe(event.frame, tag, unit, where)
 
     def loss(self, event, unit, killer):
@@ -180,5 +270,6 @@ class FieldRecorder:
             tuple(self.sightings),
             tuple(self.losses),
             tuple(self.births),
+            tuple(self.relocations),
             tuple(self.contacts),
         )

@@ -15,6 +15,7 @@ from ..planning.recordings import RECORDINGS
 from ..planning.reference import GAME5_HASH
 from ..planning.spec import CC, HORIZON, LOOPS
 from ..replay_timeline import DRONE_BUILDS
+from ..widgets import art_scale
 from .opening_axis import clock, paint_icon, time_text
 from .openings import label_for
 
@@ -191,7 +192,7 @@ class Roster(ScrollCanvas):
                 x = i * self.slot - self.horizontalScrollBar().value()
                 area = QRect(x, 0, self.slot, self.viewport().height())
                 p.fillRect(x, 6, 1, max(0, area.height() - 12), RULE)
-                rect = _square(area, min(64, area.width() - 3, area.height() - 2))
+                rect = _square(area, min(area.width() - 3, area.height() - 2))
                 paint_icon(p, self.art, rect, name, count, lost)
                 tip = f"{name}  ·  {count}"
                 if lost:
@@ -273,13 +274,14 @@ class OpeningHistory(ScrollCanvas):
             self.horizontalScrollBar().setRange(0, 0)
             return
         w, h = self.viewport().width(), self.viewport().height()
-        self.columns = 1 if self.expanded else max(1, min(self.bases, w // 210))
+        scale = self.scale = max(1, min(art_scale(self), w / 980))
+        self.columns = 1 if self.expanded else max(1, min(self.bases, w // round(210 * scale)))
         self.base_lines = (self.bases + self.columns - 1) // self.columns
         lines = self.base_lines + len(self.rows) - self.bases
-        self.line = min(82, max(43, h // lines))
+        self.line = min(round(82 * scale), max(43, h // lines))
         # Keep the building number visible when the horizontal scrollbar appears.
         label = self.fontMetrics().horizontalAdvance("Barracks #1") + 59
-        self.lead = min(192, w // 2, max(label, round(w * 0.30)))
+        self.lead = min(round(192 * scale), w // 2, max(label, round(w * 0.30)))
         self.tail = (
             min(140, self.fontMetrics().horizontalAdvance("100 completed") + 12) if w >= 625 else 0
         )
@@ -357,13 +359,13 @@ class OpeningHistory(ScrollCanvas):
                 p.drawRoundedRect(self.hot.adjusted(1, 1, -1, -1), 5, 5)
 
     def building(self, p, area, row):
-        rect = _square(area, min(54, area.height() - 5, area.width() - 2))
+        rect = _square(area, min(round(60 * self.scale), area.height() - 5, area.width() - 2))
         paint_icon(p, self.art, rect, row.kind)
         if row.producer:
             for start, module, ready in reversed(row.producer.attachments):
                 if start <= self.frame:
                     if module:
-                        size = min(rect.width() // 2, 27)
+                        size = rect.width() // 2
                         paint_icon(
                             p,
                             self.art,
@@ -379,20 +381,26 @@ class OpeningHistory(ScrollCanvas):
         if area.x():
             p.fillRect(area.x(), area.y() + 4, 1, self.line - 8, RULE)
         _text(p, area.adjusted(9, 0, 0, 0), "›", "#6ae3ce")
-        self.building(p, QRect(area.x() + 25, area.y(), 54, self.line), row)
-        x = area.x() + min(200, area.width() - 54)
-        _text(p, QRect(area.x() + 94, area.y(), x - area.x() - 94, self.line), row.title, "#e5eef7")
-        icon = _square(QRect(x, area.y(), 52, self.line), min(52, self.line - 4))
+        size = round(54 * self.scale)
+        self.building(p, QRect(area.x() + 25, area.y(), size, self.line), row)
+        x = area.x() + min(round(200 * self.scale), area.width() - size)
+        name = area.x() + size + 40
+        _text(p, QRect(name, area.y(), x - name, self.line), row.title, "#e5eef7")
+        icon = _square(QRect(x, area.y(), size, self.line), min(size - 2, self.line - 4))
         paint_icon(p, self.art, icon, "SCV", count)
-        if area.right() - x > 141:
-            _text(p, QRect(x + 61, area.y(), area.right() - x - 64, self.line), "SCVs trained")
+        if area.right() - x > size + 87:
+            _text(
+                p,
+                QRect(x + size + 7, area.y(), area.right() - x - size - 10, self.line),
+                "SCVs trained",
+            )
         tip = f"{row.title}  ·  {count} SCVs trained\nExpand to see each completion"
         self.hits.append((area, tip, None))
 
     def sequence(self, p, area, row, count):
         y = area.y()
         left = QRect(0, y, self.lead, self.line)
-        side = min(self.lead - 12, 57 if self.tail else 42)
+        side = min(self.lead - 12, round(63 * self.scale) if self.tail else 42)
         note = self.building(p, QRect(2, y, side, self.line), row)
         p.fillRect(self.lead, y, 1, self.line, RULE)
         text = f"{count} completed"
@@ -424,7 +432,9 @@ class OpeningHistory(ScrollCanvas):
         elif not count:
             _text(p, sequence.adjusted(5, 0, 0, 0), note or "No units completed")
         else:
-            slot = max(self.min_slot, min(self.line - 6, 54, self.room // count))
+            slot = max(
+                self.min_slot, min(self.line - 6, round(62 * self.scale), self.room // count)
+            )
             offset = min(self.horizontalScrollBar().value(), max(0, count * slot - self.room))
             p.save()
             p.setClipRect(sequence)

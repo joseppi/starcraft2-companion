@@ -2,11 +2,12 @@
 
 import json
 from collections import defaultdict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from ..replay_store import PAGE_SIZE, patch_key
 from ..vods import card_links
 from .benchmarks import benchmark, short_title
+from .index import refresh_saved
 from .openings import RACES, Card, matches_players, search_terms, versus
 
 
@@ -15,6 +16,7 @@ class Ticket:
     sides: tuple[Card, ...]
     text: str
     links: tuple = ()
+    step_terms: str = field(default="", repr=False)
 
     @property
     def card(self):
@@ -33,14 +35,17 @@ class Ticket:
         def side(c):
             point = benchmark(c, replay=self.replay)
             counts = ", ".join(f"{n} {name}" for name, n in point.counts)
-            return f"{c.player} · {c.race} · {short_title(c)}\n{point.caption}   {counts}"
+            heading = f"{c.player} · {c.race} · {short_title(c)}"
+            if c.engagement:
+                return f"{heading}\n{point.hint}"
+            return f"{heading}\n{point.caption}   {counts}"
 
         return "\n".join((self.card.map_name, *(side(c) for c in self.sides)))
 
 
 def ticket(sides, links, search=""):
     text = " ".join((search, *(c.search for c in sides), *(short_title(c) for c in sides)))
-    return Ticket(tuple(sides), text.casefold(), links)
+    return Ticket(tuple(sides), text.casefold(), links, search)
 
 
 @dataclass
@@ -50,6 +55,8 @@ class Filters:
     race: str = ""
     opponent: str = ""
     strategy: str = ""
+    opener: str = ""
+    include_defenses: bool = False
     event: str = ""
     videos: bool = False
     favorites: bool = False
@@ -77,6 +84,9 @@ class Filters:
                 return cls()
             if not (0 <= settings.offset <= 2**31 - 1 and 0 <= settings.scroll <= 2**31 - 1):
                 return cls()
+            if settings.strategy == "Defense":
+                settings.include_defenses = True
+                settings.strategy = ""
             return settings
         except (ValueError, TypeError):
             return cls()
@@ -94,23 +104,32 @@ class Results:
 class Deck:
     replays: list[Ticket]
     openings: list[Ticket]
+    # Search visibility is view state. Deck equality compares ticket contents.
+    saved: bool = field(default=False, compare=False, repr=False)
 
     @classmethod
-    def read(cls, store, archive, custom, *, saved):
+    def read(cls, store, archive, custom, *, saved, history=False, include_interrupted=False):
         def links(card):
             return card_links(card.origin, custom.get(card.origin))
 
         if saved:
-            games = [ticket(pair, links(pair[0])) for pair in archive.cards()]
+            if history:
+                return cls([ticket(pair, ()) for pair in archive.cards()], [], saved=True)
+            archived = archive.cards()
+            if store and hasattr(store, "pending_saved"):
+                refresh_saved(store, archived)
+            games = [ticket(pair, links(pair[0])) for pair in archived]
             sides = (
                 [ticket((c,), links(c)) for race in RACES for c in store.library(race)]
                 if store
                 else []
             )
-            return cls(games, sides)
+            return cls(games, sides, saved=True)
         grouped = defaultdict(list)
         for card, text in store.summaries():
-            grouped[card.origin].append((card, text))
+            # The live card supplies the strategy, names and units. Only step
+            # terms from the index should survive a change in evidence.
+            grouped[card.origin].append((card, text.removeprefix(card.search).strip()))
         games, sides = [], []
         for pair in grouped.values():
             if len(pair) != 2:
@@ -120,11 +139,73 @@ class Deck:
                 continue
             providers = links(a)
             games.append(ticket((a, b), providers, first + " " + second))
-            sides.extend((ticket((a,), providers, first), ticket((b,), providers, second)))
+            for card, text in pair:
+                if card.frames != 0 and (include_interrupted or not card.replay_only):
+                    sides.append(ticket((card,), providers, text))
         return cls(games, sides)
 
     def items(self, replays):
         return self.replays if replays else self.openings
+
+    def apply_orders(self, cards):
+        """Upgrade existing Discover rows in place while their sources are reindexed."""
+        incoming = {c.id: c for c in cards if c.engagement}
+        changed = {}
+        if not incoming:
+            return changed
+
+        def upgrade(c):
+            candidate = incoming.get(c.id)
+            if (
+                not candidate
+                or (c.team, c.matchup) != (candidate.team, candidate.matchup)
+                or c.frames not in (None, candidate.frames)
+            ):
+                return c
+            if c.engagement:
+                old, new = c.engagement, candidate.engagement
+                before, after = old.investment, new.investment
+                if not after:
+                    return c
+                if old.order != new.order:
+                    # Only a final fight can supersede an earlier raid on a
+                    # live ticket. Never exchange two established orders.
+                    if not (
+                        old.role == "Harass"
+                        and new.final_fight
+                        and old.order.frame < new.first
+                        and old.order.total < new.order.total
+                    ):
+                        return c
+                elif before and not (
+                    (after.home_fight and not before.home_fight)
+                    or (after.drone_pause and not before.drone_pause)
+                    or (after.terran and not before.terran)
+                    # A new reader can resolve more upgrade names for
+                    # the same tracker completions and the same order.
+                    or (
+                        after.upgrades != before.upgrades
+                        and [f for _, f in after.upgrades] == [f for _, f in before.upgrades]
+                    )
+                    or (new.opener and new.opener.second and not (old.opener and old.opener.second))
+                ):
+                    return c
+            return c.model_copy(
+                update={"frames": candidate.frames, "engagement": candidate.engagement}
+            )
+
+        origins = {c.origin for c in incoming.values()}
+        for rows in (self.replays, self.openings):
+            for i, item in enumerate(rows):
+                if item.card.origin not in origins:
+                    continue
+                sides = tuple(upgrade(c) for c in item.sides)
+                if sides == item.sides:
+                    continue
+                rows[i] = changed[item.key] = ticket(sides, item.links, item.step_terms)
+        if any(not t.replay and t.card.replay_only for t in changed.values()):
+            self.openings[:] = [t for t in self.openings if not t.card.replay_only]
+        return changed
 
     def search(self, filters, *, replays, focus=""):
         rows = self.items(replays)
@@ -142,7 +223,9 @@ class Deck:
             elif (
                 (f.race and c.race != f.race)
                 or (f.opponent and c.matchup[2] != f.opponent[0])
-                or (f.strategy and c.tag != f.strategy)
+                or (c.defending and not self.saved and not f.include_defenses)
+                or (f.strategy and f.strategy != c.badge)
+                or (f.opener and f.opener != c.opener)
                 or (f.favorites and not c.favorite)
             ):
                 return False
@@ -158,7 +241,7 @@ class Deck:
             "Map": lambda t: t.card.map_name.casefold(),
             "Player": lambda t: t.card.player.casefold(),
             "Patch": lambda t: patch_key(t.card.version) or "",
-            "Strategy": lambda t: t.card.tag,
+            "Strategy": lambda t: t.card.badge,
         }
         matches = sorted(filter(keep, rows), key=keys[f.sort], reverse=f.descending)
         offset = min(max(f.offset, 0), max(0, (len(matches) - 1) // PAGE_SIZE * PAGE_SIZE))

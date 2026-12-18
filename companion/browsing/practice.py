@@ -6,7 +6,7 @@ from .openings import reviewed_side
 
 
 def candidates(service, card):
-    if card.race != "Terran":
+    if not card.practice_available:
         return []
     exact, reviewed = [], []
     with service.lock:
@@ -21,7 +21,7 @@ def candidates(service, card):
 
 
 def practice_build(store, archive, card):
-    if card.race != "Terran":
+    if not card.practice_available:
         raise ValueError("This opening is available for study.")
     raw = archive.original(card.origin) or original(store, card.origin)
     game = decode_replay(raw)

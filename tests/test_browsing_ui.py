@@ -359,6 +359,8 @@ def test_real_terran_replay_reference_takes_priority_over_seed_when_available(ap
         w.show_discover()
         click_race(d.sidebar, "Zerg")
         d.search.setText("WCS ByuN Dark")
+        assert dark.card.defending and d.current is None
+        d.browse.defenses.click()
         assert d.current.id == dark.card.id and w.browsing.existing(d.current) is None
         d.add.click()
         assert w.browsing.reference == dark.card.id and not w.detail.isVisible()

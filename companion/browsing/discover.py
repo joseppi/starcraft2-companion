@@ -10,9 +10,12 @@ from .. import discovery
 from ..map_depot import MapCard
 from ..model import stamp
 from ..opponents.tracker import FPS
+from ..planning.catalog import TAGS
 from ..replay_store import SORTS as PRACTICE_SORTS
 from ..vods import DEFAULTS, card_links
-from ..widgets import button, row
+from ..widgets import Toggle, button, row
+from .benchmarks import benchmark, short_title
+from .engagements.presentation import PRACTICE_FILTERS
 from .index import folders, project_root, scan
 from .library import ERRORS, badge, matchups, metadata, race_picker, subtitle, summary
 from .openings import LOCAL, LOCAL_EVENTS, tournament
@@ -52,6 +55,9 @@ class RaceDiscovery(QObject):
         panel.addWidget(self.preview, 1)
         self.caption = heading.itemAt(0).widget()
         sidebar.insertWidget(1, race_picker(self.browser))
+        self.defenses = Toggle("Include defenses")
+        self.defenses.toggled.connect(page.filter_changed)
+        sidebar.insertWidget(sidebar.indexOf(page.list), self.defenses)
         self.scope = button("Practice catalog", self.toggle, "flat")
         self.rescan = button("Rescan", self.index, "flat", "Check local replay files again")
         self.video = button("VOD", tip=page.with_vod.toolTip())
@@ -105,6 +111,7 @@ class RaceDiscovery(QObject):
         )
         self.rescan.setVisible(local)
         self.video.setVisible(local)
+        self.defenses.setVisible(local)
         p.with_vod.setVisible(not local)
         self.caption.setText("LOCAL REPLAYS" if local else "PRACTICE CATALOG")
         p.clean.setVisible(not local)
@@ -131,6 +138,7 @@ class RaceDiscovery(QObject):
                 p.search,
                 p.matchup,
                 p.strategy,
+                self.defenses,
                 p.sort,
                 p.event_picker,
                 p.with_vod,
@@ -141,7 +149,9 @@ class RaceDiscovery(QObject):
             p.matchup.clear()
             p.matchup.addItems(["Any matchup", *matchups(self.browser.race)])
             p.matchup.setCurrentText(prefs.value(key + "match", "", type=str))
-            p.strategy.setCurrentIndex(0)
+            p.strategy.clear()
+            p.strategy.addItems(["Any strategy", *(PRACTICE_FILTERS if local else TAGS)])
+            self.defenses.setChecked(local and prefs.value(key + "defenses", False, type=bool))
             p.strategy.setCurrentText(prefs.value(key + "tag", "", type=str))
             p.search.setText(prefs.value(key + "query", "", type=str))
             p.with_vod.setChecked(prefs.value(key + "vod", False, type=bool))
@@ -173,6 +183,7 @@ class RaceDiscovery(QObject):
             ("query", p.search.text()),
             ("match", p.matchup.currentText()),
             ("tag", p.strategy.currentText()),
+            ("defenses", self.defenses.isChecked()),
             ("event", p.event_picker.currentData() or ""),
             ("vod", p.with_vod.isChecked()),
             ("clean", p.clean.isChecked()),
@@ -356,6 +367,7 @@ class RaceDiscovery(QObject):
                     vod_origins=linked,
                     focus=focus,
                     counts_only=counts_only,
+                    include_defenses=self.defenses.isChecked(),
                 )
                 if self.store
                 else Page([], 0, 0)
@@ -369,19 +381,21 @@ class RaceDiscovery(QObject):
     def add_card(self, item):
         p = self.page
         tip = summary(item)
+        point = benchmark(item)
         links = card_links(item.origin, p.custom_vods.get(item.origin))
         p.list.add_opening(
             self.browser.art,
             item.name,
             subtitle(item, patch=p.sort.currentText() == "Patch"),
-            f"{item.matchup}  ·  {item.played[:10]}",
-            item.tag,
-            item.army,
+            point.footer(item.matchup),
+            item.badge,
+            point.counts,
             key=item.id,
             links=links,
             # OpeningList's text-only hover avoids a map depot request.
             map_card=MapCard("", "", item.creator, tip),
             note=tip,
+            replay_card=item,
         )
 
     def empty_message(self, total):
@@ -415,13 +429,17 @@ class RaceDiscovery(QObject):
             return
         p.current = item
         p.current_id = item.id
-        p.title.setText(item.name)
+        p.title.setText(short_title(item) if item.engagement else item.name)
         badge(p.tag, item)
         first, second = metadata(item)
         p.source.setText(second)
         p.summary.setText(first)
         tag = (
-            "Reviewed strategy"
+            "Recorded order"
+            if item.engagement
+            else "Strategy unclear"
+            if item.frames is not None
+            else "Reviewed strategy"
             if item.reviewed
             else "Estimated strategy"
             if item.tag

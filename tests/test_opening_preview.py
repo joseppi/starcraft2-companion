@@ -10,10 +10,11 @@ from itertools import combinations
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtTest import QTest
 
 from companion.browsing import installed_icons
+from companion.browsing.comparison import placements
 from companion.browsing.extract import extract
 from companion.browsing.icons import BrowseArt
 from companion.browsing.installed_icons import PINS
@@ -23,13 +24,16 @@ from companion.browsing.openings import FOCUS, Card, Recording, Step
 from companion.browsing.preview import ReplayPreview
 from companion.imports import decode_replay
 from companion.model import Producer
+from companion.opponents.moves import selected_at, selected_commands
 from companion.planning.reference import GAME5_HASH
 from companion.replay_timeline import (
     FACILITY_ORDER,
     UNIT_ORDER,
     Count,
+    Marker,
     PlayerTimeline,
     Snapshot,
+    Start,
     build_timelines,
 )
 from companion.timeline import Pack
@@ -69,6 +73,46 @@ def view(app, tmp_path):
     preview.close()
     preview.deleteLater()
     app.processEvents()
+
+
+def test_large_viewports_add_lanes_without_changing_steps_or_scrub_position(app, view):
+    steps = (
+        Step(frame=300, name="Overlord", action="Overlord", ready=700),
+        Step(frame=1200, name="Hatchery", action="Build", ready=2800),
+        Step(frame=2200, name="Spawning Pool", action="Build", ready=3100),
+        Step(frame=3200, name="Queen", action="Unit", ready=4000),
+        Step(frame=3400, name="Zergling", action="Unit", count=2),
+    )
+    view.load(opening(*steps), BrowseArt(Pack(""), "Zerg"))
+    view.track.setValue(4100)
+    sizes = []
+    for width, height, rows in ((1440, 900, 3), (2560, 1440, 4), (3840, 2160, 5), (1020, 742, 3)):
+        view.resize(width, height)
+        app.processEvents()
+        track = view.track
+        assert track.lanes == rows and track.value() == 4100
+        assert {g.name for _, g in track.hits} == {"Overlord", "Hatchery", "Queen", "Spawning Pool"}
+        assert all(track.rect().contains(r) for r, _ in track.hits)
+        assert all(not a.intersects(b) for (a, _), (b, _) in combinations(track.hits, 2))
+        sizes.append((track.hits[0][0].width(), view.stock.height(), view.order.iconSize().width()))
+    for original, qhd, uhd, compact in zip(*sizes, strict=True):
+        assert compact <= original < qhd < uhd
+
+
+def test_clustered_replay_buildings_keep_all_totals_and_exact_event_references():
+    markers = tuple(
+        Marker("Barracks", total, (Start(at, at + 1040),))
+        for at, total in ((600, 2), (780, 5), (960, 8), (9000, 9))
+    )
+    for width, height in ((630, 43), (1850, 190), (2810, 340)):
+        bounds = QRect(50, 23, width, height)
+        layout = list(placements(markers, bounds, lambda at, w=width: 50 + at * w // 30000))
+        assert Counter(marker for _, marker in layout) == Counter(markers)
+        assert all(bounds.contains(r) for r, _ in layout)
+        assert all(not a.intersects(b) for (a, _), (b, _) in combinations(layout, 2))
+        if width > 1000:
+            assert len({rect.y() for rect, _ in layout}) >= 2
+            assert min(rect.width() for rect, _ in layout) >= 70
 
 
 def test_research_prefers_local_art_without_overriding_custom_art(app):
@@ -349,9 +393,23 @@ def test_game5_command_pairs_and_both_opening_views(app, view):
     pack = Pack("")
     view.load(byun, BrowseArt(pack, "Terran"), first)
     app.processEvents()
+    assert view.track.value() == 8383
+    assert view.goal.counts == (("Marine", 28), ("Medivac", 2))
+    drop = byun.card.engagement.opener
+    assert drop.role == "Drop" and drop.order.frame == 6525
+    assert drop.order.counts == (("Marine", 16), ("Medivac", 2))
+    assert drop.order.ready == 6127
+    view.track.setValue(drop.order.ready)
     assert view.track.value() == 6127 and view.history.counts == [18, 4, 13, 4, 0, 2]
     assert len(view.track.hits) == 33
     assert all(rect.width() >= 48 for rect, _ in view.track.hits)
+    stim = next(rect for rect, group in view.track.hits if group.name == "Stimpack")
+    QTest.mouseMove(view.track, stim.center())
+    assert "Ordered 2:57.86" in view.track.toolTip()
+    assert "Upgrade ready 4:59.29" in view.track.toolTip()
+    QTest.mouseClick(view.track, Qt.LeftButton, pos=stim.center())
+    assert view.track.value() == 6704
+    view.track.setValue(drop.order.ready)
     view.expand.click()
     app.processEvents()
     assert view.history.expanded
@@ -366,7 +424,20 @@ def test_game5_command_pairs_and_both_opening_views(app, view):
 
     view.load(dark, BrowseArt(pack, "Zerg"), second)
     app.processEvents()
-    assert view.track.value() == 6726 and view.history.counts == [39, 5, 18, 7, 0]
+    groups = {
+        e.frame: selected_at(units, 2, e.frame)
+        for e, units in selected_commands(game, 2, 6726)
+        if e.frame in (6725, 6726) and units
+    }
+    assert groups[6725]["QUEEN"] == 5
+    assert groups[6726]["ZERGLING"] == 18 and groups[6726]["EGG"] == 4
+    assert view.track.value() == 8615
+    assert view.goal.counts == (("Zergling", 42), ("Baneling", 2))
+    # Inspect the earlier practice moment independently of the observed defense.
+    view.track.setValue(6657)
+    app.processEvents()
+    assert view.track.value() == 6657 and view.history.counts == [39, 5, 18, 7, 0]
+    assert next(u.count for u in second.at(6656).units if u.kind == "Zergling") == 16
     assert not view.history.expanded and not view.expand.isVisible()
     assert "8 used for buildings" in next(
         hit[1] for hit in view.history.hits if "starting" in hit[1]

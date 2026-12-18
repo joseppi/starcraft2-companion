@@ -17,9 +17,10 @@ from PySide6.QtWidgets import (
 
 from ..planning.reference import GAME5_DROP, GAME5_HASH
 from ..sidebar import OpeningTitle, PreviewSplit
-from ..widgets import box, button, label, row
+from ..widgets import art_scale, box, button, label, row
 from .benchmarks import benchmark
-from .opening_axis import Track, clock, opening_steps, time_text
+from .engagements.presentation import clock as order_clock
+from .opening_axis import Track, clock, opening_steps, time_text, upgrade_timing
 from .opening_history import OpeningHistory, Roster
 
 LANES = (("Build", "#82c3ff"), ("Tech", "#d8adff"), ("Units", "#6ce0c7"))
@@ -49,6 +50,20 @@ def timing(step):
 
 def context(recording):
     card = recording.card
+    if e := card.engagement:
+        items = []
+        if early := e.opener:
+            first = order_clock(early.order.frame)
+            if early.second:
+                items.append(f"Drops {first} and {order_clock(early.second.order.frame)}")
+            else:
+                items.append(f"Opener {first}")
+        if e.first != e.order.frame:
+            items.append(f"First order {order_clock(e.first)}")
+        items.append(f"Ready {order_clock(e.order.ready)}")
+        if e.first_loss:
+            items.append(f"First loss {order_clock(e.first_loss)}")
+        return "  ·  ".join(items)
     if card.origin == GAME5_HASH and card.pid == 1:
         return (
             f"Depart  {time_text(GAME5_DROP.depart)}   ·   Unload  {time_text(GAME5_DROP.unload)}"
@@ -119,8 +134,9 @@ class ProductionTable(Table):
 
 
 class ReplayPreview(QWidget):
-    def __init__(self, folder, view):
+    def __init__(self, folder, view, *, later_order=None):
         super().__init__()
+        self.later_order = later_order
         self.recording = None
         self.timeline = None
         self.art = None
@@ -162,7 +178,7 @@ class ReplayPreview(QWidget):
         self.axis_title.setMinimumWidth(1)
         self.cursor.setStyleSheet("color:#84eed8;")
         self.context = OpeningTitle("hint")
-        self.target = button("", lambda: self.track.setValue(self.goal.frame))
+        self.target = button("", self.jump)
         self.target.setMinimumWidth(65)
         self.target.setEnabled(False)
         head = row(self.axis_title, self.cursor, self.position, self.context, self.target)
@@ -172,7 +188,7 @@ class ReplayPreview(QWidget):
         inside = box(top, pad=9, gap=5)
         inside.addLayout(head)
         inside.addWidget(self.track, 1)
-        top.setMaximumHeight(254)
+        self.axis_panel = top
 
         self.stack = QStackedWidget()
         self.tabs = QFrame()
@@ -255,12 +271,20 @@ class ReplayPreview(QWidget):
         self.production.cellClicked.connect(self.choose_unit)
         self.production.cellActivated.connect(self.choose_unit)
 
+    def jump(self):
+        if self.goal.frame <= self.track.maximum():
+            self.track.setValue(self.goal.frame)
+        elif self.later_order:
+            self.later_order(self.goal.frame)
+
     def load(self, recording, art, timeline=None):
         card = recording.card
         same = (
             self.recording
             and self.recording.card.id == card.id
             and self.recording.card.end == card.end
+            and self.recording.card.engagement == card.engagement
+            and self.recording.card.estimate == card.estimate
             and self.recording.steps == recording.steps
         )
         if timeline and (timeline.id != card.id or timeline.end < card.end):
@@ -273,11 +297,12 @@ class ReplayPreview(QWidget):
         position = self.order.verticalScrollBar().value() if same else 0
         self.art, self.timeline = art, timeline
         self.goal = benchmark(recording)
-        self.target.setEnabled(bool(card.end))
+        self.late = self.goal.frame > card.end
+        self.target.setEnabled(bool(card.end and (not self.late or self.later_order)))
         self.cursor.setMinimumWidth(self.cursor.fontMetrics().horizontalAdvance("0:00.00"))
         self.position.setText("/ " + clock(card.end))
-        self.context.setText(context(recording))
-        self.context.setToolTip(self.context.text())
+        self.full_context = context(recording)
+        self.context.setToolTip(self.full_context)
         self.context.setStyleSheet("color:#ffa99e;" if card.race == "Zerg" else "color:#89cbff;")
         self.target.setStyleSheet(
             "padding:4px 9px; color:#ffc0ba; background:#422630; border-color:#823945;"
@@ -310,13 +335,14 @@ class ReplayPreview(QWidget):
             self.track.setRange(0, card.end)
             self.track.setEnabled(bool(card.end))
             if not same:
-                self.track.setValue(self.goal.frame)
+                self.track.setValue(min(card.end, self.goal.frame))
             self.track.load(
                 self.events,
                 art,
                 self.goal.frame,
                 timeline.losses if timeline else (),
                 reviewed_orders=(card.origin, card.pid) == (GAME5_HASH, 2),
+                research=card.research,
             )
         self.fill(scroll=bool(same))
         self.order.verticalScrollBar().setValue(position)
@@ -337,7 +363,9 @@ class ReplayPreview(QWidget):
             table.setRowCount(len(self.steps))
             for i, s in enumerate(self.steps):
                 detail = f"{time_text(s.frame)}  {description(s)}"
-                if s.ready:
+                if s.action == "Upgrade" and not s.ready:
+                    detail = f"{description(s)}\n{upgrade_timing(s.name, s.frame, self.recording.card.research)}"
+                elif s.ready:
                     detail += f"\n{'Lands' if s.action == 'Relocate' else 'Ready'} at {time_text(s.ready)}"
                 else:
                     detail += (
@@ -434,17 +462,30 @@ class ReplayPreview(QWidget):
 
     def fit(self):
         compact = self.width() < 660
+        # Leave most of the opening for production, including when a tall
+        # screen has room for a fourth or fifth timeline lane.
+        scale = max(1, min(art_scale(self), self.height() / 760, self.width() / 980))
+        self.axis_panel.setMaximumHeight(round(254 + 350 * (scale - 1)))
+        for table in (self.order, self.production):
+            icon = round(29 * scale)
+            table.setIconSize(QSize(icon, icon))
+            table.verticalHeader().setDefaultSectionSize(round(38 * scale))
         self.axis_title.setText("Timeline" if compact else "Opening timeline")
         self.axis_title.setVisible(self.width() >= 405)
         self.position.setVisible(self.width() >= 475)
         tab_size = max(self.production_tab.sizeHint().width(), self.order_tab.sizeHint().width())
-        self.tabs.setMaximumWidth(min(303, max(tab_size * 2 + 20, 188, round(self.width() * 0.34))))
-        height = 62 if self.height() < 560 else 72
+        self.tabs.setMaximumWidth(
+            min(round(303 * scale), max(tab_size * 2 + 20, 188, round(self.width() * 0.34)))
+        )
+        for tab in (self.production_tab, self.order_tab):
+            tab.setMaximumHeight(round(44 * scale))
+        height = 62 if self.height() < 560 else round(72 * scale)
         self.stock.setFixedHeight(height)
         self.tabs.setFixedHeight(height)
         if self.recording:
-            self.target.setText(self.goal.caption)
-            full = goal_text(self.goal)
+            suffix = " in replay  ›" if self.late and self.later_order else ""
+            self.target.setText(self.goal.caption + suffix)
+            full = goal_text(self.goal) + suffix
             available = (
                 self.width()
                 - 70
@@ -456,11 +497,20 @@ class ReplayPreview(QWidget):
             )
             if self.target.fontMetrics().horizontalAdvance(full) + 35 < available:
                 self.target.setText(full)
-            self.target.setToolTip(f"{full}\n{self.goal.hint}\nClick to jump to this time.")
-            self.context.setVisible(
-                self.context.fontMetrics().horizontalAdvance(self.context.text())
-                < available - self.target.sizeHint().width()
-            )
+            action = "Click to jump to this time."
+            if self.late:
+                action = "This order is beyond the opening timeline."
+                if self.later_order:
+                    action += " Click to view it in the full replay."
+            self.target.setToolTip(f"{full}\n{self.goal.hint}\n{action}")
+            # Fit whole observations in the space beside the army order.
+            # Keep both times of a split drop together at every width.
+            room = available - self.target.sizeHint().width()
+            caption = self.full_context
+            while caption and self.context.fontMetrics().horizontalAdvance(caption) >= room:
+                caption = caption.rpartition("  ·  ")[0]
+            self.context.setText(caption)
+            self.context.setVisible(bool(caption))
             self.history_caption()
             note = "≈ Sampled supply    ·    Done marks a recorded completion."
             if not self.recording.steps:

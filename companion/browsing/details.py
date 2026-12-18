@@ -1,15 +1,30 @@
 """One selected match or one player's recording. Never change the practice selection."""
 
 from dataclasses import dataclass
+from pathlib import Path
 
-from PySide6.QtWidgets import QFrame, QMenu, QSizePolicy, QStackedWidget, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QMenu,
+    QScrollArea,
+    QSizePolicy,
+    QStackedWidget,
+    QWidget,
+)
 
+from ..opponents.sources import ReplayUnavailable
+from ..opponents.tickets import MapUnavailable
+from ..play.replay_viewer import unsupported
 from ..sidebar import OpeningTitle
 from ..vod_ui import activate_link, video_icon
 from ..widgets import box, button, label, row, set_badge
 from . import match_data
-from .benchmarks import explain, facts, short_title
+from .benchmarks import explain, facts, label_evidence, short_title
 from .comparison import Comparison
+from .engagements.presentation import ROLES, STYLES, exact, sections
 from .preview import ReplayPreview
 from .replay_map import ReplayMap
 
@@ -46,6 +61,40 @@ def resolve(store, archive, ticket, *, saved, match=None):
             return Detail(recording, warning=str(exc))
     rec, track = match.side(c.id)
     return Detail(recording or rec, track, match)
+
+
+class OrderEvidence(QDialog):
+    """Long selections and multiple stages must fit even on a small display."""
+
+    def __init__(self, parent, recording):
+        super().__init__(parent)
+        self.setWindowTitle("Opening evidence")
+        c = recording.card
+        e = c.engagement
+        root = box(self, pad=16)
+        title = label(f"{c.player} vs {c.opponent}  ·  {c.matchup}", "brand", True)
+        role = label()
+        set_badge(role, e.encounter, styles=ROLES)
+        root.addLayout(row(title, None, label("Engagement", "hint"), role))
+        root.addWidget(label(ROLES[e.encounter][2], "hint", True))
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        content = QWidget()
+        body = box(content, gap=5)
+        for heading, lines in (*sections(c), ("Build label", [label_evidence(recording)])):
+            body.addSpacing(6)
+            body.addWidget(label(heading, "good"))
+            text = label("\n".join(lines), wrap=True)
+            text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            body.addWidget(text)
+        body.addStretch()
+        scroll.setWidget(content)
+        root.addWidget(scroll, 1)
+        summary = label(f"{e.order.total} selected at {exact(e.order.frame)}", "head")
+        root.addLayout(row(summary, None, button("Close", self.accept)))
+        screen = parent.screen().availableGeometry()
+        self.resize(min(760, screen.width() - 48), min(710, screen.height() - 84))
 
 
 class Videos(QWidget):
@@ -100,9 +149,13 @@ class Details(QWidget):
         self.command = button("", view.save, "primary")
         self.review = button("Review / Edit", view.review)
         self.back = button("View replay", view.view_replay)
+        self.viewer = view.host.replay_viewer
+        self.watch = button("Watch in SC2", self.watch_replay)
+        self.viewer.changed.connect(self.update_watch)
+        self.viewer.failed.connect(self.watch_failed)
         self.favorite = button("☆", view.favorite, tip="Toggle favorite")
         self.more = button("•••", self.menu, tip="Ticket options and video links")
-        for control in (self.command, self.review, self.back, self.favorite, self.more):
+        for control in (self.command, self.review, self.back, self.watch, self.favorite, self.more):
             control.setStyleSheet("padding:6px 9px;")
         self.switcher = QFrame()
         self.switcher.setStyleSheet("""
@@ -128,6 +181,7 @@ class Details(QWidget):
             self.info,
             self.review,
             self.back,
+            self.watch,
             self.command,
             self.favorite,
             self.more,
@@ -138,11 +192,13 @@ class Details(QWidget):
         self.meta.setStretch(0, 1)
         self.stack = QStackedWidget()
         self.stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.comparison = Comparison()
+        self.comparison = Comparison(view.host.service.folder)
         self.comparison.opening.connect(view.view_opening)
         self.replay_map = ReplayMap(view, self.comparison.axis)
         self.preview = ReplayPreview(
-            view.host.service.folder, "saved" if view.saved else "discover"
+            view.host.service.folder,
+            "saved" if view.saved else "discover",
+            later_order=view.view_order,
         )
         self.stack.addWidget(self.comparison)
         self.stack.addWidget(self.preview)
@@ -152,8 +208,10 @@ class Details(QWidget):
         inside = box(self.notice, pad=6, gap=5, h=True)
         self.warning = OpeningTitle("warn")
         self.locate = button("Locate replay…", view.relink)
+        self.locate_map = button("Locate map…", self.choose_map)
         inside.addWidget(self.warning, 1)
         inside.addWidget(self.locate)
+        inside.addWidget(self.locate_map)
         self.notice.hide()
         root = box(self, gap=7)
         root.addLayout(self.actions)
@@ -161,20 +219,79 @@ class Details(QWidget):
         root.addWidget(self.notice)
         root.addWidget(self.stack, 1)
 
-    def message(self, warning="", *, relink=False):
+    def message(self, warning="", *, relink=False, map_needed=False):
         self.warning.setText(warning)
         self.warning.setToolTip(warning)
         self.locate.setVisible(relink)
+        self.locate_map.setVisible(map_needed)
         self.notice.setVisible(bool(warning))
+
+    def update_watch(self):
+        if not self.item:
+            return
+        card = self.item.card
+        active = self.viewer.current
+        caption = "Watch in SC2"
+        tip = "Watch both players from the start in the offline StarCraft II client."
+        reason = unsupported(card.version) or self.data.warning
+        if active and active.origin == card.origin:
+            caption = "Stop replay" if self.viewer.started_playback else "Cancel launch"
+            tip = "Close the SC2 client opened for this replay."
+            reason = "Closing SC2…" if self.viewer.stop_requested.is_set() else ""
+        elif active:
+            reason = f"SC2 is showing {active.player} vs {active.opponent}. Close it to switch."
+        self.watch.setText(caption)
+        self.watch.setEnabled(not reason)
+        self.watch.setToolTip(reason or tip)
+        self.watch.setAccessibleDescription(reason or tip)
+
+    def watch_replay(self, selected=None):
+        if self.viewer.current:
+            self.viewer.stop()
+            return
+        self.replay_map.pause()
+        self.message()
+        source = self.data.match.source if self.data.match else None
+        self.viewer.begin(self.item.card, self.view.store, self.view.archive, source, selected)
+
+    def watch_failed(self, origin, error):
+        if not self.isVisible() or not self.item or self.item.card.origin != origin:
+            return
+        reason = str(error)[:250] or "SC2 could not open this replay."
+        self.message(
+            reason,
+            map_needed=isinstance(error, MapUnavailable),
+            relink=isinstance(error, ReplayUnavailable),
+        )
+
+    def choose_map(self):
+        item = self.item
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Original map edition", "", "StarCraft II maps (*.SC2Map *.s2ma)"
+        )
+        if path and self.item is item and not self.viewer.current:
+            self.watch_replay(Path(path))
 
     def explain(self):
         from PySide6.QtWidgets import QMessageBox
 
         if self.data:
-            QMessageBox.information(self, "Opening evidence", explain(self.data.recording))
+            recording = self.data.recording
+            if recording.card.engagement:
+                dialog = OrderEvidence(self, recording)
+                dialog.exec()
+                dialog.deleteLater()
+            else:
+                QMessageBox.information(self, "Opening evidence", explain(recording))
 
     def menu(self):
         menu = QMenu(self)
+        if self.item.card.practice_match:
+            remove = menu.addAction("Remove from practice history…")
+            if menu.exec(self.more.mapToGlobal(self.more.rect().bottomLeft())) == remove:
+                self.view.remove()
+            menu.deleteLater()
+            return
         saved = self.view.saved and self.in_library
         rename = menu.addAction("Rename opening…") if saved and not self.item.replay else None
         video = menu.addAction("Edit video link…" if self.item.links else "Add video link…")
@@ -207,8 +324,9 @@ class Details(QWidget):
         self.data, self.item, self.in_library = detail, item, member
         c = detail.recording.card
         saved = self.view.saved and member
-        self.review.setVisible(not item.replay and saved and c.race == "Terran")
+        self.review.setVisible(not item.replay and saved and c.practice_available)
         self.back.setVisible(not item.replay)
+        self.update_watch()
         self.command.setVisible(not saved)
         self.command.setEnabled(True)
         self.command.setText(
@@ -220,10 +338,14 @@ class Details(QWidget):
         self.info.setVisible(not item.replay)
         self.switcher.setVisible(item.replay)
         self.videos.load(item.links)
-        self.subtitle.setText(facts(c))
-        self.subtitle.setToolTip(facts(c) + ("   ·   " + c.version if c.version else ""))
+        subtitle = facts(c)
+        if c.practice_match:
+            subtitle += "   ·   Practice history" if saved else "   ·   Preview • Not saved"
+            self.command.setText("Keep in history")
+        self.subtitle.setText(subtitle)
+        self.subtitle.setToolTip(subtitle + ("   ·   " + c.version if c.version else ""))
         self.message(detail.warning, relink=bool(detail.warning))
-        if self.view.saved and not member:
+        if self.view.saved and not member and not c.practice_match:
             self.message("Preview from Play. Save this replay to keep it in Library.")
         if item.replay:
             match = detail.match
@@ -242,7 +364,7 @@ class Details(QWidget):
         else:
             self.title.setText(f"{c.player} · {short_title(c)} vs {c.opponent}")
             self.badge.setStyleSheet("")
-            set_badge(self.badge, c.tag)
+            set_badge(self.badge, c.badge, styles=STYLES)
             self.info.setToolTip(explain(detail.recording))
             self.stack.setCurrentWidget(self.preview)
             self.preview.load(detail.recording, art[c.race], detail.timeline)
@@ -253,7 +375,7 @@ class Details(QWidget):
         if not self.item:
             return
         compact = self.width() < 680
-        below = self.item.replay and self.width() < 810
+        below = self.item.replay and self.width() < 930
         if below != (self.meta.indexOf(self.switcher) >= 0):
             if below:
                 self.actions.removeWidget(self.switcher)

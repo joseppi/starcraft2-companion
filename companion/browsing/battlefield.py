@@ -14,7 +14,7 @@ from ..opponents.tracker import FPS
 from ..play.battle_camera import BattleCamera, scheme
 from ..play.ticket_art import line
 from ..replay_workers import MAP_WORKERS
-from .army_groups import ICON, Symbol
+from .army_groups import ICON, Symbol, army_symbols, is_army
 from .match_data import with_battlefield
 
 
@@ -23,15 +23,18 @@ def local_terrain(folder, key):
     """Use only the exact edition. The regular hover helper can download on a miss."""
     if not key or not map_depot.DIGEST.fullmatch(key):
         raise ValueError("Missing map digest.")
-    path = folder / "map-previews" / f"v1-{key}.png"
-    if path.is_file() and (cached := map_preview.cached_preview(path)) and cached.bounds:
-        return cached
     from ..play import queenbot
     from ..play.client import SUPPORTED_BUILD
     from ..play.roster import Catalog
 
     catalog = Catalog(folder, queenbot.PROJECT / "local/replay-opponents", SUPPORTED_BUILD)
-    return map_preview.render(catalog.map_data(key))
+    try:
+        return map_preview.load(catalog.map_data(key), detailed=True)[0]
+    except Exception:  # Missing or unreadable local archive.
+        path = folder / "map-previews" / f"v1-{key}.png"
+        if path.is_file() and (cached := map_preview.cached_preview(path)) and cached.bounds:
+            return cached
+        raise
 
 
 def prepare(folder, match, archive, store=None):
@@ -43,9 +46,37 @@ def prepare(folder, match, archive, store=None):
     return match, terrain, match.battlefield.battles(match.end)
 
 
+SMALL = {
+    "Pylon",
+    "Supply Depot",
+    "Missile Turret",
+    "Sensor Tower",
+    "Photon Cannon",
+    "Shield Battery",
+    "Spine Crawler",
+    "Spore Crawler",
+    "Spire",
+    "Greater Spire",
+    "Dark Shrine",
+    "Auto-Turret",
+    "Stasis Ward",
+}
+
+
 def marker_pixels(mark, pixels_per_tile):
-    tiles = 1.15 if mark.name in MAP_WORKERS else 1.45
-    return min(70, max(5, round(tiles * pixels_per_tile)))
+    """Size the foreground on the physical display, independently of the terrain bitmap."""
+    if mark.role == "army":
+        tiles = 1.15 if mark.name in MAP_WORKERS else 1.45
+        return min(70, max(5, round(tiles * pixels_per_tile)))
+    if mark.role == "base":
+        tiles = 4.65
+    elif mark.name == "Creep Tumor":
+        tiles = 1.1
+    elif mark.name in SMALL or mark.name.endswith(("Reactor", "Tech Lab")):
+        tiles = 1.95
+    else:
+        tiles = 2.85
+    return min(86, max(8, round(tiles * pixels_per_tile)))
 
 
 def icon_tile(art, name, pixels):
@@ -104,6 +135,7 @@ class ReplayCamera(BattleCamera):
     def clear(self, message="Loading replay map…"):
         self.empty_message = message
         self.bounds = self.tile = self.field = self.scene = self.drag = None
+        self.landmarks = None
         self.motion = None
         self.mobile = ()
         self.reports = ()
@@ -127,6 +159,8 @@ class ReplayCamera(BattleCamera):
         if not (bounds := self.field.bounds):
             return
         self.tile = terrain.image if terrain else None
+        if isinstance(terrain, map_preview.ReplayPreview):
+            self.landmarks = terrain.landmarks
         self.bounds = terrain.bounds if terrain else bounds
 
     def seek(self, frame):
@@ -199,45 +233,29 @@ class ReplayCamera(BattleCamera):
         if self.scene is None:
             return
         ratio = self.devicePixelRatioF()
-        bases = []
-        opening = not self.field.sightings or self.frame < self.field.sightings[0].frame
-        for mark in self.scene.structures:
-            if mark.role == "structure" and mark.ready and self.zoom < 1.6 and not opening:
-                continue
-            q = locate(mark)
-            if not clip.contains(q):
-                continue
-            i = self.slots[mark.owner]
-            status = "" if mark.ready else " · Under construction"
-            radius = 1.85 if mark.role == "base" else 1.1
-            r = self.symbol(
-                p, mark, q, QColor(self.colors[i]), scale, i, radius=radius, ready=mark.ready
-            )
-            if mark.role == "base":
-                bases.append(Symbol([mark], q, 2 * r))
-            self.hits.append((q, max(5, r), f"{self.sides[i].player} · {mark.name}{status}"))
-
+        sites = ((mark, locate(mark)) for mark in self.scene.structures)
         # A repair order locates the building, not each worker around it.
         crews = defaultdict(list)
         individuals = []
         for mark in self.mobile:
             if mark.repair_order:
                 crews[mark.owner, mark.name, mark.x, mark.y].append(mark)
-            else:
+            elif not is_army(mark):
                 individuals.append(mark)
         troops = troop_centers(individuals, locate, min(70 / ratio, 1.45 * scale))
         markers = [
             Symbol([mark], q, marker_pixels(mark, scale * ratio) / ratio)
-            for mark, q in troops
+            for mark, q in chain(sites, troops)
             if clip.contains(q)
         ]
+        markers.extend(army_symbols(self.mobile, locate, scale, self.zoom, QRectF(self.rect())))
         for crew in crews.values():
             center = locate(crew[0])
             if self.rect().contains(center.toPoint()):
-                markers.append(repair_symbol(crew, center, bases, self.rect()))
+                markers.append(repair_symbol(crew, center, markers, self.rect()))
         if self.reports:
             # Keep the text beside the action and draw the lines underneath the icons.
-            occupied = [symbol.bounds for symbol in chain(bases, markers)]
+            occupied = [symbol.bounds for symbol in markers]
             fights = []
             for battle in self.reports:
                 first = battle.losses[0]
@@ -254,12 +272,16 @@ class ReplayCamera(BattleCamera):
             i = self.slots[mark.owner]
             r = self.paint_icon(p, mark, q, i, round(symbol.size * ratio), ratio)
             name = mark.name
+            status = "" if mark.ready else " · Under construction"
             count = len(symbol.members)
             if count > 1:
                 name = f"{count} × {name}"
             if mark.repair_order:
                 status = " · Repair order · Estimated position"
-            else:
+            elif count > 1:
+                estimated = sum(m.estimated for m in symbol.members)
+                status = f" · {estimated} of {count} positions estimated" if estimated else ""
+            elif mark.role == "army":
                 status = (
                     " · Estimated position"
                     if mark.estimated
@@ -284,17 +306,24 @@ class ReplayCamera(BattleCamera):
             line(p, rect, "Schematic · Terrain unavailable", 12, "#dbe6f8", False, Qt.AlignCenter)
 
     def paint_icon(self, p, mark, q, index, size, ratio):
+        mobile = mark.role == "army"
         color = QColor(self.colors[index])
         r = size / (2 * ratio)
-        if size < 9:
+        if mobile and size < 9:
             p.setPen(QPen(QColor("#071220"), 1 / ratio))
             p.setBrush(color)
             p.drawEllipse(q, r, r)
             return r
         border = 1 if size < 17 else 1.5 if size < 34 else 2
-        p.setPen(QPen(color, border / ratio))
+        pen = QPen(color, border / ratio)
+        if not mark.ready:
+            pen.setStyle(Qt.DashLine)
+        p.setPen(pen)
         p.setBrush(color.darker(500))
-        p.drawEllipse(q, r, r)
+        if mobile:
+            p.drawEllipse(q, r, r)
+        else:
+            p.drawRoundedRect(QRectF(q.x() - r, q.y() - r, 2 * r, 2 * r), r * 0.28, r * 0.28)
         image = self.icon_tile(self.icon_pack(index), mark.name, size - round(border))
         target = QRectF(
             round(q.x() * ratio - image.width() / 2) / ratio,

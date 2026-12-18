@@ -306,6 +306,7 @@ def decode_replay(data, *, tracker=None):
     import mpyq
     from sc2reader.factories import SC2Factory
 
+    from .practice_replay import TrackerOnlyError
     from .producer_replay import ProducerReplay
 
     try:
@@ -313,10 +314,12 @@ def decode_replay(data, *, tracker=None):
         if sum(b.size for b in archive.block_table) > 128 * 1024 * 1024:
             raise ValueError()
         # Discovery needs raw tracker events, not commands or engine plugins.
-        options = {"load_level": 3, "engine": None} if tracker else {"load_level": 4}
+        options = {"load_level": 3, "engine": None, "study": True} if tracker else {"load_level": 4}
         game = SC2Factory().load(
             tracker or ProducerReplay, io.BytesIO(data), load_map=False, **options
         )
+    except TrackerOnlyError:
+        raise
     except Exception as exc:
         raise ValueError("Cannot read this replay. Check the file and game version.") from exc
     if game.speed != "Faster" or game.expansion != "LotV":
@@ -346,7 +349,7 @@ def is_practice_match(game):
 def require_opening_source(game):
     if is_practice_match(game):
         raise ValueError(
-            "Practice games are for review only. Choose a replay between two human players."
+            "Practice games are for review only. Use Import replay to open Practice history."
         )
 
 
@@ -356,6 +359,7 @@ def replay_builds(game, data):
     from .planning.inspection import inspect_opening
 
     players = verified_players(game)
+    require_opening_source(game)
     digest = hashlib.sha256(data).hexdigest()
     result = []
     for p in players.values():

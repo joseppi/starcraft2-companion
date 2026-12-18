@@ -7,10 +7,12 @@ from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QComboBox, QPushButton, QSlider, QWidget
 
+from ..cue_highlights import UPGRADE
 from ..map_drawing import DrawingTools
 from ..model import precise, stamp
 from ..opponents.tracker import FPS
 from ..widgets import box, label, row
+from .opening_axis import upgrade_timing
 
 SPEEDS = (1, 2, 4, 8, 16)
 ACCENT = "#71e5ce"
@@ -55,6 +57,7 @@ class CombatTrack(QSlider):
         super().__init__(Qt.Horizontal)
         self.match = None
         self.bars = None
+        self.upgrades = ()
         self.dragging = False
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
@@ -62,13 +65,18 @@ class CombatTrack(QSlider):
         self.setPageStep(round(10 * FPS))
         self.setFocusPolicy(Qt.TabFocus)
         self.setAccessibleName(
-            "Replay time and unit losses. Arrows seek one second, Page Up and Page Down seek ten."
+            "Replay time, unit losses and upgrades. Arrows seek one second, Page Up and Page Down seek ten."
         )
         self.setFixedHeight(38)
         self.setStyleSheet("QSlider {background:transparent;}")
 
     def bind(self, match, colors):
         self.match, self.colors = match, colors
+        self.upgrades = tuple(
+            (side, upgrade)
+            for side, track in enumerate(match.timelines)
+            for upgrade in track.upgrades
+        )
         self.bars = None
         self.dragging = False
         self.setRange(0, match.end)
@@ -82,24 +90,54 @@ class CombatTrack(QSlider):
         fraction = (x - 9) / max(1, self.width() - 18)
         return round(max(0, min(1, fraction)) * self.maximum())
 
+    def x_at(self, frame):
+        return 9 + max(1, self.width() - 18) * frame / max(1, self.maximum())
+
+    def upgrades_at(self, point):
+        # Leave the center line free for ordinary seeking, even in a dense fight.
+        if not self.match or 10 <= point.y() < self.height() - 10:
+            return []
+        side = int(point.y() >= self.height() / 2)
+        nearby = [
+            upgrade
+            for index, upgrade in self.upgrades
+            if index == side and abs(self.x_at(upgrade.frame) - point.x()) <= 5
+        ]
+        return sorted(nearby, key=lambda u: abs(self.x_at(u.frame) - point.x()))
+
+    def seek_at(self, point):
+        ticks = self.upgrades_at(point)
+        self.setValue(ticks[0].frame if ticks else self.frame_at(point.x()))
+
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
             self.dragging = True
             self.sliderPressed.emit()
-            self.setValue(self.frame_at(event.position().x()))
+            self.seek_at(event.position())
             event.accept()
 
     def mouseMoveEvent(self, event):
-        frame = self.frame_at(event.position().x())
+        point = event.position()
         if self.dragging:
-            self.setValue(frame)
+            self.setValue(self.frame_at(point.x()))
+        elif ticks := self.upgrades_at(point):
+            card = self.match.pair[int(point.y() >= self.height() / 2)].card
+            self.setToolTip(
+                "\n".join(
+                    f"{card.player}   ·   {u.kind}\n{upgrade_timing(u.kind, u.frame, card.research)}"
+                    for u in ticks
+                )
+            )
         else:
-            self.setToolTip(precise(frame / FPS) + " · Unit losses above and below the line")
+            self.setToolTip(
+                precise(self.frame_at(point.x()) / FPS)
+                + " · Unit losses · Gold ticks mark upgrades"
+            )
 
     def mouseReleaseEvent(self, event):
         if self.dragging:
             self.dragging = False
-            self.setValue(self.frame_at(event.position().x()))
+            self.seek_at(event.position())
             event.accept()
 
     def histogram(self, width):
@@ -128,6 +166,10 @@ class CombatTrack(QSlider):
             p.translate(0, self.height() / 2)
             for rect, color in self.bars:
                 p.fillRect(rect, color)
+            for side, upgrade in self.upgrades:
+                tick = QRectF(self.x_at(upgrade.frame) - 1, 11 if side else -18, 2, 7)
+                p.fillRect(tick.adjusted(-1, -1, 1, 1), QColor("#101a28"))
+                p.fillRect(tick, QColor(UPGRADE))
             p.fillRect(QRectF(9, -2, w, 4), QColor("#78889f"))
             p.fillRect(QRectF(9, -2, x, 4), QColor(ACCENT))
             p.setBrush(QColor(ACCENT))

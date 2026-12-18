@@ -14,9 +14,11 @@ from ..planning.catalog import TAGS
 from ..sidebar import OpeningTitle
 from ..vods import card_links, recording_key
 from ..widgets import box, button, card, label, row, set_badge
+from .benchmarks import benchmark, short_title
+from .engagements.presentation import STYLES
 from .icons import COLORS, BrowseArt
 from .installed_icons import installation, read_icons
-from .openings import EVENT_BY_ORIGIN, FOCUS, RACES, reviewed_side, tournament
+from .openings import EVENT_BY_ORIGIN, RACES, reviewed_side, tournament
 from .preview import ReplayPreview
 from .store import BrowseStore
 
@@ -81,8 +83,8 @@ def subtitle(item, *, patch=False):
 
 
 def badge(widget, item):
-    set_badge(widget, item.tag)
-    if item.tag:
+    set_badge(widget, item.badge, styles=STYLES)
+    if item.frames is None and item.tag:
         tip = (
             "Reviewed strategy"
             if item.reviewed
@@ -93,17 +95,14 @@ def badge(widget, item):
 
 def summary(item):
     first, second = metadata(item)
-    strategy = item.tag or "Unclassified"
-    if item.tag and not item.reviewed:
+    if item.engagement:
+        return "\n".join((short_title(item), first, second, benchmark(item).hint))
+    strategy = item.badge or "Unclassified"
+    if item.frames is None and item.tag and not item.reviewed:
         strategy += " (estimated)"
     lines = [item.name, first, second, strategy]
-    if item.army:
-        lines.append(
-            "Produced by "
-            + stamp(min(FOCUS, item.end) / FPS)
-            + "   ·   "
-            + ", ".join(f"{n} {name}" for name, n in item.army)
-        )
+    point = benchmark(item)
+    lines.extend((point.details, point.hint))
     return "\n".join(lines)
 
 
@@ -134,7 +133,7 @@ class SavedPanel(QWidget):
     def load(self, recording, art):
         item = recording.card
         badge(self.tag, item)
-        self.title.setText(item.name)
+        self.title.setText(short_title(item) if item.engagement else item.name)
         self.favorite.setText("★" if item.favorite else "☆")
         first, second = metadata(item)
         self.match.setText(first)
@@ -332,21 +331,21 @@ class Browser(QObject):
                 continue
             if w.filter.currentIndex() and item.matchup != w.filter.currentText():
                 continue
-            if tags and item.tag not in tags:
+            if tags and item.badge not in tags:
                 continue
             if terms:
                 search = item.search
                 if not all(term in search for term in terms):
                     continue
-            when = "by " + stamp(min(FOCUS, item.end) / FPS) if item.army else stamp(item.end / FPS)
+            point = benchmark(item)
             rows.append(
                 (
                     item.id,
                     ("★  " if item.favorite else "") + item.name,
                     subtitle(item),
-                    f"{item.matchup}  ·  {when}",
-                    item.tag,
-                    item.army,
+                    point.footer(item.matchup),
+                    item.badge,
+                    point.counts,
                     False,
                     card_links(item.origin, w.custom_vods.get(item.origin)),
                     MapCard("", "", item.creator, summary(item)),
@@ -426,6 +425,7 @@ class Browser(QObject):
             self.reference = ""
         else:
             self.store.save(item.id)
+            self.window.service.refresh_plan_library()
             self.reload(item.id)
         self.window.show_library()
         self.window.refresh()
@@ -442,6 +442,7 @@ class Browser(QObject):
                 self.store.remove(key)
             else:
                 self.store.edit(key, **changes)
+            self.window.service.refresh_plan_library()
             self.reload(key)
             self.window.refresh()
         except ERRORS:

@@ -17,7 +17,7 @@ from .openings import EVENT_BY_ORIGIN, LOCAL
 
 # Invalidate the derived cache when the extraction rules change, without
 # overwriting saved snapshots. File stamps only avoid work on unchanged input.
-REVISION = 2
+REVISION = 10
 DIGEST = re.compile(r"[a-f0-9]{64}")
 
 
@@ -155,13 +155,44 @@ def remember(store, origin, path):
     store.publish((), REVISION, sources=[source_hint(origin, path)])
 
 
-def scan(store, home, *, project=None, progress=lambda count: None, cancelled=lambda: False):
+def refresh_saved(store, archived):
+    """Upgrade independent Library snapshots even if Discover has never been opened."""
+    pending = store.pending_saved()
+    if not pending:
+        return
+    sources = {pair[0].origin: pair for pair in archived}
+    for origin, event in {(c.origin, c.event) for c in pending}:
+        if origin in sources:
+            store.refresh_saved(sources[origin])
+            continue
+        try:
+            pair = read_openings(original(store, origin), origin, event)
+        except (ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError):
+            # A later verified scan can still update the snapshot after relinking.
+            store.refresh_saved([c for c in pending if c.origin == origin])
+            continue
+        if not any(r.card.practice_match for r in pair):
+            store.refresh_saved([r.card for r in pair])
+
+
+def scan(
+    store,
+    home,
+    *,
+    project=None,
+    progress=lambda count: None,
+    cancelled=lambda: False,
+    published=None,
+):
     """Run on a worker. Resume even a partially indexed archive by replay SHA-256."""
     report = Report()
     manifest = {
         sha: (key, event.archive) for key, event in EVENTS.items() for sha in event.files.values()
     }
     stamps, known = store.indexed(REVISION)
+    unchecked = store.unchecked_local_sources()
+    recheck = {path for _, path in unchecked}
+    unverified = {origin for origin, _ in unchecked}
     reader = None
     pending = []
     sources = []
@@ -175,6 +206,8 @@ def scan(store, home, *, project=None, progress=lambda count: None, cancelled=la
         # A transaction per loose file can make a scan of a large local collection
         # disk-bound. Commit source hints and their completed stamps together.
         store.publish(pending, REVISION, sources=sources, completed=completed)
+        if published and pending and not cancelled():
+            published(tuple(r.card for _, _, _, pair in pending for r in pair))
         pending.clear()
         sources.clear()
         completed.clear()
@@ -191,7 +224,7 @@ def scan(store, home, *, project=None, progress=lambda count: None, cancelled=la
         try:
             stat = path.stat()
             stamp = file_stamp(path, stat)
-            if stamp in stamps:
+            if stamp in stamps and str(path.absolute()) not in recheck:
                 report.cached += 1
                 continue
             claimed = path.stem.lower() if DIGEST.fullmatch(path.stem.lower()) else None
@@ -241,13 +274,23 @@ def scan(store, home, *, project=None, progress=lambda count: None, cancelled=la
                 if origin in known:
                     report.duplicates += 1
                     # Previously seen loose bytes can gain tournament metadata.
-                    if known[origin] != LOCAL or event == LOCAL:
+                    if origin not in unverified and (known[origin] != LOCAL or event == LOCAL):
                         continue
                 reason = ""
                 pair = ()
                 try:
                     reader = reader or tracker_reader(cancelled)
                     pair = read_openings(raw, origin, source, reader=reader)
+                    if any(r.card.practice_match for r in pair):
+                        # A scan is never permission to add a game to practice history.
+                        sources.pop()
+                        if archive:
+                            members.pop()
+                        if origin in known:
+                            store.exclude_practice(origin)
+                            del known[origin]
+                        report.skipped["Practice game"] += 1
+                        continue
                 except Ineligible as exc:
                     reason = str(exc)
                 except (ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError):
@@ -258,6 +301,7 @@ def scan(store, home, *, project=None, progress=lambda count: None, cancelled=la
                     else:
                         report.added += len(pair)
                 known[origin] = source
+                unverified.discard(origin)
                 pending.append((origin, source, reason, pair))
                 if archive and (len(pending) >= 24 or monotonic() - last > 1):
                     publish()
@@ -273,4 +317,35 @@ def scan(store, home, *, project=None, progress=lambda count: None, cancelled=la
             publish()
     if pending or sources or completed:
         publish()
+    # Individually opened replays can live outside the flat discovery folders.
+    # Revisit only previously registered, checksum-verified games, never their siblings.
+    if not report.cancelled:
+        for origin, source in store.outdated_sources(REVISION):
+            if cancelled():
+                report.cancelled = True
+                break
+            try:
+                raw = original(store, origin)
+            except ValueError:
+                report.skipped["Source unavailable"] += 1
+                continue
+            try:
+                reader = reader or tracker_reader(cancelled)
+                pair = read_openings(raw, origin, source, reader=reader)
+            except Ineligible as exc:
+                pending.append((origin, source, str(exc), ()))
+                report.skipped[str(exc)] += 1
+            except (ValueError, KeyError, AttributeError, TypeError, IndexError, OverflowError):
+                report.skipped["Unreadable replay"] += 1
+            else:
+                if any(r.card.practice_match for r in pair):
+                    store.exclude_practice(origin)
+                    report.skipped["Practice game"] += 1
+                    continue
+                pending.append((origin, source, "", pair))
+                report.added += len(pair)
+            if len(pending) >= 24 or monotonic() - last > 1:
+                publish()
+        if pending:
+            publish()
     return report

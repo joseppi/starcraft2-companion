@@ -4,15 +4,17 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QRect, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QButtonGroup, QSizePolicy, QSlider, QWidget
+from PySide6.QtWidgets import QApplication, QButtonGroup, QSizePolicy, QSlider, QWidget
 
+from ..cue_highlights import UPGRADE
 from ..model import precise, stamp
 from ..opponents.tracker import FPS
 from ..play.ticket_art import ACCENT, COLORS, INK, line
-from ..sidebar import OpeningTitle
-from ..widgets import box, button, card, label, row
+from ..replay_timeline import Upgrade
+from ..sidebar import OpeningTitle, PreviewSplit
+from ..widgets import art_scale, box, button, card, label, row
 from .benchmarks import benchmark
-from .opening_axis import _spread, paint_icon
+from .opening_axis import _spread, paint_icon, paint_upgrade, upgrade_timing
 from .ticket_art import DARK, MUTED, OpeningButton
 
 RED = "#ff797d"
@@ -25,27 +27,46 @@ class Position:
     start: int = 0
 
 
+def marker_size(rect):
+    return min(108, max(52, round(rect.width() / 25)))
+
+
 def placements(markers, rect, x_at):
-    """Preserve every cumulative group with a leader back to the exact start."""
+    """Use spare rows for clusters, keeping the leader on the actual event."""
     count = len(markers)
     if not count:
         return
-    rows = 2 if rect.width() < 30 * count and rect.height() >= 48 else 1
-    step = max(1, min(52, rect.height() // rows, rect.width() // ((count + rows - 1) // rows)))
-    for i in range(rows):
-        subset = markers[i::rows]
-        target = [x_at(m.frame) - rect.x() for m in subset]
-        for x, marker in zip(_spread(target, step, rect.width()), subset, strict=True):
-            left = rect.left() + x - step // 2
-            y = rect.top() + i * step + (rect.height() - step * rows) // 2
-            yield QRect(left, y, max(1, step - 2), max(1, step - 2)), marker
+    target = marker_size(rect)
+    # A dense opening can fill a row even if the last third of the game is
+    # quiet. Allow two smaller rows before pushing icons far from their times.
+    available = min(3, count, max(1, rect.height() // target, min(2, rect.height() // 22)))
+    for rows in range(1, available + 1):
+        columns = (count + rows - 1) // rows
+        step = max(1, min(target, rect.height() // rows, rect.width() // columns))
+        layout = []
+        drift = 0
+        for i in range(rows):
+            subset = markers[i::rows]
+            times = [x_at(m.frame) - rect.x() for m in subset]
+            y = rect.top() + (2 * i + 1) * rect.height() // (2 * rows) - step // 2
+            for x, at, marker in zip(
+                _spread(times, step, rect.width()), times, subset, strict=True
+            ):
+                left = rect.left() + x - step // 2
+                layout.append((QRect(left, y, max(1, step - 2), max(1, step - 2)), marker))
+                drift = max(drift, abs(at - x))
+        if drift <= step * 0.35:
+            break
+    yield from layout
 
 
 def ruler(p, rect, start, end):
     duration = end - start
     if not duration:
         return
-    target = max(2, rect.width() // 85)
+    scale = rect.height() / 20
+    distance = round(70 * scale)
+    target = max(2, rect.width() // round(85 * scale))
     interval = next(
         (
             v
@@ -58,12 +79,12 @@ def ruler(p, rect, start, end):
     marks = [start, *range((start // stride + 1) * stride, end, stride), end]
     for f in marks:
         pos = round(rect.width() * (f - start) / duration)
-        if f not in (start, end) and min(pos, rect.width() - pos) < 70:
+        if f not in (start, end) and min(pos, rect.width() - pos) < distance:
             continue
-        x = rect.x() + min(max(0, pos - 34), rect.width() - 68)
-        bounds = QRect(x, rect.y(), 68, rect.height())
+        x = rect.x() + min(max(0, pos - distance // 2), rect.width() - distance)
+        bounds = QRect(x, rect.y(), distance, rect.height())
         align = Qt.AlignLeft if f == start else Qt.AlignRight if f == end else Qt.AlignCenter
-        line(p, bounds, stamp(f / FPS), 12, MUTED, False, align)
+        line(p, bounds, stamp(f / FPS), round(12 * scale), MUTED, False, align)
 
 
 class MatchAxis(QSlider):
@@ -76,6 +97,7 @@ class MatchAxis(QSlider):
         self.minutes = 0
         self.hits = []
         self.drag = None
+        self.marker_press = None
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCursor(Qt.PointingHandCursor)
@@ -127,13 +149,21 @@ class MatchAxis(QSlider):
 
     def tracks(self):
         h = self.height()
-        names = max(52, min(95, self.width() // 8))
-        overview = min(45, max(22, h // 6))
-        body = QRect(names, 3, max(1, self.width() - names - 12), h - overview - 47)
-        whole = QRect(names, body.bottom() + 24, body.width(), overview)
+        scale = art_scale(self)
+        names = max(52, min(round(95 * scale), self.width() // 8))
+        overview = min(round(45 * scale), max(22, h // 8))
+        label = self.label_height = round(20 * min(scale, 1.7))
+        body = QRect(names, 3, max(1, self.width() - names - 12), h - overview - 2 * label - 7)
+        whole = QRect(names, body.bottom() + label + 4, body.width(), overview)
         return body, whole
 
     def seek(self, pos):
+        if self.marker_press is not None:
+            if (
+                pos.toPoint() - self.marker_press
+            ).manhattanLength() < QApplication.startDragDistance():
+                return
+            self.marker_press = None
         body, _ = self.tracks()
         fraction = min(1, max(0, (pos.x() - body.left()) / max(1, body.width() - 1)))
         if self.drag == "whole":
@@ -143,10 +173,23 @@ class MatchAxis(QSlider):
             frame = self.start + round(fraction * self.span)
         self.setValue(frame)
 
+    def hit(self, point):
+        # A marker can sit over an opening tick. Prefer the visible icon.
+        return next(
+            ((tip, at) for rect, tip, at in reversed(self.hits) if rect.contains(point)), ("", None)
+        )
+
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton and self.match:
             self.drag = "whole" if e.position().y() >= self.tracks()[1].y() else "lane"
-            self.seek(e.position())
+            point = e.position().toPoint()
+            _, frame = self.hit(point)
+            self.marker_press = None
+            if frame is not None:
+                self.marker_press = point
+                self.setValue(frame)
+            else:
+                self.seek(e.position())
             e.accept()
 
     def mouseMoveEvent(self, e):
@@ -155,9 +198,7 @@ class MatchAxis(QSlider):
         if self.drag:
             self.seek(e.position())
         else:
-            hit = next(
-                (tip for rect, tip in self.hits if rect.contains(e.position().toPoint())), ""
-            )
+            hit, _ = self.hit(e.position().toPoint())
             self.setToolTip(
                 hit
                 or "Drag either lane to compare both players. Drag the overview to seek across the entire game."
@@ -167,6 +208,7 @@ class MatchAxis(QSlider):
         if self.drag:
             self.seek(e.position())
             self.drag = None
+            self.marker_press = None
 
     def paintEvent(self, e):
         if not self.match:
@@ -198,7 +240,7 @@ class MatchAxis(QSlider):
                         p,
                         QRect(0, rect.y(), rect.x(), rect.height()),
                         "Full game",
-                        12,
+                        round(12 * min(art_scale(self), 1.7)),
                         INK,
                         True,
                         Qt.AlignCenter,
@@ -208,10 +250,16 @@ class MatchAxis(QSlider):
                         p.setPen(QPen(QColor(ACCENT), 1))
                         p.setBrush(QColor(102, 227, 201, 32))
                         p.drawRect(a, rect.y(), max(1, b - a), rect.height() - 1)
-                ruler(p, QRect(rect.x(), rect.bottom() + 1, rect.width(), 20), start, end)
+                ruler(
+                    p,
+                    QRect(rect.x(), rect.bottom() + 1, rect.width(), self.label_height),
+                    start,
+                    end,
+                )
                 cursor = x_at(self.value())
-                p.setPen(QPen(QColor(ACCENT), 2))
-                p.drawLine(cursor, rect.y(), cursor, rect.bottom())
+                if overview:
+                    p.setPen(QPen(QColor(ACCENT), 2))
+                    p.drawLine(cursor, rect.y(), cursor, rect.bottom())
                 p.setBrush(QColor(ACCENT))
                 p.setPen(Qt.NoPen)
                 for y in (rect.top(), rect.bottom()):
@@ -227,16 +275,19 @@ class MatchAxis(QSlider):
             name = QRect(0, lane.y(), lane.x(), lane.height())
             p.fillRect(name, QColor(DARK[c.race]))
             p.fillRect(lane, QColor(DARK[c.race]).darker(125))
+            cursor = x_at(self.value())
+            p.setPen(QPen(QColor(ACCENT), 2))
+            p.drawLine(cursor, lane.top(), cursor, lane.bottom())
             line(
                 p,
                 name.adjusted(3, 0, -3, 0),
                 c.player,
-                15 if name.width() > 70 else 12,
+                round(15 * art_scale(self)) if name.width() > 70 else 12,
                 color,
                 True,
                 Qt.AlignCenter,
             )
-            self.hits.append((name, f"{c.player} · {c.race} · Player {c.pid}"))
+            self.hits.append((name, f"{c.player} · {c.race} · Player {c.pid}", None))
         if limit >= start:
             p.setPen(QPen(QColor(color), 1.6))
             y = edge + sign * (3 if overview else 14)
@@ -249,23 +300,57 @@ class MatchAxis(QSlider):
                 x = x_at(limit)
                 p.drawLine(x, edge, x, edge + sign * min(23, lane.height() - 1))
                 self.hits.append(
-                    (QRect(x - 4, lane.y(), 9, lane.height()), benchmark(c, replay=True).caption)
+                    (
+                        QRect(x - 4, lane.y(), 9, lane.height()),
+                        benchmark(c, replay=True).caption,
+                        None,
+                    )
                 )
-        if not overview:
-            markers = track.markers(start, end, width=lane.width(), spacing=52)
-            icons = lane.adjusted(0, 2, 0, -23 if lane.height() > 63 else -15)
-            for bounds, m in placements(markers, icons, x_at):
+        if overview:
+            # Keep the gold ticks clear of the red losses along the inside edge.
+            p.setPen(QPen(QColor(UPGRADE), 2))
+            for upgrade in track.upgrades:
+                x = x_at(upgrade.frame)
+                outer = lane.top() if i == 0 else lane.bottom()
+                p.drawLine(x, outer, x, outer - sign * min(8, lane.height() // 3))
+        else:
+            # Long bot games can contain dozens of bases. Preserve every start
+            # in the tooltip and let zoom restore individual placements.
+            markers = track.markers(
+                start,
+                end,
+                width=lane.width(),
+                spacing=marker_size(lane),
+                group_bases=c.practice_match and len(track.buildings) * 32 > lane.width(),
+            )
+            icons = lane.adjusted(0, 2, 0, -min(23, max(15, lane.height() // 4)))
+            layout = tuple(placements(markers, icons, x_at))
+            for bounds, m in layout:
                 x = x_at(m.frame)
-                p.setPen(QPen(QColor(color).darker(135), 1))
+                research = isinstance(m, Upgrade)
+                p.setPen(QPen(QColor(UPGRADE if research else color).darker(135), 1))
                 p.drawLine(bounds.center().x(), bounds.bottom(), x, edge - 11)
-                p.drawLine(x, edge - 11, x, edge - 7)
-                paint_icon(p, self.art[c.race], bounds, m.kind, m.total if m.total > 1 else None)
-                details = [f"{c.player}   ·   {m.kind}   ·   {m.total} total"]
-                details.extend(
-                    f"Started {precise(s.frame / FPS)}   →   Ready {precise(s.ready / FPS)}"
-                    for s in m.starts
-                )
-                self.hits.append((bounds, "\n".join(details)))
+                if research:
+                    p.setPen(QPen(QColor(UPGRADE), 2))
+                p.drawLine(x, edge - (18 if research else 11), x, edge - 7)
+            # Draw leaders underneath every row, never across another icon.
+            for bounds, m in layout:
+                if isinstance(m, Upgrade):
+                    paint_upgrade(p, self.art[c.race], bounds, m.kind)
+                    details = [
+                        f"{c.player}   ·   {m.kind}",
+                        upgrade_timing(m.kind, m.frame, c.research),
+                    ]
+                else:
+                    paint_icon(
+                        p, self.art[c.race], bounds, m.kind, m.total if m.total > 1 else None
+                    )
+                    details = [f"{c.player}   ·   {m.kind}   ·   {m.total} total"]
+                    details.extend(
+                        f"Started {precise(s.frame / FPS)}   →   Ready {precise(s.ready / FPS)}"
+                        for s in m.starts
+                    )
+                self.hits.append((bounds, "\n".join(details), m.frame))
         p.setPen(QPen(QColor(RED), 1.7))
         for frame in track.losses:
             if start <= frame <= end:
@@ -311,16 +396,29 @@ class LivePanel(QWidget):
             p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 10, 10)
             r = self.rect().adjusted(12, 5, -12, -6)
             h = r.height() // 2
-            top = QRect(r.x(), r.y(), r.width(), min(28, h // 3))
+            scale = art_scale(self)
+            top = QRect(r.x(), r.y(), r.width(), min(round(28 * scale), h // 3))
             line(
-                p, top.adjusted(0, 0, -94, 0), self.side.player, 16, COLORS[self.side.race][2], True
+                p,
+                top.adjusted(0, 0, -round(94 * scale), 0),
+                self.side.player,
+                round(16 * scale),
+                COLORS[self.side.race][2],
+                True,
             )
-            line(p, top, "Units alive", 14, INK, True, Qt.AlignRight)
+            line(p, top, "Units alive", round(14 * scale), INK, True, Qt.AlignRight)
             p.setPen(QColor("#293d51"))
             p.drawLine(r.left(), r.y() + h, r.right(), r.y() + h)
             second = top.translated(0, h + 2)
-            line(p, second.adjusted(0, 0, -47, 0), "Production facilities", 14, MUTED, True)
-            line(p, second, "Ready", 13, MUTED, True, Qt.AlignRight)
+            line(
+                p,
+                second.adjusted(0, 0, -round(55 * scale), 0),
+                "Production facilities",
+                round(14 * scale),
+                MUTED,
+                True,
+            )
+            line(p, second, "Ready", round(13 * scale), MUTED, True, Qt.AlignRight)
             for i, (rect, entries) in enumerate(
                 ((top, self.snapshot.units), (second, self.snapshot.facilities))
             ):
@@ -336,7 +434,7 @@ class LivePanel(QWidget):
         columns = (n + rows - 1) // rows
         width = r.width() // columns
         height = r.height() // rows
-        size = max(1, min(79 if units else 70, width - 3, height - 1))
+        size = max(1, min(round((96 if units else 86) * art_scale(self)), width - 3, height - 1))
         for index, entry in enumerate(entries):
             column = index % columns
             x = r.x() + column * width
@@ -362,7 +460,7 @@ class LivePanel(QWidget):
 class Comparison(QWidget):
     opening = Signal(str)
 
-    def __init__(self):
+    def __init__(self, folder=None):
         super().__init__()
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
@@ -379,6 +477,11 @@ class Comparison(QWidget):
         self.cursor.setStyleSheet("color:#84f1de;")
         self.total = OpeningTitle("hint")
         self.legend = label("┃  Opening", "hint")
+        self.research = label("▣  Upgrade ready", "hint")
+        self.research.setStyleSheet(f"color:{UPGRADE};")
+        self.research.setToolTip(
+            "Gold icons and ticks mark completed research. Click an icon to seek to its exact time."
+        )
         self.red = label("●   Unit losses  ·  10s", "hint")
         self.red.setStyleSheet("color:#ff9799;")
         self.legend.setToolTip(
@@ -402,6 +505,7 @@ class Comparison(QWidget):
             self.cursor,
             self.total,
             self.legend,
+            self.research,
             self.red,
             self.backward,
             self.forward,
@@ -411,18 +515,37 @@ class Comparison(QWidget):
         header.setStretch(2, 1)
         inside.addLayout(header)
         inside.addWidget(self.axis, 1)
-        self.layout_ = box(self, gap=10)
-        self.layout_.addLayout(row(*self.cards), 21)
-        self.layout_.addWidget(self.timeline, 48)
-        self.layout_.addLayout(row(*self.live), 31)
+        self.sections = PreviewSplit(folder, "overviewRows", (21, 48, 31))
+        self.openings = self.player_row(folder, self.cards)
+        self.units = self.player_row(folder, self.live)
+        self.openings.proportions_changed.connect(lambda: self.align(self.openings, self.units))
+        self.units.proportions_changed.connect(lambda: self.align(self.units, self.openings))
+        for panel in (self.openings, self.timeline, self.units):
+            self.sections.addWidget(panel)
+        box(self).addWidget(self.sections)
+
+    @staticmethod
+    def player_row(folder, panels):
+        split = PreviewSplit(folder, "overviewPlayers", (50, 50), Qt.Horizontal)
+        for panel in panels:
+            panel.setMinimumWidth(200)
+            split.addWidget(panel)
+        split.handle(1).setAccessibleName("Resize player columns")
+        return split
+
+    @staticmethod
+    def align(source, target):
+        target.preferred = source.preferred.copy()
+        target.fit()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self.legend.setVisible(self.width() >= 855)
-        self.red.setVisible(self.width() >= 760)
+        self.legend.setVisible(self.width() >= 980)
+        self.research.setVisible(self.width() >= 740)
+        self.red.setVisible(self.width() >= 875)
         self.title.setVisible(self.width() >= 565)
         self.total.setVisible(self.width() >= 480)
-        self.layout_.setSpacing(6 if self.height() < 570 else 10)
+        self.sections.setHandleWidth(6 if self.height() < 570 else 12)
 
     def pan(self, direction):
         self.axis.pan(direction)

@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack
 
-from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import QPoint, QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QButtonGroup,
@@ -13,11 +13,11 @@ from PySide6.QtWidgets import (
 )
 
 from ..map_depot import MapCard
-from ..planning.catalog import TAGS
 from ..play.ticket_art import symbol
 from ..replay_store import PAGE_SIZE
 from ..sidebar import OpeningCard, OpeningList, OpeningTitle
-from ..widgets import box, button, card, combo, label, row
+from ..widgets import Toggle, box, button, card, combo, label, row
+from .intent import OPENERS, STRATEGIES
 from .openings import RACES, ordered_events, tournament
 from .ticket_art import TicketDelegate
 from .tickets import Filters
@@ -37,25 +37,34 @@ class TicketList(QWidget):
         super().__init__()
         self.view = view
         self.setMinimumWidth(264)
-        self.setMaximumWidth(620)
+        self.setMaximumWidth(760)
         self.settings = view.host.browsing.settings
         self.prefix = "tickets/library/" if view.saved else "tickets/discover/"
         self.filters = {
             key: Filters.read(self.settings.value(self.prefix + suffix, "", type=str))
             for key, suffix in ((True, "games"), (False, "players"))
         }
+        # A dropped practice attempt can be previewed without storing its identity.
+        self.filters[None] = Filters()
         self.tabs = QButtonGroup(self)
         self.matches = button("Replays", lambda: view.switch(True))
         self.matches.setIcon(symbol("replay"))
         self.openings = button("Openings", lambda: view.switch(False))
         self.openings.setIcon(symbol("custom"))
+        self.history = button(
+            "Practice history",
+            lambda: view.switch(True, history=True),
+            tip="Review your practice games separately from saved replays and openings",
+        )
+        if not view.saved:
+            self.history.hide()
         self.heading = row(gap=4)
-        for control in self.matches, self.openings:
+        for control in self.matches, self.openings, self.history:
             self.tabs.addButton(control)
             control.setCheckable(True)
             control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             control.setStyleSheet("padding:7px 3px;")
-            self.heading.addWidget(control, 1)
+            self.heading.addWidget(control, 5 if control is self.history else 4)
         self.query = QLineEdit()
         self.query.setAccessibleName("Search players, maps, events or builds")
         self.query.addAction(symbol("search"), QLineEdit.LeadingPosition)
@@ -67,7 +76,12 @@ class TicketList(QWidget):
         )
         self.opening = selector(["All races", *RACES], "Opening race")
         self.opponent = selector(["All races", *RACES], "Opponent race")
-        self.strategy = selector(["Any strategy", *TAGS], "Opening strategy")
+        self.strategy = selector(["Any strategy", *STRATEGIES], "Opening strategy")
+        self.opener = selector(["Any opener", *OPENERS], "Earlier opening action")
+        self.defenses = Toggle("Include defenses")
+        self.defenses.setAccessibleName("Include defenses")
+        self.defenses.setToolTip("Show openings recorded during a home defense.")
+        self.defenses.toggled.connect(self.changed)
         self.event = selector(["All events"], "Tournament")
         self.races = QWidget()
         grid = box(self.races, gap=2)
@@ -90,7 +104,7 @@ class TicketList(QWidget):
         self.list.setAccessibleName("Results")
         self.list.setItemDelegate(TicketDelegate(view))
         self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.list.setUniformItemSizes(True)
+        self.list.setUniformItemSizes(False)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.list.setMouseTracking(True)
         self.list.setMinimumHeight(60)
@@ -125,8 +139,8 @@ class TicketList(QWidget):
         layout.addWidget(self.use)
         self.plan.hide()
         self.timer = QTimer(self, singleShot=True, interval=125)
-        self.timer.timeout.connect(self.changed)
-        self.query.textChanged.connect(lambda *_: self.timer.start())
+        self.timer.timeout.connect(self.view.populate)
+        self.query.textChanged.connect(self.queue_search)
         for control in self.combos:
             control.currentIndexChanged.connect(self.changed)
         for c in (
@@ -145,6 +159,7 @@ class TicketList(QWidget):
         self.root.addWidget(self.query)
         self.root.addWidget(self.races)
         self.root.addLayout(row(self.matchup, self.strategy, self.event, gap=8))
+        self.root.addLayout(row(self.opener, self.defenses, gap=8))
         stats = row(self.count, self.star, self.videos, self.sort, self.reverse, gap=5)
         stats.setStretch(0, 1)
         self.root.addLayout(stats)
@@ -156,11 +171,23 @@ class TicketList(QWidget):
 
     @property
     def combos(self):
-        return (self.matchup, self.opening, self.opponent, self.strategy, self.event, self.sort)
+        return (
+            self.matchup,
+            self.opening,
+            self.opponent,
+            self.strategy,
+            self.opener,
+            self.event,
+            self.sort,
+        )
+
+    @property
+    def filter_key(self):
+        return None if self.view.history else self.view.replays
 
     @property
     def state(self):
-        return self.filters[self.view.replays]
+        return self.filters[self.filter_key]
 
     def read(self):
         f = self.state
@@ -169,6 +196,8 @@ class TicketList(QWidget):
         f.race = self.opening.currentText() if self.opening.currentIndex() > 0 else ""
         f.opponent = self.opponent.currentText() if self.opponent.currentIndex() > 0 else ""
         f.strategy = self.strategy.currentText() if self.strategy.currentIndex() > 0 else ""
+        f.opener = self.opener.currentText() if self.opener.currentIndex() > 0 else ""
+        f.include_defenses = self.defenses.isChecked()
         f.event = self.event.currentData() or ""
         f.videos = self.videos.isChecked()
         f.favorites = self.star.isChecked()
@@ -187,7 +216,7 @@ class TicketList(QWidget):
         games = self.view.replays
         f = self.state
         with ExitStack() as stack:
-            for control in (*self.combos, self.query):
+            for control in (*self.combos, self.query, self.defenses):
                 stack.enter_context(QSignalBlocker(control))
             self.event.clear()
             self.event.addItem("All events", "")
@@ -202,6 +231,7 @@ class TicketList(QWidget):
                 (f.race, self.opening),
                 (f.opponent, self.opponent),
                 (f.strategy, self.strategy),
+                (f.opener, self.opener),
                 (f.sort, self.sort),
             ):
                 widget.setCurrentIndex(max(0, widget.findText(key)))
@@ -209,6 +239,8 @@ class TicketList(QWidget):
             f.opponent = self.opponent.currentText() if self.opponent.currentIndex() > 0 else ""
             f.matchup = self.matchup.currentText() if self.matchup.currentIndex() > 0 else ""
             f.strategy = self.strategy.currentText() if self.strategy.currentIndex() > 0 else ""
+            f.opener = self.opener.currentText() if self.opener.currentIndex() > 0 else ""
+            self.defenses.setChecked(f.include_defenses)
             self.query.setText(f.query)
             self.videos.setChecked(f.videos)
             self.star.setChecked(f.favorites)
@@ -216,9 +248,21 @@ class TicketList(QWidget):
         self.races.setVisible(not games)
         self.matchup.setVisible(games)
         self.strategy.setVisible(not games)
+        self.opener.setVisible(not games)
+        self.defenses.setVisible(not games and not self.view.saved)
         self.star.setVisible(self.view.saved and not games)
-        (self.matches if games else self.openings).setChecked(True)
+        self.event.setVisible(not self.view.history)
+        self.show_video_filter()
+        self.query.setPlaceholderText(
+            "Players or map" if self.view.history else "Players, map or opening"
+        )
+        active = self.history if self.view.history else self.matches if games else self.openings
+        active.setChecked(True)
         self.list.doItemsLayout()
+
+    def show_video_filter(self):
+        compact = self.width() < 341 and self.view.saved and not self.view.replays
+        self.videos.setVisible(not self.view.history and (not compact or self.videos.isChecked()))
 
     def direction(self):
         self.state.descending = not self.state.descending
@@ -226,15 +270,26 @@ class TicketList(QWidget):
         self.changed()
 
     def reset(self):
-        self.filters[self.view.replays] = Filters()
+        self.filters[self.filter_key] = Filters()
         self.restore()
         self.changed()
 
-    def changed(self, *_):
-        self.read()
+    def reset_position(self):
         self.state.offset = 0
         self.state.scroll = 0
         self.state.selected = ""
+
+    def queue_search(self, text):
+        # A scan can finish and restore the controls between keystrokes.
+        # Save the input now and debounce only the list refresh.
+        self.state.query = text
+        self.reset_position()
+        self.timer.start()
+
+    def changed(self, *_):
+        self.timer.stop()
+        self.read()
+        self.reset_position()
         self.view.populate()
 
     def turn(self, delta):
@@ -249,10 +304,49 @@ class TicketList(QWidget):
             self.state.selected = item.key
             self.view.select(item)
 
+    @staticmethod
+    def fill(row, item):
+        description = item.description
+        row.setData(Qt.UserRole, item)
+        row.setData(Qt.AccessibleTextRole, description)
+        row.setData(OpeningCard.links, item.links)
+        c = item.card
+        row.setData(OpeningCard.map_card, MapCard(c.map_name, c.origin, c.creator, description))
+        row.setToolTip(description)
+
+    def apply_orders(self, changed):
+        """Keep the viewport and current replay intact during a long first scan."""
+        f = self.state
+        if f.query or (
+            not self.view.replays
+            and (
+                f.opener
+                or f.strategy
+                or f.sort == "Strategy"
+                or any(
+                    not item.replay
+                    and (item.card.replay_only or (item.card.defending and not f.include_defenses))
+                    for item in changed.values()
+                )
+            )
+        ):
+            focus = self.view.selected.key if self.view.selected else ""
+            f.scroll = self.list.verticalScrollBar().value()
+            result = self.view.deck.search(f, replays=self.view.replays, focus=focus)
+            self.bind(result, focus)
+            self.list.verticalScrollBar().setValue(f.scroll)
+            return
+        with QSignalBlocker(self.list):
+            for i in range(self.list.count()):
+                row = self.list.item(i)
+                key = row.data(Qt.UserRole).key
+                if item := changed.get(key):
+                    self.fill(row, item)
+
     def bind(self, result, focus):
         f = self.state
         f.offset = result.offset
-        noun = "replay" if self.view.replays else "opening"
+        noun = "game" if self.view.history else "replay" if self.view.replays else "opening"
         self.count.setText(f"{result.matches:,} {noun}{'' if result.matches == 1 else 's'}")
         self.count.setToolTip(f"{result.matches:,} of {result.total:,}")
         self.page.setVisible(result.matches > PAGE_SIZE)
@@ -266,14 +360,7 @@ class TicketList(QWidget):
             self.list.clear()
             for item in result.rows:
                 row = QListWidgetItem()
-                row.setData(Qt.UserRole, item)
-                row.setData(Qt.AccessibleTextRole, item.description)
-                row.setData(OpeningCard.links, item.links)
-                c = item.card
-                row.setData(
-                    OpeningCard.map_card, MapCard(c.map_name, c.origin, c.creator, item.description)
-                )
-                row.setToolTip(item.description)
+                self.fill(row, item)
                 self.list.addItem(row)
                 if item.key == (focus or f.selected):
                     selected = row
@@ -293,12 +380,29 @@ class TicketList(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         small = self.width() < 341
-        self.sort.setFixedWidth(82 if small else 105)
-        self.videos.setVisible(
-            not (small and self.view.saved and not self.view.replays) or self.videos.isChecked()
-        )
+        scale = self.view.scale
+        if (scale, self.width()) != getattr(self, "_layout", None):
+            scroll = self.list.verticalScrollBar()
+            top = self.list.indexAt(QPoint(2, 1))
+            y = self.list.visualRect(top).y() if top.isValid() else 0
+            selected = self.list.currentIndex()
+            visible = selected.isValid() and self.list.visualRect(selected).intersects(
+                self.list.viewport().rect()
+            )
+            self._layout = (scale, self.width())
+            self.list.doItemsLayout()
+            if top.isValid():
+                scroll.setValue(scroll.value() + self.list.visualRect(top).y() - y)
+            if visible:
+                self.list.scrollToItem(self.list.currentItem())
+        self.sort.setFixedWidth(82 if small else round(105 * max(1, scale)))
+        self.show_video_filter()
+        self.defenses.setText("Defenses" if small and scale > 1 else "Include defenses")
+        self.history.setText("History" if small else "Practice history")
+        hide_icons = small or (self.view.saved and self.width() < 390)
         for b in (self.matches, self.openings):
-            b.setIconSize(QSize(0, 0) if small else QSize(16, 16))
+            side = 0 if hide_icons else round(16 * max(1, scale))
+            b.setIconSize(QSize(side, side))
         self.root.setSpacing(5 if self.height() < 660 else 9)
         self.legacy.setText(
             ("Builds" if self.view.saved else "Practice")

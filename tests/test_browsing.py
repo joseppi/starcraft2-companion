@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from zipfile import ZipFile
 
 import pytest
+from test_attack_stream import order
 
 from companion import discovery
 from companion.browsing import index
@@ -15,6 +16,8 @@ from companion.browsing.openings import LOCAL, RACES
 from companion.browsing.store import BrowseStore
 from companion.opponents.tracker import STARTS
 from companion.planning.reference import GAME5_HASH
+from companion.play.session import Opening
+from companion.play.timing import coaching_build, selected_targets
 from companion.replay_store import PAGE_SIZE
 from tools.replay_references import path_for
 
@@ -479,6 +482,53 @@ def test_installed_application_never_guesses_a_project_outside_the_checkout(tmp_
     assert index.project_root() is None
 
 
+def test_only_confirmed_direct_research_orders_become_practice_cues():
+    replay = game(
+        "Protoss",
+        "Zerg",
+        events=[
+            event("UnitInitEvent", 120, 600, 2, "Pylon"),
+            event("UnitDoneEvent", 520, 600),
+            event("UnitInitEvent", 800, 601, 2, "Gateway"),
+            event("UnitDoneEvent", 1400, 601),
+            event("UpgradeCompleteEvent", 1100, pid=2, upgrade_type_name="WarpGateResearch"),
+            event("UpgradeCompleteEvent", 1400, pid=5, upgrade_type_name="ZerglingMovementSpeed"),
+            event("UpgradeCompleteEvent", 1500, pid=2, upgrade_type_name="BlinkTech"),
+            event("UpgradeCompleteEvent", 1700, pid=2, upgrade_type_name="Charge"),
+            event(
+                "UpgradeCompleteEvent", 1800, pid=2, upgrade_type_name="ProtossGroundWeaponsLevel1"
+            ),
+            event("UpgradeCompleteEvent", 11000, pid=2, upgrade_type_name="ProtossShieldsLevel1"),
+            event("UpgradeCompleteEvent", 11500, pid=5, upgrade_type_name="ZergMeleeWeaponsLevel1"),
+        ],
+    )
+    replay.game_events = [
+        order(330, "ResearchWarpGate", name="BasicCommandEvent"),
+        order(331, "ResearchWarpGate", name="UpdateTargetUnitCommandEvent"),
+        order(440, "ResearchMetabolicBoost", pid=5, name="BasicCommandEvent"),
+        order(490, "ResearchBlink", name="BasicCommandEvent", flags=2),  # queued
+        order(500, "ResearchCharge", pid=5, name="BasicCommandEvent"),  # wrong player
+        order(530, "ResearchPsiStorm", name="BasicCommandEvent"),  # never finished
+        order(800, "UpgradeGroundWeapons1", name="BasicCommandEvent"),
+        order(8500, "UpgradeShields1", name="BasicCommandEvent"),
+        order(9000, "EvolveMeleeAttacks1", pid=5, name="BasicCommandEvent"),
+        order(10100, "UpgradeShields1", name="BasicCommandEvent"),  # retry outside the opening
+    ]
+    left, right = extract(replay, ORIGIN)
+    assert [(o.frame, o.name) for o in left.card.research] == [
+        (330, "Warp Gate research"),
+        (800, "Protoss Ground Weapons Level 1"),
+    ]
+    assert [(o.frame, o.ready) for o in right.card.research] == [(440, 1400), (9000, 11500)]
+    _, targets = selected_targets(coaching_build(Opening.shared(left.card).recorded(left)))
+    assert [t for _, t in targets.values()] == [120, 330, 800, 800]
+    assert list(targets)[-2:] == [("Protoss Ground Weapons Level 1", 1), ("Gateway", 1)]
+    assert targets["Warp Gate research", 1][0].supply is None
+    assert any(step.name == "Blink" and step.frame == 1500 for step in left.steps)
+    replay.tracker_only = True
+    assert all(not rec.card.research for rec in extract(replay, ORIGIN))
+
+
 def test_game_five_positions_and_timings_when_locally_available():
     path = path_for(GAME5_HASH)
     if not path.is_file():
@@ -502,6 +552,25 @@ def test_game_five_positions_and_timings_when_locally_available():
     ]
     assert byun.production(6127)["Medivac"] == 2
     assert any(s.frame == 4153 and s.name == "Metabolic Boost" for s in dark.steps)
+    assert [(r.name, r.frame, r.ready) for r in byun.card.research] == [
+        ("Stimpack", 3984, 6704),
+        ("Infantry Weapons Level 1", 6273, 8833),
+        ("Combat Shield", 6913, 8673),
+        ("Infantry Armor Level 1", 8720, 11392),
+    ]
+    assert [(r.frame, r.ready) for r in dark.card.research] == [
+        (2393, 4153),
+        (3719, 4721),
+        (6208, 8768),
+        (6376, 8936),
+    ]
+    for recording in (byun, dark):
+        for duration in (300, 450):
+            side = Opening.shared(recording.card, endpoint=duration).recorded(recording)
+            _, targets = selected_targets(coaching_build(side))
+            for research in recording.card.research:
+                actual = [at for (name, _), (_, at) in targets.items() if name == research.name]
+                assert actual == ([research.frame] if research.frame < 22.4 * duration else [])
 
     calls = 0
 

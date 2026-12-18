@@ -12,6 +12,7 @@ from .opponents.tracker import LIMIT
 from .planning.extract import TROOPS
 from .planning.producers import extract_producers
 from .planning.spec import LOOPS
+from .research import completion_name, is_research
 
 LOSS_WINDOW = round(10 * LOOPS)
 WORKERS = {"SCV", "Probe", "Drone"}
@@ -106,6 +107,14 @@ class Marker:
 
 
 @dataclass(frozen=True, slots=True)
+class Upgrade:
+    """Research has a confirmed completion loop but no foundation or building count."""
+
+    kind: str
+    frame: int
+
+
+@dataclass(frozen=True, slots=True)
 class PlayerTimeline:
     origin: str
     pid: int
@@ -115,6 +124,7 @@ class PlayerTimeline:
     buildings: tuple[Marker, ...]
     workers: tuple[int, ...] = ()
     producers: tuple[Producer, ...] = ()
+    upgrades: tuple[Upgrade, ...] = ()
 
     @property
     def id(self):
@@ -155,6 +165,17 @@ class PlayerTimeline:
             ):
                 raise ValueError("Invalid replay construction")
             previous = marker.frame
+        previous = 1
+        seen = set()
+        for upgrade in track.upgrades:
+            if (
+                not previous <= upgrade.frame <= track.end
+                or not is_research(upgrade.kind)
+                or upgrade.kind.casefold() in seen
+            ):
+                raise ValueError("Invalid replay upgrade")
+            seen.add(upgrade.kind.casefold())
+            previous = upgrade.frame
         return track
 
     def at(self, frame):
@@ -163,25 +184,26 @@ class PlayerTimeline:
             raise ValueError("Cursor outside replay")
         return self.history[bisect_right(self.history, frame, key=attrgetter("frame")) - 1]
 
-    def markers(self, first, last, *, width, spacing=52):
-        """Cluster only the full-game view. Zoom reveals individual, original timings."""
+    def markers(self, first, last, *, width, spacing=52, group_bases=False):
+        """Only repeated buildings can cluster. Keep every research level separate."""
         if not 0 <= first <= last <= self.end or width <= 0 or spacing <= 0:
             raise ValueError("Invalid timeline view")
         if first or last != self.end:
-            return tuple(m for m in self.buildings if first <= m.frame <= last)
+            visible = (m for m in (*self.buildings, *self.upgrades) if first <= m.frame <= last)
+            return tuple(sorted(visible, key=attrgetter("frame")))
         groups = []
         previous = {}
         for marker in self.buildings:
             kind = marker.kind
             i = previous.get(kind)
-            if i is not None and kind not in BASES:
+            if i is not None and (group_bases or kind not in BASES):
                 old = groups[i]
                 if (marker.frame - old.starts[0].frame) * width < spacing * self.end:
                     groups[i] = Marker(kind, marker.total, old.starts + marker.starts)
                     continue
             previous[kind] = len(groups)
             groups.append(marker)
-        return tuple(sorted(groups, key=attrgetter("frame")))
+        return tuple(sorted((*groups, *self.upgrades), key=attrgetter("frame")))
 
 
 _TIMELINE = TypeAdapter(PlayerTimeline)
@@ -199,6 +221,7 @@ class _Player:
     def __init__(self):
         self.changes = defaultdict(_Change)
         self.starts = []
+        self.upgrades = []
         self.losses = []
         self.workers = []
         self.opening = []
@@ -283,6 +306,7 @@ def build_timelines(events, *, origin, players, end, recorder=None):
     if len(slots) != 2 or slots[0] == slots[1] or end < 0:
         raise ValueError("Expected two replay participants and a valid duration")
     sides = {pid: _Player() for pid in slots}
+    upgrades = set()
     entities = {}
     seen = set()
     sentries = set()
@@ -294,6 +318,11 @@ def build_timelines(events, *, origin, players, end, recorder=None):
         if frame < previous:
             raise ValueError("Tracker events must be in game-loop order")
         previous = frame
+        # Research belongs to a player, so these events have no unit tag.
+        if e.name == "UpgradeCompleteEvent":
+            if kind := completion_name(e, sides, upgrades):
+                sides[e.pid].upgrades.append(Upgrade(kind, frame))
+            continue
         if recorder is not None and e.name == "UnitPositionsEvent":
             recorder.positions(e, entities)
             continue
@@ -380,6 +409,7 @@ def build_timelines(events, *, origin, players, end, recorder=None):
             tuple(s.markers()),
             tuple(s.workers),
             s.producers(pid),
+            tuple(s.upgrades),
         )
         for pid, s in sides.items()
     )

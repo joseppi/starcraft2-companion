@@ -1,58 +1,54 @@
 """Short, auditable subtitles and benchmark evidence for both ticket sizes."""
 
-from dataclasses import dataclass
-
 from ..model import precise, stamp
 from ..opponents.tracker import FPS
+from ..planning.readiness import ESTIMATED, PRODUCED, REVIEWED, Benchmark
 from ..planning.reference import GAME5_DROP, GAME5_HASH
+from .engagements import presentation
 from .openings import FOCUS, Card, Recording
-
-
-@dataclass(frozen=True)
-class Benchmark:
-    frame: int
-    label: str
-    counts: tuple[tuple[str, int], ...]
-
-    @property
-    def time(self):
-        return precise(self.frame / FPS)
-
-    @property
-    def caption(self):
-        return f"{self.label}  {self.time}"
-
-    @property
-    def hint(self):
-        if self.label == "Group orders":
-            return "Two recorded group orders at 5:00.22 and 5:00.27. No attack is inferred."
-        if self.label == "Medivacs depart":
-            return (
-                "The reviewed drop force was ready at 4:33.53. Departure was observed at 4:35.94."
-            )
-        if self.label == "Ready":
-            return "First drop force ready. The same units were verified through the unload."
-        return "Completed by this time, including units later lost or morphed. This is not a move-out time."
+from .zerg_waves import family
 
 
 def benchmark(source: Card | Recording, *, replay=False):
     card = source.card if isinstance(source, Recording) else source
-    # Reviewed command evidence is local to this exact player in this exact game.
-    if card.origin == GAME5_HASH:
-        if card.pid == 1 and card.end >= GAME5_DROP.depart:
-            drop = GAME5_DROP
-            return Benchmark(
-                drop.depart if replay else drop.ready,
-                "Medivacs depart" if replay else "Ready",
-                (("Marine", drop.marines), ("Medivac", drop.medivacs)),
-            )
-        if card.pid == 2 and card.end >= 6726:
-            return Benchmark(6726, "Group orders", (("Zergling", 18), ("Queen", 5)))
-    frame = min(FOCUS, card.end)
-    return Benchmark(frame, "Produced by", card.army)
+    if card.engagement:
+        order = card.engagement.order
+        return Benchmark(order.frame, "Order", order.counts, presentation.describe(card))
+    point = REVIEWED.get((card.origin, card.pid))
+    if point and point.frame <= card.end:
+        # The paired replay comparison has separate, reviewed command markers.
+        if replay and card.origin == GAME5_HASH:
+            if card.pid == 1 and card.end >= GAME5_DROP.depart:
+                return Benchmark(
+                    GAME5_DROP.depart,
+                    "Medivacs depart",
+                    point.counts,
+                    "The reviewed drop force was ready at 4:33.53. The move order came at 4:35.94.",
+                )
+            if card.pid == 2 and card.end >= 6726:
+                return Benchmark(6726, "Group orders", point.counts, point.hint)
+        return point
+    if (estimate := card.estimate) and estimate.frame <= card.end:
+        evidence = ""
+        if card.race == "Zerg" and family(estimate):
+            if estimate.order_frame and estimate.order_frame <= card.end:
+                at = precise(round(estimate.order_frame / FPS, 6))
+                evidence = (
+                    f"Estimated first wave. These units were selected together for an attack "
+                    f"order at {at}. The card shows when the last unit finished."
+                )
+            else:
+                evidence = (
+                    "Estimated first wave from surviving units, production pauses and losses. "
+                    "The group may include defenders."
+                )
+        return Benchmark(estimate.frame, ESTIMATED, estimate.counts, evidence)
+    return Benchmark(min(FOCUS, card.end), PRODUCED, card.army)
 
 
 def short_title(card):
+    if card.renamed:
+        return card.name
     if card.origin == GAME5_HASH:
         if card.pid == 1 and card.name == "ByuN · 2-1-1 vs Dark":
             return "2-1-1 · Stim"
@@ -60,7 +56,7 @@ def short_title(card):
             return "Pool first · Baneling Nest"
     if card.reviewed:
         return card.name.removeprefix(card.player + " · ").removesuffix(" vs " + card.opponent)
-    return card.name.removesuffix(" · " + card.player)
+    return presentation.title(card, card.name.removesuffix(" · " + card.player))
 
 
 def match_label(card):
@@ -83,7 +79,7 @@ def facts(card):
     )
 
 
-def explain(recording):
+def label_evidence(recording):
     card = recording.card
     relevant = (
         {"Barracks", "Factory", "Starport", "Stimpack"}
@@ -111,4 +107,12 @@ def explain(recording):
         caption += ". The three numbers count Barracks, Factory and Starport starts by 5:00."
     elif card.race == "Zerg":
         caption += ". Pool first and Hatch first compare the Pool with the first expansion."
-    return "\n".join((caption, *starts, benchmark(card).hint))
+    return "\n".join((caption, *starts))
+
+
+def explain(recording):
+    label = label_evidence(recording)
+    point = benchmark(recording)
+    if recording.card.engagement:
+        return f"{point.hint}\n\n{label}"
+    return f"{label}\n{point.hint}"

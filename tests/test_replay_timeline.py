@@ -12,7 +12,7 @@ from companion.browsing.extract import verified_players
 from companion.imports import decode_replay
 from companion.planning.reference import GAME5_HASH
 from companion.producer_replay import ProducerReplay
-from companion.replay_timeline import PlayerTimeline, build_timelines
+from companion.replay_timeline import PlayerTimeline, Upgrade, build_timelines
 
 
 def event(frame, action, tag, raw="", *, owner=7, killer=None, producer=None):
@@ -33,6 +33,71 @@ def pair(*events, end=2000):
 
 def counts(row):
     return {entry.kind: (entry.count, entry.lost) for entry in row}
+
+
+def upgrade(frame, name, pid=7):
+    return SimpleNamespace(
+        name="UpgradeCompleteEvent", frame=frame, pid=pid, upgrade_type_name=name
+    )
+
+
+def test_research_uses_completion_loops_and_keeps_each_level_and_owner():
+    a, b = pair(
+        upgrade(0, "StartupTech"),
+        event(10, "Init", 1, "Barracks"),
+        upgrade(11, "Stimpack"),
+        upgrade(11, "Stimpack", 3),
+        upgrade(12, "StimPack"),
+        upgrade(13, "SprayTerran"),
+        upgrade(13, "ShieldWall", 0),
+        event(14, "Done", 1),
+        upgrade(14, "TerranInfantryWeaponsLevel1"),
+        upgrade(14, "TerranInfantryArmorsLevel1"),
+        upgrade(10081, "TerranInfantryWeaponsLevel2"),
+        upgrade(10082, "TerranInfantryWeaponsLevel3"),
+        upgrade(10083, "PunisherGrenades"),
+        end=10082,
+    )
+    assert a.upgrades == (
+        Upgrade("Stimpack", 11),
+        Upgrade("Infantry Weapons Level 1", 14),
+        Upgrade("Infantry Armor Level 1", 14),
+        Upgrade("Infantry Weapons Level 2", 10081),
+        Upgrade("Infantry Weapons Level 3", 10082),
+    )
+    assert b.upgrades == (a.upgrades[0],)
+    assert a.markers(0, a.end, width=320) == (*a.buildings, *a.upgrades)
+    assert a.markers(14, 14, width=320) == a.upgrades[1:3]
+    assert a.markers(10081, 10082, width=320, group_bases=True) == a.upgrades[-2:]
+    assert counts(a.at(14).facilities) == {"Barracks": (1, 0)}
+    assert not a.losses and not b.at(b.end).units
+    assert PlayerTimeline.from_dict(json.loads(json.dumps(a.to_dict()))) == a
+    legacy = a.to_dict()
+    legacy.pop("upgrades")
+    assert PlayerTimeline.from_dict(legacy).upgrades == ()
+
+
+def test_research_aliases_and_unknown_upgrades_remain_readable():
+    a, b = pair(
+        upgrade(20, "WarpGateResearch"),
+        upgrade(21, "BlinkTech"),
+        upgrade(22, "ProtossShieldsLevel3"),
+        upgrade(23, "FutureUpgrade"),
+        upgrade(24, "zerglingattackspeed", 3),
+        upgrade(25, "ZergGroundArmorsLevel2", 3),
+    )
+    assert [m.kind for m in a.upgrades] == [
+        "Warp Gate research",
+        "Blink",
+        "Protoss Shields Level 3",
+        "Future Upgrade",
+    ]
+    assert [m.kind for m in b.upgrades] == ["Adrenal Glands", "Zerg Ground Armor Level 2"]
+    for bad in ({"frame": 19}, {"frame": 2001}, {"kind": "blink"}, {"kind": "SprayZerg"}):
+        data = a.to_dict()
+        data["upgrades"][-1].update(bad)
+        with pytest.raises(ValueError, match="Invalid replay upgrade"):
+            PlayerTimeline.from_dict(data)
 
 
 def test_mirror_uses_real_slots_and_seeks_are_independent():
@@ -358,6 +423,10 @@ def test_game5_full_replay_order_loss_and_rebuild_match_approved_comparison():
         assert side.workers[:12] == (0,) * 12
         assert PlayerTimeline.from_dict(json.loads(json.dumps(side.to_dict()))) == side
     assert not byun.producers  # No creator IDs in this build. The opening has reviewed evidence.
+    assert len(byun.upgrades) == 10 and len(dark.upgrades) == 9
+    assert byun.upgrades[0] == Upgrade("Stimpack", 6704)
+    assert byun.upgrades[-1] == Upgrade("Ship Weapons Level 1", 20757)
+    assert dark.upgrades[-1] == Upgrade("Adrenal Glands", 20903)
     full = byun.markers(0, game.frames, width=864)
     assert [m.total for m in full if m.kind == "Barracks"] == [2, 5, 8]
     early = byun.markers(0, 5376, width=864)

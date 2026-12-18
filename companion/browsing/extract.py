@@ -1,15 +1,21 @@
-"""Turn a verified tracker into two opening records. No client, commands or map files."""
+"""Turn a verified tracker and both players' orders into two opening records."""
 
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from functools import partial
 
 from ..discovery import EVENTS
-from ..imports import decode_replay
+from ..imports import decode_replay, is_practice_match
 from ..opponents.compiler import classify
 from ..opponents.rules import ADDONS, BUILDINGS, FLYERS
-from ..opponents.tracker import BASES, FPS, LIMIT, participants, products, structure_kind
+from ..opponents.tracker import BASES, FPS, LIMIT, MORPHS, participants, products, structure_kind
 from ..opponents.zerg import FOUNDATIONS
+from ..planning.readiness import REVIEWED
+from ..research import completion_name, completions
+from .attack_orders import ORDER_LIMIT, AttackOrders
+from .engagements.detect import detect
+from .estimates import estimate
 from .openings import (
     EVENT_BY_ORIGIN,
     FOCUS,
@@ -17,6 +23,7 @@ from .openings import (
     REVIEW,
     Card,
     Recording,
+    ResearchOrder,
     Step,
     label_for,
     production,
@@ -83,6 +90,33 @@ def player_name(player, event, origin):
     return " ".join(player.name.split())[:100] or f"Player {player.pid}"
 
 
+def research_orders(game, orders):
+    """Require one unqueued command before the first matching completion.
+
+    Check retries beyond the opening cutoff too. A cancelled order during the
+    opening cannot claim a later successful attempt outside it.
+    """
+    results = defaultdict(list)
+    if not orders.research:
+        return results
+    ready = {
+        (pid, name): frame
+        for pid, name, frame in completions(
+            game.tracker_events, orders.pids, min(game.frames, ORDER_LIMIT)
+        )
+    }
+    attempts = defaultdict(list)
+    for pid, name, frame, queued in orders.research:
+        key = pid, name
+        if 0 < frame < ready.get(key, 0):
+            attempts[key].append((frame, queued))
+    for (pid, name), clicks in attempts.items():
+        frame, queued = clicks[0]
+        if len(clicks) == 1 and not queued and frame <= LIMIT:
+            results[pid].append(ResearchOrder(name=name, frame=frame, ready=ready[pid, name]))
+    return results
+
+
 @dataclass
 class Perspective:
     player: object
@@ -90,6 +124,22 @@ class Perspective:
     samples: list = field(default_factory=list)
     goals: list = field(default_factory=list)
     actions: Counter = field(default_factory=Counter)
+    units: dict = field(default_factory=lambda: defaultdict(lambda: ([], [])))
+    live: dict = field(default_factory=dict)
+    losses: dict = field(default_factory=lambda: defaultdict(list))
+    changes: list = field(default_factory=list)
+
+    def change_unit(self, tag, frame, raw=None, *, died=False):
+        """Track a physical unit separately from the cumulative production count."""
+        if old := self.live.pop(tag, None):
+            self.units[old][1].append(frame)
+            if died:
+                self.losses[old].append(frame)
+        if raw:
+            name = self.live[tag] = label_for(raw)
+            self.units[name][0].append(frame)
+        if self.player.play_race == "Zerg" and (old or raw):
+            self.changes.append((frame, tag, self.live.get(tag)))
 
     def add(self, frame, raw, action, ready=None, site=None):
         kind = structure_kind(raw.upper())
@@ -171,7 +221,7 @@ class Perspective:
             return "Harass"
         return tag
 
-    def recording(self, other, game, origin, event):
+    def recording(self, other, game, origin, event, orders, engagements, research):
         p = self.player
         race = p.play_race
         foe = other.player
@@ -187,6 +237,18 @@ class Perspective:
             name = f"{title(race, tag, self.goals)} · {player}"[:140]
         end = min(game.frames, LIMIT)
         army = production(steps, min(FOCUS, end))
+        practice = is_practice_match(game)
+        point = None
+        if not practice and (origin, p.pid) not in REVIEWED:
+            upgrades = {s.name: s.frame for s in steps if s.action == "Upgrade"}
+            point = estimate(
+                race,
+                tag,
+                self.units,
+                upgrades,
+                losses=self.losses,
+                attacks=partial(orders.together, p.pid, self.changes),
+            )
         card = Card(
             origin=origin,
             pid=p.pid,
@@ -205,8 +267,12 @@ class Perspective:
             end=end,
             frames=game.frames,
             army=tuple(army.most_common(4)),
+            estimate=point,
+            engagement=engagements.get(p.pid),
+            research=research[p.pid],
+            practice_match=practice,
         )
-        return Recording(card=card, steps=steps)
+        return Recording(card=card.with_terran_production(steps), steps=steps)
 
 
 def extract(game, origin, event=LOCAL):
@@ -233,15 +299,8 @@ def extract(game, origin, event=LOCAL):
                 sides[e.pid].samples.append((at, food))
             continue
         if e.name == "UpgradeCompleteEvent":
-            raw = e.upgrade_type_name
-            if (
-                at
-                and e.pid in sides
-                and not raw.lower().startswith("spray")
-                and (e.pid, raw) not in upgrades
-            ):
-                sides[e.pid].add(at, raw, "Upgrade")
-                upgrades.add((e.pid, raw))
+            if completion_name(e, sides, upgrades):
+                sides[e.pid].add(at, e.upgrade_type_name, "Upgrade")
             continue
 
         tag = getattr(e, "unit_id", None)
@@ -273,8 +332,11 @@ def extract(game, origin, event=LOCAL):
                     side.add(at, raw, "Overlord")
             elif e.name == "UnitBornEvent" and kind in {"HELLIONTANK", "MOTHERSHIPCORE"}:
                 side.add(at, raw, "Unit")
+                side.change_unit(tag, at, raw)
         elif tag not in owners:
             continue
+        elif e.name == "UnitDiedEvent":
+            sides[owners[tag]].change_unit(tag, at, died=True)
         elif e.name == "UnitTypeChangeEvent":
             pid = owners[tag]
             side = sides[pid]
@@ -284,6 +346,14 @@ def extract(game, origin, event=LOCAL):
             kinds[tag] = raw
             if previous == kind or not at:
                 continue
+            if kind in MORPHS:
+                # The source stops being available as soon as the cocoon starts.
+                side.change_unit(tag, at)
+            elif (at, tag) not in army and (
+                previous in MORPHS or kind in {"HELLION", "HELLIONTANK"} and tag in side.live
+            ):
+                # A cancelled morph or mode change restores the same unit.
+                side.change_unit(tag, at, raw)
             if kind == "EGG":
                 eggs[pid, tag] = at
             elif kind.endswith("FLYING") and previous in FLYERS:
@@ -299,20 +369,23 @@ def extract(game, origin, event=LOCAL):
         pid = army.pop((at, tag), None)
         if pid is not None:
             sides[pid].add(at, kinds[tag], "Unit")
+            sides[pid].change_unit(tag, at, kinds[tag])
 
     first, second = sides.values()
-    return first.recording(second, game, origin, event), second.recording(
-        first, game, origin, event
+    orders = AttackOrders(game, sides, origin=origin)
+    evidence = detect(game, origin, sides, orders)
+    research = research_orders(game, orders)
+    return (
+        first.recording(second, game, origin, event, orders, evidence, research),
+        second.recording(first, game, origin, event, orders, evidence, research),
     )
 
 
 def tracker_reader(checkpoint):
     """Give the UI a chance to pause even in the middle of a long replay."""
     from sc2reader.events.tracker import PlayerStatsEvent
-    from sc2reader.readers import TrackerEventsReader
-    from sc2reader.resources import Replay
 
-    from ..producer_replay import birth
+    from ..producer_replay import ProducerReplay
 
     def stats(frame, data, build):
         # A stop still lets this replay finish. Aborting its decoder would
@@ -320,19 +393,21 @@ def tracker_reader(checkpoint):
         checkpoint()
         return PlayerStatsEvent(frame, data, build)
 
-    class LocalReplay(Replay):
-        def register_default_readers(self):
-            super().register_default_readers()
-            reader = TrackerEventsReader()
+    class LocalReplay(ProducerReplay):
+        def tracker_reader(self):
+            reader = super().tracker_reader()
             reader.EVENT_DISPATCH[0] = stats
-            reader.EVENT_DISPATCH[1] = birth
-            self.register_reader("replay.tracker.events", reader)
+            return reader
 
     return LocalReplay
 
 
-def read_openings(data, origin, event=LOCAL, *, reader=None):
+def decode_openings(data, origin, event=LOCAL, *, reader=None):
     from ..producer_replay import ProducerReplay
 
     game = decode_replay(data, tracker=reader or ProducerReplay)
-    return extract(game, origin, event)
+    return game, extract(game, origin, event)
+
+
+def read_openings(data, origin, event=LOCAL, *, reader=None):
+    return decode_openings(data, origin, event, reader=reader)[1]

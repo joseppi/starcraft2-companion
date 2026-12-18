@@ -15,13 +15,14 @@ from test_browsing import event, game
 from test_browsing_ui import opened
 from test_ticket_browser import selected, until
 
-from companion.browsing import extract, match_data, replay_map
+from companion.browsing import extract, match_data, replay_landings, replay_map
 from companion.browsing.battlefield import ReplayCamera
 from companion.browsing.replay_panels import ReplaySplit
+from companion.opponents.compiler import LandingOrder
 from companion.opponents.tracker import FPS
 from companion.planning.reference import GAME5_HASH
-from companion.replay_battles import QUIET
-from companion.replay_field import Battlefield, FieldRecorder, Mark
+from companion.replay_battles import QUIET, Battle, Loss
+from companion.replay_field import Battlefield, FieldRecorder, Mark, Relocation, Scene
 from companion.replay_timeline import LOSS_WINDOW, build_timelines
 
 
@@ -29,7 +30,7 @@ def positions(frame, *samples):
     return event("UnitPositionsEvent", frame, positions=list(samples))
 
 
-def test_recorded_sites_lift_recycle_and_expiry_are_reversible():
+def test_recorded_sites_lift_recycle_and_expiry_are_reversible(monkeypatch):
     # A tag changes its high-level identity when its raw index is reused.
     old, new, factory = (7 << 18) + 1, (7 << 18) + 2, 9 << 18
     events = [
@@ -72,6 +73,63 @@ def test_recorded_sites_lift_recycle_and_expiry_are_reversible():
     assert [(m.frame, m.owner) for m in field.losses] == [(19, 2)]
     assert first.losses == (19,) and not second.losses
     assert field.at(16).sightings[0].name == "Marine"
+    assert [(r.lifted, r.frame, r.until) for r in field.relocations] == [(17, 24, 28)]
+    order = LandingOrder(20, "LANDFACTORY", (90.5, 85.5), frozenset({factory}))
+    monkeypatch.setattr(replay_landings, "player_commands", lambda *_: {"LANDFACTORY": [order]})
+    replay = SimpleNamespace(players=[SimpleNamespace(pid=2)], frames=800)
+    restored = replay_landings.restore(field, replay)
+    assert restored.bounds[2:] == (102.5, 97.5)
+    assert not restored.at(23).structures
+    assert restored.at(24).structures[0].x == 90.5
+    assert [m.x for m in restored.at(28).structures] == [20]
+
+
+def test_map_retains_non_producers_and_units_without_changing_production():
+    events = [
+        event("UnitBornEvent", 0, 1, 2, "SupplyDepot", location=(2, 4)),
+        event("UnitBornEvent", 0, 2, 2, "BarracksTechLab", location=(8, 10)),
+        event("UnitBornEvent", 0, 3, 5, "Pylon", location=(18, 30)),
+        event("UnitBornEvent", 0, 4, 5, "PhotonCannon", location=(18, 34)),
+        event("UnitBornEvent", 0, 5, 2, "RichRefinery", location=(13, 9)),
+        event("UnitBornEvent", 0, 6, 2, "MULE", location=(17, 7)),
+        event("UnitBornEvent", 0, 7, 5, "Probe", location=(30, 15)),
+        event("UnitInitEvent", 2, 8, 5, "Stalker", location=(35, 18)),
+        event("UnitInitEvent", 3, 9, 5, "ShieldBattery", location=(15, 25)),
+        event("UnitTypeChangeEvent", 4, 1, 2, "SupplyDepotLowered"),
+        event("UnitTypeChangeEvent", 5, 2, 2, "TechLab"),
+        event("UnitDiedEvent", 6, 9),
+        event("UnitDoneEvent", 8, 8),
+        event("UnitDiedEvent", 10, 7),
+    ]
+    recorder = FieldRecorder()
+    options = {"origin": "d" * 64, "players": (2, 5), "end": 800}
+    tracks = build_timelines(events, recorder=recorder, **options)
+    assert tracks == build_timelines(events, **options)
+    field = recorder.finish()
+    assert [m.name for m in field.at(0).births] == ["MULE", "Probe"]
+    assert not field.at(3).structures[-1].ready
+    assert {m.name for m in field.at(10).births} == {"MULE", "Stalker"}
+    assert field.at(800).births == field.at(10).births
+    sites = {m.name: (m.x, m.y) for m in field.at(800).structures}
+    assert sites == {
+        "Supply Depot": (2, 4),
+        "Tech Lab": (8, 10),
+        "Refinery": (13.5, 9.5),
+        "Pylon": (18, 30),
+        "Photon Cannon": (18, 34),
+    }
+
+
+def test_shared_landing_order_requires_evidence_for_each_building():
+    left, right = (Relocation(tag, 2, "Orbital Command", "base", 10, 80) for tag in (1, 2))
+    field = SimpleNamespace(relocations=[left, right], structures=[])
+    action = "LANDORBITALCOMMAND"
+    commands = {action: [LandingOrder(20, action, (50, 55), frozenset({1, 2}))]}
+    assert replay_landings.placement(left, field, commands) is None
+    assert replay_landings.placement(right, field, commands) is None
+    commands[action].append(LandingOrder(40, action, (20, 17), frozenset({1})))
+    assert replay_landings.placement(left, field, commands) == (20, 17)
+    assert replay_landings.placement(right, field, commands) == (50, 55)
 
 
 @pytest.fixture
@@ -104,6 +162,56 @@ def test_idle_troops_stay_at_full_opacity_until_death(replay_camera, monkeypatch
     assert camera.grab().toImage() != initial
     camera.seek(0)
     assert camera.grab().toImage() == initial
+
+
+def test_fitted_camera_uses_available_physical_pixels_and_keeps_each_icon(
+    replay_camera, monkeypatch
+):
+    camera = replay_camera
+    camera.bounds = (0, 0, 148, 148)
+    camera.frame = 0
+    camera.scene = Scene(
+        (
+            Mark(0, 2, "Factory", 40, 50, "structure"),
+            Mark(0, 2, "Factory Tech Lab", 42.5, 49.5, "structure"),
+        ),
+        (),
+        (),
+    )
+    # Workers stay individually drawn even when nearby army units share a count.
+    camera.mobile = (Mark(0, 2, "SCV", 80, 80, "army"), Mark(0, 2, "SCV", 80, 80, "army"))
+    drawn = []
+
+    def tile(art, name, size):
+        drawn.append((name, size))
+        return camera.tile
+
+    monkeypatch.setattr(camera, "icon_tile", tile)
+    monkeypatch.setattr(camera, "devicePixelRatioF", lambda: 1.0)
+    camera.resize(400, 400)
+    camera.grab()
+    assert [name for name, _ in drawn] == ["Factory", "Factory Tech Lab"]
+    assert len(camera.hits) == 4
+    drawn.clear()
+    camera.resize(1259, 1259)
+    monkeypatch.setattr(camera, "devicePixelRatioF", lambda: 1.5)
+    camera.grab()
+    assert camera.zoom == 1
+    assert drawn == [("Factory", 34), ("Factory Tech Lab", 23), ("SCV", 14), ("SCV", 14)]
+    first, second = [pt for pt, _, _ in camera.hits[-2:]]
+    assert first != second
+    assert (first.x() + second.x()) / 2 == pytest.approx(80 * 1259 / 148)
+    # The first candidate for a loss label would cover the Factory and its add-on.
+    camera.reports = [
+        Battle(1, (Loss(0, 2, "Marine", 52, 55),)),
+        Battle(2, (Loss(0, 2, "Marine", 63, 50),)),
+    ]
+    camera.grab()
+    (label, _), (second_label, _) = camera.labels
+    assert label.width() > 40 and "Marine" in camera.labels[0][1]
+    assert not label.intersects(second_label)
+    assert not label.contains(QPointF(63 * 1259 / 148, 98 * 1259 / 148).toPoint())
+    assert all(not label.contains(pos.toPoint()) for pos, _, _ in camera.hits)
 
 
 @pytest.mark.skipif(not os.getenv("SC2_TEST_REPLAY"), reason="Optional ByuN vs Dark game 5")
@@ -155,6 +263,22 @@ def test_reference_end_fight_and_result():
     assert (
         match_data.with_battlefield(match, SimpleNamespace(original=lambda _: b"changed")) is match
     )
+    prepared = match_data.with_battlefield(match, SimpleNamespace(original=lambda _: raw))
+    assert len({m.tag for m in prepared.battlefield.structures}) == 168
+    sites = prepared.battlefield.at(at).structures
+    assert len(sites) == 111
+    assert Counter(m.name for m in sites) >= Counter(
+        {
+            "Factory": 1,
+            "Starport": 2,
+            "Supply Depot": 17,
+            "Creep Tumor": 31,
+            "Barracks Reactor": 4,
+            "Spore Crawler": 6,
+        }
+    )
+    assert not any(m.name == "Factory" for m in prepared.battlefield.at(5308).structures)
+    assert any(m.name == "Factory" and (m.x, m.y) == (135.5, 38.5) for m in sites)
 
 
 def test_map_priority_independent_edges_and_layout_persistence(app, tmp_path):
