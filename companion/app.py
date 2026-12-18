@@ -143,6 +143,9 @@ class ReloadShortcut(QObject):
             view = "play"
         for page in self.window.collections.values():
             if page.isVisible():
+                if page.history:
+                    view = "practice-history"
+                    break
                 view = ("saved-" if page.saved else "discover-") + (
                     "replays" if page.replays else "openings"
                 )
@@ -172,6 +175,8 @@ def resume(window, view, ms):
         window.show_maps()
     elif view == "discover":
         window.show_discover()
+    elif view == "practice-history":
+        window.show_tickets(True, history=True)
     elif view in {"discover-replays", "discover-openings", "saved-replays", "saved-openings"}:
         window.show_tickets(view.startswith("saved-"), replays=view.endswith("-replays"))
     elif view == "play":

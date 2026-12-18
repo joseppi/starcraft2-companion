@@ -3,17 +3,19 @@
 from dataclasses import dataclass, field
 from math import ceil
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 
 from .model import loop_tenths
 from .planning.spec import LOOPS
+from .research import RESEARCH_NAMES
 
 READY = "#63ee99"
 NEXT = "#79c6ff"
 LATER = "#91afc8"
 DONE = "#80b9e6"
 LATE = "#ffca77"
+UPGRADE = "#ffcf70"
 LEAD = 5
 PRACTICE_LEAD = 3
 NOW_SECONDS = 1.0
@@ -81,6 +83,15 @@ class CueHighlights:
             ):
                 return "now"
             return "done"
+        # A missed building can still be in focus when research reaches the cursor.
+        # Keep the one-second signal without overriding a trainer pause or challenge.
+        if (
+            cue is not focus
+            and not self.coached
+            and -NOW_SECONDS < remaining <= 0
+            and cue.structure in RESEARCH_NAMES
+        ):
+            return "now" if funded else "next"
         lead = PRACTICE_LEAD if self.affordable is not None else LEAD
         if cue is not focus or remaining > lead:
             return "later"
@@ -122,7 +133,41 @@ def draw_cursor(painter, x, height):
     painter.fillRect(QRectF(x - 1, 0, 2, height), QColor(READY))
 
 
-def draw_icon(painter, rect, image, state, focused):
+def draw_upgrade(p, rect, name, *, overlay=False):
+    """Keep research levels distinct from stock counts and the strip's completion check."""
+    side = min(rect.width(), rect.height())
+    gold = QColor(UPGRADE)
+    if side < 6:
+        p.fillRect(rect, gold)
+        return
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    radius = max(3, side // 7)
+    p.setPen(QPen(gold, 1.5 if side >= 30 else 1))
+    p.setBrush(Qt.NoBrush)
+    p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), radius, radius)
+    level = name.rpartition(" Level ")[2]
+    if level.isdecimal() and side >= 16:
+        font = QFont("Segoe UI", -1, QFont.Bold)
+        font.setPixelSize(max(9, round(side * 0.31)))
+        p.setFont(font)
+        text = "+" + level
+        pad = max(1, round(side / 14))
+        ink = p.fontMetrics().tightBoundingRect(text)
+        badge = QRect(0, 0, min(side, ink.width() + 2 * pad), ink.height() + 2 * pad)
+        if overlay:
+            badge.moveBottomLeft(rect.bottomLeft())
+        else:
+            badge.moveBottomRight(rect.bottomRight())
+        p.setPen(Qt.NoPen)
+        p.setBrush(gold)
+        p.drawRoundedRect(badge, 4, 4)
+        p.setPen(QColor("#211709"))
+        p.drawText(badge.center() - ink.center(), text)
+    p.restore()
+
+
+def draw_icon(painter, rect, image, state, focused, upgrade=None):
     painter.save()
     painter.setRenderHint(QPainter.Antialiasing)
     active = state in ACTIVE_COLORS
@@ -144,6 +189,10 @@ def draw_icon(painter, rect, image, state, focused):
     opacity = {"later": 0.80 if focused else 0.60, "done": 0.48, "ordered": 0.75}
     painter.setOpacity(1.0 if active else opacity[state])
     painter.drawImage(rect, image)
+    if upgrade:
+        if state == "later":
+            painter.setOpacity(1)
+        draw_upgrade(painter, rect.toRect(), upgrade, overlay=True)
     if state == "done":
         painter.setOpacity(1)
         r = min(7.5, rect.width() * 0.30)

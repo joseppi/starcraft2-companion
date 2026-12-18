@@ -1,9 +1,13 @@
 """Per-library desktop window geometry, independent of in-game overlay placement."""
 
-from PySide6.QtCore import QByteArray, QEvent, QObject, QSettings, QSize
+from PySide6.QtCore import QByteArray, QEvent, QObject, QRect, QSettings, QSize
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication
 
+from .transforms import fit
+
 TEXT_SIZES = (90, 100, 110, 120)
+RESOLUTIONS = ((1280, 720), (1920, 1080), (2560, 1440), (3840, 2160))
 
 
 def desktop_settings(folder):
@@ -34,8 +38,28 @@ class WindowGeometry(QObject):
         saved = self.settings.value(key)
         if isinstance(saved, QByteArray):
             window.restoreGeometry(saved)
+        for sequence, step in (("Ctrl+Up", 1), ("Ctrl+Down", -1)):
+            shortcut = QShortcut(QKeySequence(sequence), window)
+            shortcut.setAutoRepeat(False)
+            shortcut.activated.connect(lambda direction=step: self.step_resolution(direction))
         window.installEventFilter(self)
         QApplication.instance().aboutToQuit.connect(self.save)
+
+    def step_resolution(self, direction):
+        """Step by client area so a manual resize needs no stored preset index."""
+        window = self.parent()
+        pixels = window.width() * window.height()
+        for width, height in RESOLUTIONS[::direction]:
+            if (width * height - pixels) * direction <= 0:
+                continue
+            area = window.screen().availableGeometry()
+            if window.isMaximized() or window.isFullScreen():
+                window.showNormal()
+            available = area.marginsRemoved(window.windowHandle().frameMargins())
+            client = QRect(0, 0, width, height)
+            client.moveCenter(available.center())
+            window.setGeometry(fit(available, client))
+            break
 
     def save(self):
         window = self.parent()

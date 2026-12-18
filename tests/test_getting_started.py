@@ -616,11 +616,11 @@ def test_promote_and_assign_only_global_first_positions(desktop, app):
     page.finish_transfer()
     assert g.panel.isVisible() and g.done == {"find", "default"}
     assert w.service.presets.entries(ALL_MAPS, DEFAULT) == [tank, 1]
-    page.arena.setCurrentText(LADDER_MAPS[0])
+    page.show_strategy()
     for race in GROUPS[1:]:
-        page.transfer(tank, "", race)
+        page.assign(LADDER_MAPS[0], race, tank)
     assert "matchups" not in g.done
-    page.arena.setCurrentText(ALL_MAPS)
+    page.show_multiplayer()
     page.transfer(1, "", "TvT")
     for race in GROUPS[1:]:
         page.transfer(tank, "", race)

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 from threading import RLock
 from time import perf_counter as monotonic
@@ -6,11 +7,19 @@ from sqlalchemy import URL, Column, Integer, MetaData, Table, Text, create_engin
 from sqlalchemy.dialects import sqlite
 from sqlalchemy.schema import CreateTable
 
-from .browsing.archive import ReplayArchive, replay_schema
-from .maps import ALL_MAPS, DEFAULT, Presets
+from .browsing.archive import (
+    ReplayArchive,
+    archive_order_queue,
+    archived_estimates,
+    archived_waves,
+    practice_schema,
+    replay_schema,
+)
+from .maps import ALL_MAPS, DEFAULT, LADDER_MAPS, NextGame, Preparation, Presets, groups_for
 from .menu_check import MenuCheck
 from .migrations import migrate
 from .model import Build, Settings, layout, seed
+from .plan_library import PlanLibrary
 from .play import ownership
 from .session import Clock, macro_window
 from .starters import missing_from
@@ -105,6 +114,41 @@ def library_v7(db):
     )
 
 
+def library_v10(db):
+    """Keep ordered global lists. Older per-map priorities remain in the v9 backup."""
+    prefs = dict(db.execute("SELECT name, value FROM prefs"))
+    if "map_presets" not in prefs:
+        return
+    data = json.loads(prefs["map_presets"])
+    if "by_race" in data:
+        return
+    valid = {row[0] for row in db.execute("SELECT id FROM library")}
+    lists = {}
+    for arena, groups in data.get("lists", {}).items():
+        for group, keys in groups.items():
+            if arena != ALL_MAPS and group == DEFAULT:
+                # The old map-only Random list has no per-opponent equivalent.
+                continue
+            available = list(dict.fromkeys(k for k in keys if k in valid))
+            if available:
+                lists.setdefault(arena, {})[group] = (
+                    available if arena == ALL_MAPS else available[:1]
+                )
+    updated = Presets(
+        by_race={"Terran": lists} if lists else {},
+        enabled=data.get("enabled", True) and bool(int(prefs["active"])),
+    )
+    db.execute("UPDATE prefs SET value=? WHERE name='map_presets'", (updated.model_dump_json(),))
+
+
+def library_v19(db):
+    """Keep title recognition opt-in, independent of the retired preset option."""
+    db.execute(
+        """UPDATE prefs SET value=json_insert(value, '$.detect_loading_map', json('false'))
+           WHERE name='settings' AND json_type(value, '$.detect_loading_map') IS NULL"""
+    )
+
+
 LIBRARY_MIGRATIONS = (
     library_v1,
     library_v2,
@@ -114,6 +158,17 @@ LIBRARY_MIGRATIONS = (
     library_v6,
     library_v7,
     replay_schema,
+    practice_schema,
+    library_v10,
+    archived_estimates,
+    archived_estimates,  # v12 retries missing estimates with defensive and late groups.
+    archived_waves,
+    archive_order_queue,
+    archive_order_queue,  # v15 adds expansion starts and production around the order.
+    archive_order_queue,  # v16 separates reactive counterattacks from opening plans.
+    archive_order_queue,  # v17 adds research orders and completion markers.
+    archive_order_queue,  # v18 rechecks final fights and production before the third CC.
+    library_v19,
 )
 
 
@@ -130,10 +185,13 @@ class Service:
         self.menu_check = MenuCheck(self.folder)
         migrate(Path(path), LIBRARY_MIGRATIONS, self.folder / "backups")
         self.replays = ReplayArchive(path)
+        self.practice_history = ReplayArchive(path, practice=True)
         self.engine = create_engine(URL.create("sqlite", database=str(path)))
         self.lock = RLock()
         self.revision = 0
-        self.clock = Clock()
+        self.preparation = Preparation()
+        self.plan_library = PlanLibrary(self.folder)
+        self.clock = Clock(preparation=self.preparation)
         self.playing_offline = False
         self.manual_id = 0
         with self.engine.begin() as conn:
@@ -158,7 +216,9 @@ class Service:
                     selected=key,
                     active=key,
                     settings=defaults.model_dump_json(),
-                    map_presets=Presets(lists={ALL_MAPS: {DEFAULT: [key]}}).model_dump_json(),
+                    map_presets=Presets(
+                        by_race={"Terran": {ALL_MAPS: {DEFAULT: [key]}}}
+                    ).model_dump_json(),
                 )
                 cfg = dict(conn.execute(select(prefs)).all())
             self.selected = int(cfg["selected"])
@@ -173,6 +233,7 @@ class Service:
             self.presets = Presets.model_validate_json(cfg.get("map_presets", "{}")).clean(
                 self.builds
             )
+            self.preparation.race = self.presets.race
             # Only upgrade the original bundled opening, preserving review choices.
             original = self.builds.get(1)
             reference = seed()
@@ -202,6 +263,15 @@ class Service:
             if "stim_migrated" not in cfg:
                 put(conn, stim_migrated=1)
 
+        if any(
+            isinstance(key, str)
+            for lists in self.presets.by_race.values()
+            for groups in lists.values()
+            for keys in groups.values()
+            for key in keys
+        ):
+            self.refresh_plan_library()
+
     @property
     def practice_active(self):
         """Local launch and teardown, or a private SC2 client in another profile."""
@@ -217,12 +287,75 @@ class Service:
         with self.lock:
             return missing_from(self.builds.values())
 
+    @property
+    def has_map_plan(self):
+        return self.settings.detect_loading_map and any(
+            name in LADDER_MAPS for name in self.presets.lists
+        )
+
+    @property
+    def has_plan(self):
+        return bool(self.presets.lists.get(ALL_MAPS)) or self.has_map_plan
+
+    @property
+    def automatic(self):
+        return self.presets.enabled and (self.usable(self.active) or self.has_plan)
+
+    @property
+    def next_game(self):
+        return self.preparation.next_game
+
+    @property
+    def monitoring(self):
+        match = self.clock.match
+        return bool(
+            self.usable(self.active)
+            or self.automatic
+            or self.next_game
+            or match
+            and (match.override or match.frozen)
+        )
+
+    @property
+    def picker_enabled(self):
+        return bool(self.next_game or (self.presets.enabled and self.has_plan))
+
+    def target(self, key):
+        """The HTTP build API retains integer IDs. Replays use their participant identity."""
+        if isinstance(key, str):
+            return self.plan_library.timings[key]
+        return self.get(key)
+
+    def usable(self, key, race=None):
+        race = race or self.presets.race
+        if isinstance(key, str):
+            timing = self.plan_library.timings.get(key)
+            return timing is not None and timing.race == race
+        return race == "Terran" and key in self.builds
+
+    def refresh_plan_library(self):
+        with self.lock:
+            previous = self.plan_library.cards, self.plan_library.issue
+            if self.plan_library.refresh(self.settings.speed):
+                updated = self.presets.model_copy(deep=True).clean(
+                    self.builds, self.plan_library.cards
+                )
+                self.set_presets(updated)
+            if previous != (self.plan_library.cards, self.plan_library.issue):
+                self.revision += 1
+            if self.next_game and not self.usable(self.next_game.keys[0]):
+                self.cancel_next_game()
+
     def promote_matchup(self, key, matchup):
         """Only change the first choice for this matchup. Keep the live session intact."""
         with self.lock:
-            if matchup not in ("TvT", "TvP", "TvZ") or self.get(key).matchup != matchup:
+            race = next(
+                (r for r in ("Terran", "Zerg", "Protoss") if matchup in groups_for(r)[1:]), None
+            )
+            if not race or not self.usable(key, race) or self.target(key).matchup != matchup:
                 raise ValueError("Choose a practice build for the same matchup.")
             cfg = self.presets.model_copy(deep=True)
+            cfg.race = race
             cfg.replace(ALL_MAPS, matchup, [key, *cfg.entries(ALL_MAPS, matchup)])
             self.set_presets(cfg)
 
@@ -232,14 +365,121 @@ class Service:
             if updated != self.presets:
                 with self.engine.begin() as conn:
                     put(conn, map_presets=updated.model_dump_json())
-                self.presets = updated
+                self.apply_presets(updated)
                 self.revision += 1
+
+    def apply_presets(self, updated):
+        if updated.race != self.presets.race:
+            self.cancel_next_game()
+            self.reset_loading_choice()
+            self.preparation.race = updated.race
+            match = self.clock.match
+            if match and match.loading:
+                match.group = DEFAULT
+        self.presets = updated
+
+    def set_race(self, race):
+        with self.lock:
+            self.set_presets(self.presets.model_copy(update={"race": race}))
+
+    def use_next_game(self, key, arena="", group=""):
+        """Snapshot the explicit selection, never the multiplayer fallback lists."""
+        with self.lock:
+            keys = [key]
+            if arena:
+                if (
+                    arena not in (DEFAULT, *LADDER_MAPS)
+                    or group not in groups_for(self.presets.race)[1:]
+                ):
+                    raise ValueError("Select a current map and matchup.")
+                options = self.presets.choices(arena, group)
+                if key not in options:
+                    raise ValueError("This slot has changed.")
+                keys += [k for k in options if k != key and self.usable(k)]
+            if not self.usable(key):
+                raise ValueError("This opening is unavailable.")
+            self.preparation.next_game = NextGame(tuple(keys), group, arena)
+            self.reset_loading_choice()
+            self.revision += 1
+
+    def reset_loading_choice(self):
+        match = self.clock.match
+        if match and match.loading:
+            match.chosen = 0
+            match.dismissed = False
+            match.manual_group = False
+
+    def cancel_next_game(self):
+        with self.lock:
+            if self.next_game:
+                self.preparation.next_game = None
+                self.reset_loading_choice()
+                self.revision += 1
+
+    def pending_for(self, match):
+        if match.eligible is False:
+            return None
+        if match.override:
+            return match.override
+        if match.loading or match.awaiting_players:
+            return self.next_game
+        return None
+
+    def map_choices(self, match):
+        """Only an explicit, usable Strategy assignment outranks Multiplayer."""
+        if (
+            not self.settings.detect_loading_map
+            or not self.presets.enabled
+            or match.eligible is not True
+            or match.arena not in LADDER_MAPS
+            or match.group == DEFAULT
+        ):
+            return []
+        primary = self.presets.entries(match.arena, match.group)
+        if not primary or not self.usable(primary[0]):
+            return []
+        return [k for k in self.presets.choices(match.arena, match.group) if self.usable(k)]
+
+    def opening_choices(self, match):
+        """Single source of ordering for the picker and automatic start."""
+        override = self.pending_for(match)
+        if override:
+            options = [k for k in override.keys if self.usable(k)]
+            if options:
+                return options
+        fallback = [self.active] if self.usable(self.active) else []
+        if not self.automatic:
+            return fallback
+        multiplayer = [k for k in self.presets.choices(ALL_MAPS, match.group) if self.usable(k)]
+        return list(dict.fromkeys([*self.map_choices(match), *multiplayer])) or fallback
+
+    def match_opening(self, match):
+        if match.frozen is not None:
+            return (
+                match.frozen
+                if match.frozen in self.builds or match.frozen in self.plan_library.timings
+                else 0
+            )
+        options = self.opening_choices(match)
+        manual = (
+            match.eligible is not False
+            and self.usable(match.chosen)
+            and (not self.pending_for(match) or match.chosen in options)
+        )
+        key = match.chosen if manual else next(iter(options), 0)
+        if not match.loading and not match.awaiting_players:
+            match.frozen = key
+        return key
 
     @property
     def automatic_default(self):
-        if self.active and self.presets.enabled:
-            return self.presets.preferred(ALL_MAPS, DEFAULT, self.active)
-        return self.active
+        if self.next_game and self.usable(self.next_game.keys[0]):
+            return self.next_game.keys[0]
+        if self.automatic:
+            for key in self.presets.entries(ALL_MAPS, DEFAULT):
+                if self.usable(key):
+                    return key
+        return self.active if self.usable(self.active) else 0
 
     def use_default(self, key):
         """Promote a reference atomically, without restarting an ongoing match or practice."""
@@ -247,19 +487,23 @@ class Service:
 
     def enable_practice(self, key, *, promote=False):
         with self.lock:
-            self.get(key)
+            if key:
+                self.get(key)
+            elif not self.has_plan:
+                raise ValueError("Choose an opening first.")
             cfg = self.presets.model_copy(deep=True)
             cfg.enabled = True
             if promote:
+                cfg.race = "Terran"
                 cfg.replace(ALL_MAPS, DEFAULT, [key, *cfg.entries(ALL_MAPS, DEFAULT)])
             match = self.clock.match
             playing = match is not None and not match.loading and not self.clock.manual
-            current = self.snapshot()["id"] if playing else None
+            current = self.match_opening(match) if playing else None
             with self.engine.begin() as conn:
                 put(conn, active=key, map_presets=cfg.model_dump_json())
             if playing:
                 match.frozen = current
-            self.presets = cfg
+            self.apply_presets(cfg)
             self.active = key
             self.revision += 1
 
@@ -270,9 +514,10 @@ class Service:
                 self.clock.match is not match
                 or not match.loading
                 or self.clock.manual
-                or not self.active
-                or not self.presets.enabled
-                or key not in self.builds
+                or not self.picker_enabled
+                or match.eligible is False
+                or not self.usable(key)
+                or (self.pending_for(match) and key not in self.opening_choices(match))
             ):
                 return False
             match.chosen = key
@@ -298,8 +543,18 @@ class Service:
                 put(conn, settings=settings.model_dump_json())
             self.builds.update(added)
             self.selected = selected
+            speed_changed = self.settings.speed != settings.speed
             self.settings = settings
+            if speed_changed and self.plan_library.cards:
+                self.refresh_plan_library()
             self.revision += 1
+
+    def activate_build(self, conn, key):
+        # Integer activation is the existing Terran build API. Re-arm it
+        # even if the current plan was disarmed or belonged to another race.
+        cfg = self.presets.model_copy(update={"race": "Terran", "enabled": True})
+        put(conn, active=key, map_presets=cfg.model_dump_json())
+        return cfg
 
     def choose(self, i, activate=False):
         with self.lock:
@@ -307,11 +562,12 @@ class Service:
             with self.engine.begin() as conn:
                 put(conn, selected=i)
                 if activate:
-                    put(conn, active=i)
+                    cfg = self.activate_build(conn, i)
             self.selected = i
             if activate:
+                self.apply_presets(cfg)
                 self.active = i
-                self.clock = Clock()
+                self.clock = Clock(preparation=self.preparation)
             self.revision += 1
 
     def named_openings(self, name, player, *, exclude=None):
@@ -364,13 +620,14 @@ class Service:
                 if select_saved or activate:
                     put(conn, selected=i)
                 if activate:
-                    put(conn, active=i)
+                    cfg = self.activate_build(conn, i)
             self.builds[i] = b
             if select_saved or activate:
                 self.selected = i
             if activate:
+                self.apply_presets(cfg)
                 self.active = i
-                self.clock = Clock()
+                self.clock = Clock(preparation=self.preparation)
             self.revision += 1
             return i
 
@@ -392,13 +649,15 @@ class Service:
                 conn.execute(library.delete().where(library.c.id == i))
                 put(conn, selected=selected, active=active, map_presets=presets.model_dump_json())
             del self.builds[i]
+            if self.next_game and self.next_game.keys[0] == i:
+                self.cancel_next_game()
             self.presets = presets
             self.selected, self.active = selected, active
-            if not active and not self.clock.manual:
-                self.clock = Clock()
+            if not self.monitoring and not self.clock.manual:
+                self.clock = Clock(preparation=self.preparation)
             if self.manual_id == i:
                 if self.clock.manual:
-                    self.clock = Clock()
+                    self.clock = Clock(preparation=self.preparation)
                 self.manual_id = 0
             self.revision += 1
 
@@ -408,28 +667,31 @@ class Service:
             if action == "visibility":
                 self.clock.hidden = not self.clock.hidden
             elif action == "auto":
-                self.clock = Clock()
+                self.clock = Clock(preparation=self.preparation)
             elif action == "disarm":
+                cfg = self.presets.model_copy(update={"enabled": False})
                 with self.engine.begin() as conn:
-                    put(conn, active=0)
+                    put(conn, active=0, map_presets=cfg.model_dump_json())
+                self.presets = cfg
+                self.cancel_next_game()
                 self.active = 0
                 if not self.clock.manual:
-                    self.clock = Clock()
+                    self.clock = Clock(preparation=self.preparation)
                 self.revision += 1
             elif action in ("toggle", "reset", "start"):
                 if not self.clock.manual or action == "start":
                     selected = self.selected if i is None else i
                     self.get(selected)
                     self.manual_id = selected
-                    self.clock = Clock()
+                    self.clock = Clock(preparation=self.preparation)
                 if action == "reset":
-                    self.clock = Clock(manual=True, status="Ready")
+                    self.clock = Clock(manual=True, status="Ready", preparation=self.preparation)
                 else:
                     if (
                         self.clock.status == "Complete"
                         or self.clock.elapsed(now) >= self.get(self.manual_id).cutoff
                     ):
-                        self.clock = Clock()
+                        self.clock = Clock(preparation=self.preparation)
                     self.clock.toggle(now)
             else:
                 raise ValueError("Unknown control")
@@ -438,11 +700,11 @@ class Service:
     def snapshot(self):
         with self.lock:
             c = self.clock
-            i = self.manual_id if c.manual else self.active
-            if not c.manual and c.match and (self.presets.lists or c.match.frozen is not None):
-                i = c.match.resolve(self.presets, self.active, self.builds)
+            i = self.manual_id if c.manual else self.active if self.usable(self.active) else 0
+            if not c.manual and c.match:
+                i = self.match_opening(c.match)
             elapsed = c.elapsed(monotonic())
-            cutoff = self.builds[i].cutoff if i else 0
+            cutoff = self.target(i).cutoff if i else 0
             # A fractional clock can stop just shy of cutoff. Wait for confirmation
             # before ending the strip, even if interpolation reaches the boundary.
             if not c.manual and 0 <= c.sample < cutoff:
@@ -452,10 +714,21 @@ class Service:
                 c.base = elapsed = cutoff
             if not i:
                 elapsed = 0
-            status = c.status if i else "Inactive"
+            waiting = self.picker_enabled and c.status in (
+                "Waiting for SC2",
+                "SC2 disconnected",
+                "Menu / loading",
+                "Replay",
+            )
+            status = c.status if i or waiting else "Inactive"
             live = status in ("In game", "Game paused")
             macro = bool(
-                i and not c.manual and live and self.settings.macro_enabled and c.sample >= cutoff
+                i
+                and self.usable(i, "Terran")
+                and not c.manual
+                and live
+                and self.settings.macro_enabled
+                and c.sample >= cutoff
             )
             cycle = (
                 macro_window(
@@ -471,7 +744,8 @@ class Service:
             )
             visible = not c.hidden and (strip or cycle is not None)
             return {
-                "id": i,
+                "id": i if isinstance(i, int) else 0,
+                **({"opening": i} if isinstance(i, str) else {}),
                 "active": self.active,
                 "selected": self.selected,
                 "manual": c.manual,

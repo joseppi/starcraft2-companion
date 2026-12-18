@@ -6,7 +6,6 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
-    QFileDialog,
     QInputDialog,
     QLineEdit,
     QListWidgetItem,
@@ -31,6 +30,9 @@ from .maps_ui import Maps
 from .match_ui import MatchOverlay
 from .model import MATCHES, stamp
 from .planning.catalog import TAGS, opening, presentation
+from .planning.readiness import build_benchmark
+from .play.replay_viewer import ReplayViewer
+from .play.ticket_art import PlayArt
 from .replay_store import REVIEWED_NAME, ReplayStore
 from .sc2_icons import GameIcons
 from .sidebar import OpeningList, OpeningTitle, SidebarSplit, build_subtitle, build_summary
@@ -39,7 +41,19 @@ from .updates import Updates
 from .version import VERSION
 from .vod_ui import VideoEditor
 from .vods import DEFAULTS, card_links, recording_key
-from .widgets import Preview, box, button, card, combo, desktop_style, label, row, set_badge
+from .widgets import (
+    Preview,
+    box,
+    button,
+    card,
+    choose_replay,
+    combo,
+    desktop_style,
+    fit_ticket_page,
+    label,
+    row,
+    set_badge,
+)
 from .windows import Hotkeys, bounds, find_game
 
 AUTO_HELP = {
@@ -119,6 +133,7 @@ class Window(QWidget):
         )
         self.discover = None
         self.collections = {}
+        self.replay_viewer = ReplayViewer(self)
         self.replay_positions = {}
         self.scan_replays = native
         self.custom_vods = ReplayStore.saved_vods(service.folder / "discover")
@@ -288,6 +303,14 @@ class Window(QWidget):
         root.addWidget(self.guide, 1)
         self.guide.pages.addWidget(self.library)
         self.browsing = Browser(self)
+        self.browsing.images_ready.connect(self.update_plan_art)
+        if (
+            native
+            and self.pack.folder
+            and service.plan_library.timings
+            and self.browsing.installed is None
+        ):
+            self.browsing.load_icons()
         self.preview.drill_finished.connect(lambda: self.guide.complete("drill"))
         self.search.textChanged.connect(self.populate)
         self.filter.currentIndexChanged.connect(self.populate)
@@ -336,9 +359,11 @@ class Window(QWidget):
         for collection in self.collections.values():
             collection.hide()
 
-    def show_tickets(self, saved, *, replays=None, key="", preview=None):
+    def show_tickets(self, saved, *, replays=None, key="", preview=None, history=None):
         from .browsing.collection import Collection
 
+        if preview is not None and preview.practice:
+            saved, history, replays, key = True, True, True, preview.origin
         self.hide_maps()
         if self.play:
             self.play.hide()
@@ -353,7 +378,7 @@ class Window(QWidget):
         (self.library_tab if saved else self.discover_tab).setChecked(True)
         self.import_button.show()
         page.show()
-        page.open_view(replays=replays, key=key, preview=preview)
+        page.open_view(replays=replays, key=key, preview=preview, history=history)
         return page
 
     def show_discover(self, *, find_tank=False, source=None):
@@ -410,6 +435,9 @@ class Window(QWidget):
 
     def show_maps(self):
         self.hide_tickets()
+        self.service.refresh_plan_library()
+        if self.native and self.pack.folder and self.browsing.installed is None:
+            self.browsing.load_icons()
         if self.play:
             self.play.hide()
         if self.discover:
@@ -521,6 +549,11 @@ class Window(QWidget):
 
     def shutdown(self):
         self.closing = True
+        if self.replay_viewer.current:
+            self.replay_viewer.stop()
+            self.replay_viewer.wait()
+        if self.maps:
+            self.maps.strategy.jobs.shutdown()
         for collection in self.collections.values():
             collection.shutdown()
         self.browsing.settings.sync()
@@ -594,8 +627,13 @@ class Window(QWidget):
                 if not all(term in search for term in terms):
                     continue
                 prefix = "★  " if b.favorite else ""
-                subtitle = build_subtitle(b, card_info, with_map=False)
-                meta = f"{b.matchup}  ·  {stamp(b.cutoff)}"
+                point = build_benchmark(b, card_info)
+                subtitle = build_subtitle(b, card_info, with_map=False, point=point)
+                meta = (
+                    point.footer(b.matchup)
+                    if point
+                    else f"{b.matchup}  ·  Cutoff {stamp(b.cutoff)}"
+                )
                 links = card_links(origin, self.custom_vods.get(origin)) if origin else ()
                 name = b.name
                 if b.source == "Replay" and name == f"{b.player} · {b.map_name}":
@@ -607,7 +645,7 @@ class Window(QWidget):
                         subtitle,
                         meta,
                         tag,
-                        card_info.army,
+                        point.counts if point else card_info.army,
                         i == automatic,
                         links,
                         map_card,
@@ -637,6 +675,7 @@ class Window(QWidget):
                     armed=armed,
                     links=links,
                     map_card=map_card,
+                    replay_card=self.browsing.saved.get(i) if isinstance(i, str) else None,
                 )
                 if isinstance(i, str):
                     item.setToolTip(summary(self.browsing.saved[i]))
@@ -765,6 +804,8 @@ class Window(QWidget):
             if self.last_revision != s.revision:
                 self.refresh()
             state = s.snapshot()
+            if self.maps and self.maps.isVisible() and self.maps.queued != s.next_game:
+                self.maps.show_queue()
         if (
             self.match_overlay.testing
             and self.native
@@ -782,11 +823,11 @@ class Window(QWidget):
             return
         with s.lock:
             state = s.snapshot()
-            i = state["id"]
+            i = state.get("opening", state["id"])
             # Before SC2 supplies a match, show the same Default as Game Plan.
             # The saved fallback ID can differ after a manual drag in Game Plan.
             current = i if state["manual"] or s.clock.match else s.automatic_default
-            title = s.get(current).name if current else ""
+            title = s.target(current).name if current else ""
             cycle = state["macro_cycle"]
             notify = False
             if self.macro_match is not s.clock.match:
@@ -794,7 +835,7 @@ class Window(QWidget):
                 self.last_macro = None
             if cycle is not None:
                 token = (i, cycle, s.settings.macro_interval)
-                age = state["game_time"] - s.get(i).cutoff - cycle * s.settings.macro_interval
+                age = state["game_time"] - s.target(i).cutoff - cycle * s.settings.macro_interval
                 notify = token != self.last_macro and age < 1 and state["status"] == "In game"
                 self.last_macro = token
                 # Interpolate only the line. Confirmed samples control panel visibility.
@@ -805,7 +846,12 @@ class Window(QWidget):
                 and cycle is None
                 and self.current_plan != (s.revision, i)
             ):
-                self.overlay.load(s.get(i), self.pack, s.settings)
+                build = s.target(i)
+                replay = isinstance(i, str)
+                pack = self.pack
+                if replay:
+                    pack = PlayArt(pack, self.browsing.installed).coaching(build, build.race)
+                self.overlay.load(build, pack, s.settings, practice=replay)
                 self.overlay.setWindowOpacity(s.settings.opacity)
                 self.current_plan = (s.revision, i)
                 self.next_bounds = 0
@@ -852,8 +898,8 @@ class Window(QWidget):
                 self.tray_status.setText(text[:60])
             self.show_overlay.setVisible(state["hidden"])
             using = bool(
-                state["active"]
-                and s.presets.enabled
+                s.automatic
+                and s.presets.race == "Terran"
                 and s.presets.entries(ALL_MAPS, DEFAULT)[:1] == [state["selected"]]
             )
             self.activate.setText("Using as default" if using else "Use this Build Order")
@@ -994,7 +1040,7 @@ class Window(QWidget):
 
     def use_opening(self):
         key = self.service.selected
-        old = self.service.presets.entries(ALL_MAPS, DEFAULT)[:1]
+        old = self.service.presets.entries(ALL_MAPS, DEFAULT, race="Terran")[:1]
         try:
             self.service.use_default(key)
             if is_tank_drop(self.service.get(key)):
@@ -1080,6 +1126,13 @@ class Window(QWidget):
     def set_text_size(self, percent):
         self.text_percent = percent
         self.setStyleSheet(desktop_style(percent))
+        for page in (
+            *getattr(self, "collections", {}).values(),
+            getattr(self, "play", None),
+            getattr(self, "maps", None),
+        ):
+            if page is not None:
+                fit_ticket_page(page)
         if hasattr(self, "header"):
             self.fit_header()
         for view in self.findChildren(Preview):
@@ -1088,6 +1141,18 @@ class Window(QWidget):
             items.doItemsLayout()
         for page in getattr(self, "collections", {}).values():
             page.side.list.doItemsLayout()
+        if getattr(self, "maps", None):
+            self.maps.arrange()
+
+    def update_plan_art(self):
+        if self.closing:
+            return
+        if self.maps and self.maps.isVisible():
+            self.maps.refresh()
+        if self.match_overlay.picker:
+            self.match_overlay.picker.signature = None
+        if self.current_plan and isinstance(self.current_plan[1], str):
+            self.current_plan = None
 
     def use_game_icons(self, path):
         if self.service.settings.icons != path:
@@ -1096,6 +1161,7 @@ class Window(QWidget):
             except (SQLAlchemyError, ValueError):
                 self.issue = "Icons loaded for this session. Could not save the selection."
         self.pack = self.game_icons.pack(path)
+        self.update_plan_art()
         self.last_revision = -1
         self.current_plan = None
         self.tick()
@@ -1191,13 +1257,17 @@ class Window(QWidget):
         dlg.deleteLater()
         self.tick()
 
-    def import_build(self, path=""):
+    def in_practice_history(self):
+        page = self.collections.get(True)
+        return bool(page and page.isVisible() and page.history)
+
+    def import_build(self, path="", *, history=None):
+        if history is None:
+            history = self.in_practice_history()
         if not path:
-            path, _ = QFileDialog.getOpenFileName(
-                self, "Open replay", "", "SC2 replay (*.SC2Replay)"
-            )
+            path = choose_replay(self, "Review practice game" if history else "Open replay")
         if path:
-            self.show_tickets(False, replays=True).import_replay(path)
+            self.show_tickets(history, replays=True, history=history).import_replay(path)
 
     def dragEnterEvent(self, e):
         urls = e.mimeData().urls()
@@ -1212,4 +1282,5 @@ class Window(QWidget):
         if not path.lower().endswith(".sc2replay"):
             return
         e.acceptProposedAction()
-        QTimer.singleShot(0, lambda: self.import_build(path))
+        history = self.in_practice_history()
+        QTimer.singleShot(0, lambda: self.import_build(path, history=history))

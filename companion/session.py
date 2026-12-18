@@ -1,11 +1,11 @@
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import Event, Thread
 from time import perf_counter as monotonic
 
 import httpx
 
-from .maps import DEFAULT, Match
+from .maps import DEFAULT, Match, Preparation, playing_pair
 
 
 def macro_window(sample, cutoff, interval, duration):
@@ -28,6 +28,8 @@ class Clock:
     fractional: bool = False
     rollback: float | None = None
     match: Match | None = None
+    preparation: Preparation = field(default_factory=Preparation)
+    loading_screen_at: float | None = None
 
     def elapsed(self, now):
         delta = max(now - self.anchor, 0)
@@ -50,6 +52,7 @@ class Clock:
         self.status = "Paused" if self.status == "Running" else "Running"
 
     def update(self, game, ui, now, *, sampled=None):
+        self.loading_screen_at = None
         if self.manual:
             return
         t = game.get("displayTime")
@@ -80,9 +83,18 @@ class Clock:
             if not self.match or not self.match.loading:
                 self.match = Match()
             self.match.last_loading = now
+            # A zero clock alone can mean the first in-game frame. Only a fresh,
+            # explicit loading screen allows a title capture, even with late races.
+            if (
+                loading
+                and not t
+                and len(screens) == 1
+                and (not players or (playing_pair(players) and not ended))
+            ):
+                self.loading_screen_at = now
             # /game can still describe the previous game when /ui first changes.
             if not t and not ended:
-                self.match.observe_players(players)
+                self.match.observe_players(players, self.preparation.race)
         elif exited or not players or ended or (screens and self.match and self.match.loading):
             # /ui may clear the loading screen before /game publishes the players.
             between_reports = (
@@ -115,14 +127,19 @@ class Clock:
         if not self.match:
             self.match = Match()
         if self.match.loading or self.match.awaiting_players:
-            self.match.observe_players(players)
-            self.match.awaiting_players = (
-                t <= 5
-                and not self.match.manual_group
-                and self.match.group == DEFAULT
-                and (
-                    len(players) < 2
-                    or (len(players) == 2 and not all(p.get("race") for p in players))
+            self.match.observe_players(players, self.preparation.race)
+            # Only a running 1v1 consumes a plan. The loading event can be
+            # skipped entirely, or it can precede a cancelled connection.
+            if playing_pair(players) and self.match.override is None:
+                self.match.override = self.preparation.next_game
+                self.preparation.next_game = None
+            self.match.awaiting_players = t <= 5 and (
+                len(players) < 2
+                or (
+                    len(players) == 2
+                    and not self.match.manual_group
+                    and self.match.group == DEFAULT
+                    and not all(p.get("race") for p in players)
                 )
             )
         self.match.loading = False
@@ -142,6 +159,7 @@ class Clock:
         self.status = "In game"
 
     def fail(self, now):
+        self.loading_screen_at = None
         if not self.manual:
             if self.match and self.match.loading and now - self.match.last_loading > 5:
                 self.match = None
@@ -166,7 +184,7 @@ class Poller(Thread):
                     idle = (
                         self.service.practice_active
                         or clock.manual
-                        or (not self.service.active and not self.service.menu_check.enabled)
+                        or (not self.service.monitoring and not self.service.menu_check.enabled)
                     )
                 if idle:
                     deadline = 0
@@ -187,7 +205,7 @@ class Poller(Thread):
                             clock.update(game, ui, monotonic(), sampled=sampled)
                             self.service.menu_check.sample(game, ui)
                             if (
-                                (self.service.presets.lists and self.service.presets.enabled)
+                                self.service.picker_enabled
                                 or (
                                     self.service.menu_check.enabled
                                     or clock.status in ("In game", "Game paused")

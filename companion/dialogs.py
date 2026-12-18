@@ -628,11 +628,11 @@ class Preferences(QDialog):
         )
         cycles.addStretch()
 
-        picker = box(loading, 6, 12)
+        picker = box(loading, 6, 8)
         option(picker, "loading_enabled", "Show opening picker during loading")
         picker.addWidget(
             label(
-                "With the picker off, automatic practice still uses your Game Plan presets.",
+                "Automatic practice still uses Game Plan when the picker is hidden.",
                 "hint",
                 True,
             )
@@ -641,11 +641,24 @@ class Preferences(QDialog):
         picker.addWidget(self.test_loading)
         picker.addWidget(
             label(
-                "Drag to move, resize from a corner or double-click to reset. Loading screen changes save immediately, even if you cancel Settings.",
+                "Drag to move, resize from a corner or double-click to reset. "
+                "Position and size save immediately.",
                 "hint",
                 True,
             )
         )
+        picker.addSpacing(8)
+        option(picker, "detect_loading_map", "Read the map name during loading")
+        picker.addWidget(
+            label(
+                "Use the first Strategy opening for this map and matchup. "
+                "Otherwise, use Multiplayer. Windows reads only the title area locally. "
+                "Companion never saves or uploads the image.",
+                "hint",
+                True,
+            )
+        )
+        picker.addWidget(label("Blizzard hasn’t confirmed this use for ladder play.", "warn", True))
         picker.addStretch()
 
         self.sections.addItem("Desktop")

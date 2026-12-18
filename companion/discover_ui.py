@@ -21,8 +21,10 @@ from .browsing.openings import REVIEW
 from .dialogs import Review
 from .getting_started import TANK_NAME, GuideCue, is_tank_drop
 from .map_depot import MapCard
-from .model import DensityError, layout, precise, stamp
+from .model import DensityError, layout, precise
 from .planning.catalog import TAGS, opening
+from .planning.readiness import ESTIMATED, Benchmark, build_benchmark
+from .planning.readiness import REVIEWED as REVIEWED_POINTS
 from .planning.spec import LOOPS
 from .replay_store import PAGE_SIZE, REVIEWED, REVIEWED_NAME, SORTS, ReplayStore, patch_warning
 from .sidebar import OpeningList, OpeningTitle, SidebarSplit
@@ -197,6 +199,8 @@ class Discover(QWidget):
             # The reviewed Tank Drop predates the supported patch range. Keep its warning.
             self.compatible.setChecked(not find_tank)
             self.with_vod.setChecked(False)
+            with QSignalBlocker(self.browse.defenses):
+                self.browse.defenses.setChecked(False)
         self.change_event(0, find_tank=find_tank)
 
     def find_tank_drop(self):
@@ -242,7 +246,7 @@ class Discover(QWidget):
         self.direction.setAccessibleName(f"{order} · reverse order")
         self.direction.setToolTip(f"{order} · click to reverse")
         if self.sort.currentText() == "Tag":
-            tags = list(TAGS)
+            tags = [self.strategy.itemText(i) for i in range(1, self.strategy.count())]
             self.sort.setToolTip(" → ".join(reversed(tags) if self.descending else tags))
         else:
             self.sort.setToolTip(f"{self.sort.currentText()} · {order}")
@@ -324,7 +328,12 @@ class Discover(QWidget):
                     self.browse.add_card(b)
                     continue
                 event = REVIEWED_NAME if b.event == REVIEWED else discovery.EVENTS[b.event].name
-                when = stamp(b.ready / LOOPS)
+                point = Benchmark(b.ready, ESTIMATED, b.army)
+                # The compact legacy index has the team number, not the player ID.
+                # Read only potential matches to verify the exact participant and cues.
+                if any(origin == b.origin for origin, _ in REVIEWED_POINTS):
+                    build = self.store.load(b.id)
+                    point = build_benchmark(build, opening(build)) or point
                 date = b.played[:10]
                 if self.sort.currentText() == "Patch":
                     date = b.version or "Unknown patch"
@@ -333,9 +342,9 @@ class Discover(QWidget):
                     self.host.pack,
                     b.name,
                     date,
-                    f"{b.matchup}  ·  {when}",
+                    point.footer(b.matchup),
                     b.tag,
-                    b.army,
+                    point.counts,
                     links=links,
                     map_card=MapCard(
                         b.map_name,
@@ -344,6 +353,7 @@ class Discover(QWidget):
                         f"{b.player} vs {b.opponent}   ·   {b.played[:10]}",
                     ),
                     note=(
+                        f"{point.hint}\n"
                         f"{b.player} vs {b.opponent} · {event} · {b.played} · {b.version}\n"
                         f"{b.map_name} · {b.disruption or 'No early loss flagged'}"
                         + "".join(f"\n{link.label}" for link in links)

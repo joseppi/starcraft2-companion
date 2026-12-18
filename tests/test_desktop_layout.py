@@ -1,5 +1,5 @@
 import pytest
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, Qt
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QComboBox, QLabel, QPushButton
@@ -86,7 +86,8 @@ def test_saved_names_targets_and_clickable_icons(library, service, app):
     assert not original.icon().isNull()
     summary, meta, tag, quantities, armed = original.data(OpeningCard.details)
     assert (summary, tag, quantities) == ("16 Marines + 2 Medivacs", "Timing", (16, 2))
-    assert armed and meta.endswith("4:35") and "Automatic practice" in original.toolTip()
+    assert armed and meta.endswith("Ready 4:33.53") and "Automatic practice" in original.toolTip()
+    assert "4:35 practice" in original.toolTip()
     assert items.visualItemRect(original).height() == OpeningCard.height <= 100
     name = "Another name " * 7
     key = service.save(service.get(1).model_copy(update={"name": name.strip()}), select_saved=False)
@@ -94,7 +95,7 @@ def test_saved_names_targets_and_clickable_icons(library, service, app):
     app.processEvents()
     target = next(items.item(i) for i in range(2) if items.item(i).data(Qt.UserRole) == key)
     assert target.text().endswith(name.strip())
-    assert name.strip() in target.toolTip() and "Marine, Medivac" in target.toolTip()
+    assert name.strip() in target.toolTip() and "16 × Marine  ·  2 × Medivac" in target.toolTip()
     assert target.data(OpeningCard.details)[0] == summary
     icon = items.visualItemRect(target).bottomRight() - QPoint(44, 44)
     QTest.mouseClick(items.viewport(), Qt.LeftButton, pos=icon)
@@ -149,7 +150,7 @@ def test_icon_strip_uses_lower_right_without_overlapping_text():
                     assert strip.width() == visible * strip.height()
                     assert strip.left() >= bounds.left() + footer + 8
                     assert not strip.intersects(title)
-                    assert visible == (3 if count == 4 and width - footer < 192 else count)
+                    assert visible == (3 if count == 4 and width - footer < 88 else count)
                     assert strip.height() >= 20
                     if width >= 365 and title.height() == 20 and count <= 2:
                         assert strip.height() == 72
@@ -330,6 +331,53 @@ def test_tall_rows_keep_visible_selection_when_window_shrinks(library, service, 
     library.resize(1300, 900)
     app.processEvents()
     assert items.verticalScrollBar().value() == 0
+
+
+def test_window_resolution_shortcuts(library, app):
+    hd, full_hd = QSize(1280, 720), QSize(1920, 1080)
+    qhd, uhd = QSize(2560, 1440), QSize(3840, 2160)
+    library.resize(1500, 900)
+    library.preview.slider.setValue(27600)
+    library.search.setFocus()
+    QTest.keyClick(library.search, Qt.Key_Down, Qt.ControlModifier | Qt.ShiftModifier)
+    assert library.size() == QSize(1500, 900)
+    for key, steps in (
+        (Qt.Key_Down, [hd, hd]),
+        (Qt.Key_Up, [full_hd, qhd, uhd, uhd]),
+        (Qt.Key_Down, [qhd, full_hd, hd]),
+    ):
+        for size in steps:
+            QTest.keyClick(library.search, key, Qt.ControlModifier)
+            app.processEvents()
+            assert library.size() == size
+            assert library.preview.slider.value() == 27600
+
+
+def test_resolution_shortcut_restores_a_maximized_window(library, app):
+    library.resize(1920, 1080)
+    library.showMaximized()
+    app.processEvents()
+    # The maximized window on Qt's 800 × 800 test display has less area than 720p.
+    QTest.keyClick(library, Qt.Key_Up, Qt.ControlModifier)
+    app.processEvents()
+    assert not library.isMaximized()
+    assert library.size() == QSize(1280, 720)
+    assert library.screen().availableGeometry().contains(library.frameGeometry().topLeft())
+
+
+def test_resolution_shortcut_targets_the_active_window(library, service, app):
+    library.resize(1600, 900)
+    review = Review(library, [service.get(1)], 1)
+    review.resize(1600, 900)
+    review.setModal(True)
+    review.show()
+    app.processEvents()
+    try:
+        QTest.keyClick(review.table, Qt.Key_Up, Qt.ControlModifier)
+        assert review.size() == QSize(1920, 1080)
+        assert library.size() == QSize(1600, 900)
+    finally:
+        review.reject()
 
 
 def test_windows_remember_separate_geometry(library, service, app):

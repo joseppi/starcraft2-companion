@@ -1,18 +1,20 @@
 import re
 from bisect import bisect_left, bisect_right
 from math import ceil
-from threading import Thread
+from threading import Event, Thread
 from zipfile import BadZipFile
 
-from PySide6.QtCore import QRect, QSignalBlocker, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEventLoop, QRect, QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLayout,
+    QProgressDialog,
     QPushButton,
     QScrollArea,
     QScrollBar,
@@ -31,6 +33,7 @@ from .planning.history import ProductionHistory
 from .planning.production import MIN_CARD_SIZE, Production
 from .planning.tiles import Tile, Tiles
 from .recall import RecallDrill, is_recall_step
+from .sc2_paths import replay_directory
 from .sidebar import OpeningTitle, PreviewSplit
 from .timeline import CC_ACCENT, Timeline
 
@@ -92,6 +95,16 @@ def art_scale(widget):
     return max(1.0, min(2.0, round(min(window.width() / 1600, window.height() / 960) * 20) / 20))
 
 
+def fit_ticket_page(page):
+    """Keep control labels readable alongside larger tickets, respecting desktop text settings."""
+    growth = round(6 * (art_scale(page) - 1))
+    percent = getattr(page.window(), "text_percent", 100)
+    target = round(percent * (1 + growth / 10)) if growth else 0
+    if target != getattr(page, "_ticket_percent", 0):
+        page._ticket_percent = target
+        page.setStyleSheet(desktop_style(target) if target else "")
+
+
 def desktop_style(percent):
     if percent == 100:
         return STYLE
@@ -100,6 +113,57 @@ def desktop_style(percent):
         lambda m: f"{m[1]}{round(int(m[2]) * percent / 100)}px",
         STYLE,
     )
+
+
+class _ReplaySearch(Thread):
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.stop = Event()
+        self.directory = ""
+
+    def found(self, directory):
+        self.directory = directory
+
+    def run(self):
+        self.directory = replay_directory(self.stop.is_set, self.found)
+
+
+def choose_replay(parent, title="Open replay"):
+    # Keep Qt painting while the disk is busy. Only show progress on a slow search.
+    search = _ReplaySearch()
+    grace = QEventLoop()
+    progress = None
+
+    def check_done():
+        if not search.is_alive():
+            if progress is None:
+                grace.quit()
+            else:
+                progress.accept()
+
+    timer = QTimer(grace, singleShot=True, interval=600)
+    timer.timeout.connect(grace.quit)
+    poll = QTimer(interval=16)
+    poll.timeout.connect(check_done)
+    search.start()
+    timer.start()
+    poll.start()
+    grace.exec(QEventLoop.ExcludeUserInputEvents)
+    timer.stop()
+    if search.is_alive():
+        progress = QProgressDialog(
+            "Finding your latest multiplayer game…", "Browse now", 0, 0, parent
+        )
+        progress.setWindowTitle(title)
+        progress.exec()
+        # A pending disk read can finish after the player starts browsing.
+        search.stop.set()
+        progress.deleteLater()
+    poll.stop()
+    path, _ = QFileDialog.getOpenFileName(
+        parent, title, search.directory, "SC2 replay (*.SC2Replay)"
+    )
+    return path
 
 
 def label(text="", style="", wrap=False):
@@ -111,12 +175,12 @@ def label(text="", style="", wrap=False):
     return w
 
 
-def set_badge(widget, tag):
+def set_badge(widget, tag, *, styles=TAGS):
     if not tag:
         widget.hide()
         widget.clear()
         return
-    color, bg, tip = TAGS[tag]
+    color, bg, tip = styles[tag]
     widget.setText(tag)
     widget.setToolTip(tip)
     widget.setAlignment(Qt.AlignCenter)

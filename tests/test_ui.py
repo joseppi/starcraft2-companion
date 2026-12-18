@@ -217,16 +217,18 @@ def test_review_ambiguous(window, app):
     dlg.reject()
 
 
-def test_drop_and_file_picker_open_the_matching_replay_preview(window, app, monkeypatch, tmp_path):
+def test_drop_and_file_picker_open_the_matching_replay_preview(
+    window, app, monkeypatch, replay_picker
+):
     from PySide6.QtCore import QMimeData, QUrl
 
-    path = str(tmp_path / "example.SC2Replay")
-    picker = Mock(return_value=(path, ""))
-    monkeypatch.setattr("companion.window.QFileDialog.getOpenFileName", picker)
+    picker, replay = replay_picker
+    path = str(replay)
+    picker.return_value = (path, "")
     show = Mock()
     monkeypatch.setattr(window, "show_tickets", show)
     window.import_build()
-    show.assert_called_once_with(False, replays=True)
+    show.assert_called_once_with(False, replays=True, history=False)
     show.return_value.import_replay.assert_called_once_with(path)
     show.reset_mock()
     data = QMimeData()
@@ -235,7 +237,7 @@ def test_drop_and_file_picker_open_the_matching_replay_preview(window, app, monk
     drop.mimeData.return_value = data
     window.dropEvent(drop)
     app.processEvents()
-    show.assert_called_once_with(False, replays=True)
+    show.assert_called_once_with(False, replays=True, history=False)
     show.return_value.import_replay.assert_called_once_with(data.urls()[0].toLocalFile())
     picker.assert_called_once()
 

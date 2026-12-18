@@ -154,18 +154,17 @@ def test_hidden_library_and_no_game_window(app, service, monkeypatch):
     w.shutdown()
 
 
-def test_replay_picker_cancel_keeps_private_clipboard_and_selection(app, service, monkeypatch):
+def test_replay_picker_cancel_keeps_private_clipboard_and_selection(app, service, replay_picker):
     assert app.platformName() == "offscreen"
     app.clipboard().setText("existing clipboard")
     window = Window(service, False)
 
-    def cancel(parent, title, folder, pattern):
-        assert parent is window and "*.SC2Replay" in pattern
-        return "", ""
-
-    monkeypatch.setattr("companion.window.QFileDialog.getOpenFileName", cancel)
+    picker, replay = replay_picker
     try:
         window.import_build()
+        picker.assert_called_once_with(
+            window, "Open replay", str(replay.parent), "SC2 replay (*.SC2Replay)"
+        )
         assert app.clipboard().text() == "existing clipboard"
         assert not window.collections and service.active == service.selected == 1
     finally:

@@ -62,6 +62,7 @@ def test_reload_target(tmp_path):
         "discover-openings",
         "saved-replays",
         "saved-openings",
+        "practice-history",
     ],
 )
 def test_reload_during_preview(app, service, view, monkeypatch):

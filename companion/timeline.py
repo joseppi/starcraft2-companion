@@ -8,11 +8,11 @@ from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap, QPolyg
 from PySide6.QtWidgets import QWidget
 
 from .artwork import default_icon
-from .cue_highlights import CueHighlights, draw_badges, draw_cursor, draw_icon
+from .cue_highlights import CueHighlights, draw_badges, draw_cursor, draw_icon, draw_upgrade
 from .model import STRUCTURES, groups, layout, precise, stamp
 from .planning.catalog import timeline_goals
 from .planning.spec import CC, MOVES, UNITS
-from .research import RESEARCH
+from .research import RESEARCH, RESEARCH_NAMES
 from .research import key as research_key
 
 CC_ACCENT = "#d1adff"
@@ -603,13 +603,16 @@ class Timeline(QWidget):
                     related = any(c is self.related_cue for c in self.clusters.get(id(cue), ()))
                 if related:
                     p.fillRect(rect, QColor(100, 230, 209, 55))
+                upgrade = cue.structure if cue.structure in RESEARCH_NAMES else None
                 if self.overlay:
                     state = self.highlights.state(cue, self.t, focus)
-                    draw_icon(p, rect, image, state, cue is focus)
+                    draw_icon(p, rect, image, state, cue is focus, upgrade)
                 elif number := self.expansions.get(id(cue)):
                     self.draw_expansion(p, rect, image, number, cue is self.hovered)
                 else:
                     p.drawImage(rect, image)
+                    if upgrade:
+                        draw_upgrade(p, rect.toRect(), upgrade)
                 if related or cue is self.hovered:
                     p.setBrush(Qt.NoBrush)
                     p.setPen(QPen(QColor("#69e3cb"), 2 if related else 1.5))

@@ -39,7 +39,7 @@ FIRST_MATCH = {
     ),
     "matchups": (
         "Set up every matchup",
-        "In Game Plan → All maps, put Tank Drop first for TvT, TvP and TvZ.",
+        "In Game Plan → Multiplayer, put Tank Drop first for TvT, TvP and TvZ.",
     ),
     "overlay": (
         "Customize in-game overlay",
@@ -685,13 +685,17 @@ class GettingStarted(QWidget):
             return
         s = self.service
         with s.lock:
-            if s.active and s.presets.enabled and all(self.assigned(race) for race in self.groups):
+            if (
+                s.presets.race == "Terran"
+                and s.automatic
+                and all(self.assigned(race) for race in self.groups)
+            ):
                 self.complete("matchups")
             else:
                 self.refresh()
 
     def assigned(self, race):
-        keys = self.service.presets.entries(ALL_MAPS, race)
+        keys = self.service.presets.entries(ALL_MAPS, race, race="Terran")
         return bool(keys) and is_tank_drop(self.service.builds.get(keys[0]))
 
     def update_headers(self):

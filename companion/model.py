@@ -194,6 +194,7 @@ class OverlayLayout(Model):
 class Settings(OverlayLayout):
     macro_layout: OverlayLayout = Field(default_factory=OverlayLayout)
     loading_enabled: bool = True
+    detect_loading_map: bool = Field(default=False, strict=True)
     strip_enabled: bool = True
     macro_enabled: bool = False
     macro_interval: int = Field(default=30, ge=10, le=120)

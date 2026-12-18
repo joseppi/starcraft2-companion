@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from contextlib import closing
 
@@ -72,6 +73,26 @@ def test_empty_personal_library_stays_empty(tmp_path):
         assert reopened.selected == reopened.active == 0
     finally:
         reopened.engine.dispose()
+
+
+def test_v18_title_recognition_stays_off_and_preserves_existing_settings(service):
+    path = service.folder / "library.sqlite"
+    old = service.settings.model_dump(mode="json", exclude={"detect_loading_map"})
+    old.update(loading_enabled=False, macro_interval=45)
+    service.engine.dispose()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA user_version=18")
+        db.execute("UPDATE prefs SET value=? WHERE name='settings'", (json.dumps(old),))
+    reopened = Service(path)
+    try:
+        assert reopened.settings.model_dump(mode="json") == {**old, "detect_loading_map": False}
+        assert reopened.presets == service.presets
+    finally:
+        reopened.engine.dispose()
+    (backup,) = (service.folder / "backups").glob("library-v18-*.sqlite")
+    query = "SELECT value FROM prefs WHERE name='settings'"
+    assert json.loads(read(backup, query)[0][0]) == old
+    assert json.loads(read(path, query)[0][0]) == {**old, "detect_loading_map": False}
 
 
 def test_catalog_backup_includes_committed_wal_content(tmp_path):

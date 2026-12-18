@@ -20,10 +20,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .artwork import GOLD
+from .browsing.engagements.presentation import STYLES
 from .map_hover import MapHover
 from .model import precise, stamp
 from .planning.catalog import TAGS, timeline_goals
 from .planning.counts import counts_for
+from .planning.readiness import build_benchmark
+from .planning.spec import LOOPS
 from .timeline import ARMY_SLOT
 from .vod_ui import activate_link, show_choices, video_icon
 
@@ -141,6 +145,9 @@ class SidebarSplit(QSplitter):
         self.settings.remove(self.key)
         self.fit()
 
+    def default_width(self, available):
+        return max(326, min(470, available // 4))
+
     def fit(self):
         # Preserve the user's preferred width across temporary window constraints.
         available = self.width() - self.handleWidth()
@@ -150,9 +157,10 @@ class SidebarSplit(QSplitter):
             self.setSizes([30, available - 30])
             return
         self.widget(0).setMaximumWidth(max(sidebar.minimumWidth(), (available - 1) // 2))
-        default = max(326, min(470, available // 4))
         width = min(
-            self.preferred or default, self.widget(0).maximumWidth(), sidebar.maximumWidth()
+            self.preferred or self.default_width(available),
+            self.widget(0).maximumWidth(),
+            sidebar.maximumWidth(),
         )
         self.setSizes([width, available - width])
 
@@ -190,8 +198,11 @@ class PreviewSplit(QSplitter):
                 except (TypeError, ValueError):
                     sizes = []
                 if sizes and all(0 < size < 100000 for size in sizes):
-                    # Preserve the old timeline share when replacing the three-row view.
-                    self.preferred = [sizes[0], sum(sizes[1:])]
+                    if len(sizes) == len(self.defaults):
+                        self.preferred = sizes
+                    elif len(self.defaults) == 2:
+                        # Preserve the old timeline share when replacing the three-row view.
+                        self.preferred = [sizes[0], sum(sizes[1:])]
         self.splitterMoved.connect(self.remember)
 
     def createHandle(self):
@@ -264,6 +275,7 @@ class OpeningCard(QStyledItemDelegate):
     arriving = Qt.UserRole + 3
     links = Qt.UserRole + 4
     map_card = Qt.UserRole + 5
+    replay_ticket = Qt.UserRole + 8
     height = 96
     link_step = 24
 
@@ -278,6 +290,12 @@ class OpeningCard(QStyledItemDelegate):
         return getattr(self.parent().window(), "text_percent", 100)
 
     def sizeHint(self, option, index):
+        if item := index.data(self.replay_ticket):
+            from .browsing.opening_ticket import layout
+
+            scale = self.text_percent() / 100
+            width = self.parent().viewport().width() - 4
+            return QSize(1, round(layout(item.card, width, scale).height * scale) + 9)
         size = super().sizeHint(option, index)
         size.setHeight(round(size.height() * max(100, self.text_percent()) / 100))
         return size
@@ -337,7 +355,7 @@ class OpeningCard(QStyledItemDelegate):
     @staticmethod
     def icon_rect(bounds, count, footer_width, title, subtitle_width):
         available = bounds.width() - footer_width - 8
-        if count == 4 and available < 4 * 46:
+        if count == 4 and available < 4 * 20:
             count = 3
         # A long name can use the full first line, with the icons starting below it.
         beside_title = (bounds.width() - title.width() - 8) // count
@@ -355,6 +373,26 @@ class OpeningCard(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         if index.data(self.arriving):
+            return
+        if item := index.data(self.replay_ticket):
+            from .browsing.ticket_art import draw_ticket, video_boxes
+
+            scale = self.text_percent() / 100
+            rect = option.rect.adjusted(0, 0, -4, -9)
+            draw_ticket(
+                painter,
+                rect,
+                item,
+                {item.card.race: self.parent().replay_art},
+                bool(option.state & QStyle.State_Selected),
+                bool(option.state & QStyle.State_MouseOver),
+                scale,
+            )
+            boxes = [
+                (link, box.translated(-rect.topLeft()))
+                for link, box in video_boxes(rect, item, scale)
+            ]
+            self.regions[index.row()] = option.rect.size(), boxes
             return
         data = index.data(self.details)
         if not data:
@@ -393,13 +431,21 @@ class OpeningCard(QStyledItemDelegate):
 
         # This line has reserved space. Eliding a rounded font advance can cut
         # the last digits off TvT timings on fractional Windows display scales.
+        clock = meta.partition("  ·  ")[2]
+        timed = clock.startswith(("Ready ", "Est. ", "by ", "Cutoff "))
+        room = bounds.width() - 8 - count * 32 - (15 if armed else 0)
+        if timed and style(12).horizontalAdvance(meta) + 2 > room:
+            meta = clock
         footer = QRect(
             bounds.left(), bounds.bottom() - 21, style(12).horizontalAdvance(meta) + 2, 22
         )
-        painter.setPen(QColor("#a8bed6"))
+        painter.setPen(QColor(GOLD if clock.startswith("Ready ") else "#a8bed6"))
         painter.drawText(footer, Qt.AlignVCenter | Qt.AlignLeft, meta)
-        if tag:
-            fg, bg, _ = TAGS[tag]
+        if tag and (
+            not timed or footer.width() + style(12, True).horizontalAdvance(tag) + 22 <= room
+        ):
+            palette = STYLES if isinstance(index.data(Qt.UserRole), str) else TAGS
+            fg, bg, _ = palette[tag]
             badge = QRect(
                 footer.right() + 9, footer.top(), style(12, True).horizontalAdvance(tag) + 14, 22
             )
@@ -689,6 +735,8 @@ class OpeningList(QListWidget):
         else:
             keep_visible = False
         super().resizeEvent(event)
+        if hasattr(self, "replay_art") and event.oldSize().width() != event.size().width():
+            self.doItemsLayout()
         if keep_visible:
             self.scrollToItem(current)
 
@@ -706,8 +754,15 @@ class OpeningList(QListWidget):
         armed=False,
         links=(),
         map_card=None,
+        replay_card=None,
     ):
         item = QListWidgetItem(name)
+        if replay_card:
+            from .browsing.tickets import ticket
+
+            self.replay_art = pack
+            self.setUniformItemSizes(False)
+            item.setData(OpeningCard.replay_ticket, ticket((replay_card,), links))
         item.setData(Qt.UserRole, key)
         units = tuple(kind for kind, _ in army)
         quantities = tuple(n for _, n in army)
@@ -716,10 +771,9 @@ class OpeningList(QListWidget):
             item.setData(OpeningCard.links, links)
         if map_card:
             item.setData(OpeningCard.map_card, map_card)
+        amounts = ", ".join(f"{n} × {kind}" for kind, n in army)
         text = "\n".join(
-            filter(
-                None, (name, subtitle, meta, tag, "Auto" if armed else "", ", ".join(units), note)
-            )
+            filter(None, (name, subtitle, meta, tag, "Auto" if armed else "", amounts, note))
         )
         item.setToolTip(text)
         extra = [map_card.title, map_card.detail] if map_card else []
@@ -733,10 +787,10 @@ class OpeningList(QListWidget):
         return item
 
 
-def build_subtitle(build, info, *, with_map=True):
+def build_subtitle(build, info, *, with_map=True, point=None):
     """Avoid repeating an army target already used as a tournament card's title."""
     if build.name not in (info.title, info.tournament_name(build.player)):
-        return info.title
+        return point.title_for(info) if point else info.title
     if not with_map:
         return build.track.played[:10] if build.track else build.player
     opponent = build.track.opponent if build.track else ""
@@ -745,7 +799,7 @@ def build_subtitle(build, info, *, with_map=True):
     )
 
 
-def build_summary(build, info, *, armed=False):
+def build_summary(build, info, *, armed=False, point=None):
     """Keep replay targets and recorded third-base starts separate from a practice cutoff."""
     lines = [
         build.name,
@@ -753,13 +807,20 @@ def build_summary(build, info, *, armed=False):
     ]
     if info.tag:
         lines.append(TAGS[info.tag][2].split(". ")[0].rstrip(".") + ".")
-    if info.units:
+    point = point or build_benchmark(build, info)
+    if point:
+        lines.append(point.details)
+        if point.label != "Cutoff":
+            lines.append(point.hint)
+    elif info.units:
         lines.append(", ".join(info.units))
     if armed:
         lines[1] += "   ·   Automatic practice"
     goals = timeline_goals(build)
     if goals:
         for mark in goals[:2]:
+            if point and point.frame == round(mark.at * LOOPS):
+                continue
             prefix = "" if mark.recorded else "Sheet · "
             lines.append(f"{precise(mark.at)}   {prefix}{mark.title}")
     else:
