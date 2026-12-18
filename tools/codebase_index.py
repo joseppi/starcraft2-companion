@@ -164,19 +164,17 @@ def _extract_imports(
 def _filter_gitignored(root: Path, paths: list[Path]) -> list[Path]:
     if not paths or not (root / ".git").exists() or not shutil.which("git"):
         return paths
-    rel_paths = [p.relative_to(root).as_posix() for p in paths]
     proc = subprocess.run(
-        ["git", "check-ignore", "--stdin"],
+        ["git", "ls-files", "--", *SOURCE_ROOTS, TEST_ROOT],
         cwd=root,
-        input="\n".join(rel_paths),
         capture_output=True,
         text=True,
         check=False,
     )
-    if proc.returncode not in (0, 1):
+    if proc.returncode != 0:
         return paths
-    ignored = set(proc.stdout.splitlines())
-    return [p for p, rel in zip(paths, rel_paths) if rel not in ignored]
+    tracked = set(proc.stdout.splitlines())
+    return [p for p in paths if p.relative_to(root).as_posix() in tracked]
 
 
 def _scan_files(root: Path) -> tuple[list[Path], list[Path]]:
