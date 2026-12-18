@@ -14,8 +14,8 @@ Indexed **239** source modules across `companion/` and `tools/` (mapped against 
 | [`companion/browsing/engagements/`](#companionbrowsingengagements) | 7 | 2326 |
 | [`companion/opponents/`](#companionopponents) | 22 | 5196 |
 | [`companion/planning/`](#companionplanning) | 21 | 5082 |
-| [`companion/play/`](#companionplay) | 37 | 10650 |
-| [`tools/`](#tools) | 23 | 5375 |
+| [`companion/play/`](#companionplay) | 37 | 10654 |
+| [`tools/`](#tools) | 23 | 5395 |
 | [`tools/replay_bots/`](#toolsreplay_bots) | 32 | 11837 |
 
 ## `companion/`
@@ -218,7 +218,7 @@ Indexed **239** source modules across `companion/` and `tools/` (mapped against 
 | `replay_viewer.py` | 185 | Play one original recording in a fresh, offline SC2 spectator client. | `ReplayViewer`, `unsupported`, `replay_map`, `prepare`, `play` | `test_replay_viewer.py` |
 | `roster.py` | 471 | Read the shared index and original replay sources without changing Library state. | `Catalog`, `Roster`, `ReadOnlyTickets`, `LocalGame`, `Preparation` +4 | `test_card_readiness.py`, `test_engagement_tickets.py`, `test_game5_practice.py` +6 |
 | `runner.py` | 135 | All game I/O lives in one worker. The UI sends control requests without accessing SC2. | `Worker` | `test_opponent_play.py`, `test_play.py`, `test_play_pacing.py` +1 |
-| `screen.py` | 1899 | Play a private match without changing Library, Discover or Game Plan selections. | `Practice`, `opening_summary` | `test_opponent_play.py`, `test_play.py`, `test_play_session.py` +1 |
+| `screen.py` | 1903 | Play a private match without changing Library, Discover or Game Plan selections. | `Practice`, `opening_summary` | `test_opponent_play.py`, `test_play.py`, `test_play_session.py` +1 |
 | `session.py` | 262 | Play selections are local to the window. No Library or Game Plan writes. | `Opening`, `Replay`, `Match`, `PlaySession`, `opening_seconds` +1 | `test_browsing.py`, `test_card_readiness.py`, `test_engagement_tickets.py` +6 |
 | `setup.py` | 575 | The two setup layouts. Both report choices to the same practice controller. | `BotInfo`, `Duration`, `MapFacts`, `Terrain`, `LaunchPanel` +8 | `test_bot_runtime.py`, `test_map_activation.py`, `test_map_drawing.py` +1 |
 | `shared.py` | 72 | Read-only boundary between practice sessions and the shared ticket browser. | `indexed`, `listing`, `preview`, `original` | `test_play_session.py` |
@@ -239,7 +239,7 @@ Indexed **239** source modules across `companion/` and `tools/` (mapped against 
 | `automatic.py` | 170 | Exercise the actual poller and Qt paint loop against a timed, local retail stand-in. | `main` | - |
 | `benchmark.py` | 158 | Run with python -m tools.benchmark on Windows. No game, global keys or real profile. | `Meter`, `main` | - |
 | `bundle.py` | 290 | Build, audit and exercise the same portable Windows ZIP that players receive. | `windows_version`, `export_icons`, `freeze`, `audit_names`, `make_archive` +3 | `test_distribution.py`, `test_icons.py`, `test_offline_catalog.py` |
-| `codebase_index.py` | 559 | Zero-dependency AST-based codebase index and navigation CLI for SC2 Companion. | `FuncInfo`, `ClassInfo`, `ModuleInfo`, `RepoIndex`, `build_repo_index` +8 | `test_codebase_index.py` |
+| `codebase_index.py` | 579 | Zero-dependency AST-based codebase index and navigation CLI for SC2 Companion. | `FuncInfo`, `ClassInfo`, `ModuleInfo`, `RepoIndex`, `build_repo_index` +8 | `test_codebase_index.py` |
 | `drop_benchmark.py` | 82 | Identify the first confirmed Marine drop from a local replay, without preset counts or times. | `first_drop` | `test_planner_ui.py` |
 | `export_counts.py` | 94 | Generate compact offline count tracks for the reviewed Terran replay profiles. | `export_production`, `main` | `test_library_counts.py` |
 | `export_discover.py` | 92 | Build the offline Discover catalog from verified public games, without player profiles. | `tournament_openings`, `reviewed_openings`, `export` | - |

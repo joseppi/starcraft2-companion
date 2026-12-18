@@ -33,11 +33,15 @@
 
 Drop any `.SC2Replay` or browse tournament packs in **Discover**. Scrub the **Replay Map** to see unit positions, economy, upgrades, and **Battle Reports** for every fight.
 
+https://github.com/user-attachments/assets/360c49b5-de31-4f59-9465-74fb64752cb4
+
 ![Discover Replay Map showing 2D battlefield playback, Battle Reports, and live economy](docs/images/replay-map.png)
 
 ## Learn pro build orders & hit your timings
 
 Pick a build in **Library**, scrub **Units alive** and **Production history**, or click **Recall** to test yourself from memory.
+
+https://github.com/user-attachments/assets/a7e2a3d6-0fce-47f4-8bbd-4fa947620bd9
 
 ![Library with build order timeline, surviving units, and production history](docs/images/library.png)
 

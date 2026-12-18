@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import ast
+import shutil
+import subprocess
 import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -159,6 +161,24 @@ def _extract_imports(
     return tuple(sorted(found))
 
 
+def _filter_gitignored(root: Path, paths: list[Path]) -> list[Path]:
+    if not paths or not (root / ".git").exists() or not shutil.which("git"):
+        return paths
+    rel_paths = [p.relative_to(root).as_posix() for p in paths]
+    proc = subprocess.run(
+        ["git", "check-ignore", "--stdin"],
+        cwd=root,
+        input="\n".join(rel_paths),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode not in (0, 1):
+        return paths
+    ignored = set(proc.stdout.splitlines())
+    return [p for p, rel in zip(paths, rel_paths) if rel not in ignored]
+
+
 def _scan_files(root: Path) -> tuple[list[Path], list[Path]]:
     source_files: list[Path] = []
     for folder in SOURCE_ROOTS:
@@ -177,7 +197,7 @@ def _scan_files(root: Path) -> tuple[list[Path], list[Path]]:
             if "__pycache__" in path.parts:
                 continue
             test_files.append(path)
-    return source_files, test_files
+    return _filter_gitignored(root, source_files), _filter_gitignored(root, test_files)
 
 
 def _parse_module(path: Path, root: Path, known_modules: set[str], is_test: bool) -> ModuleInfo:

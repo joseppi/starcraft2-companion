@@ -22,7 +22,7 @@ Compact navigation guide for the ~50k LOC `companion/` + `tools/` codebase.
 | `companion/planning/` | Plan specs, producer records, unit counts, coaching profiles, review engine | `spec.py`, `engine.py`, `reference.py`, `catalog.py`, `profiles.py`, `recordings.py`, `review.py` | Embedded tracks in Personal Library / Replay Index | `test_planning.py`, `test_planner_ui.py`, `test_card_readiness.py`, `test_plan_decisions.py` |
 | `companion/play/` | Local SC2 match launcher, Built-in AI & Companion Bot sessions, Watch Bots, ByuN trainer | `screen.py`, `client.py`, `session.py`, `setup.py`, `choices.py`, `watch.py`, `replay_viewer.py`, `hud.py` | Read-only reads from Personal Library & Replay Index | `test_play.py`, `test_play_session.py`, `test_opponent_play.py`, `test_replay_viewer.py` |
 | `companion/opponents/` | Opponent Ticket compilation, verification status, adaptive/map placement rules, bot controller | `tickets.py`, `compiler.py`, `controller.py`, `rules.py`, `tracker.py`, `zerg.py`, `sites.py` | Local ticket/trial cache under profile | `test_replay_opponents.py`, `test_adaptive.py`, `test_production_lanes.py` |
-| `tools/` & `tools/replay_bots/` | Packaging, release checks, visual/replay benchmarks, bot runtime, AST index CLI | `bundle.py`, `release.py`, `codebase_index.py`, `queenbot_*.py`, `replay_bots/player.py` | N/A (dev & bot tooling) | `test_codebase_index.py`, `test_release_workflow.py`, `test_repository_privacy.py` |
+| `tools/` & `tools/replay_bots/` | Packaging, visual/replay benchmarks, bot runtime, AST index CLI | `bundle.py`, `codebase_index.py`, `queenbot_*.py`, `replay_bots/player.py` | N/A (dev & bot tooling) | `test_codebase_index.py`, `test_release_workflow.py`, `test_repository_privacy.py` |
 
 ## Task → Checkpoint Lookup
 
@@ -34,7 +34,7 @@ Compact navigation guide for the ~50k LOC `companion/` + `tools/` codebase.
 | Modify Discover/Library search, Replay Cards, or archives | `companion/browsing/store.py`, `companion/browsing/tickets.py`, `companion/browsing/collection.py`, `companion/browsing/archive.py` | `tests/test_browsing.py tests/test_ticket_browser.py tests/test_replay_archive.py` |
 | Modify Play setup, SC2 launch, Watch Bots, or Play HUD | `companion/play/screen.py`, `companion/play/session.py`, `companion/play/client.py`, `companion/play/watch.py` | `tests/test_play.py tests/test_play_session.py tests/test_watch_engine.py` |
 | Modify Opponent Ticket compilation or Companion Bot rules | `companion/opponents/tickets.py`, `companion/opponents/compiler.py`, `companion/opponents/rules.py`, `tools/replay_bots/player.py` | `tests/test_replay_opponents.py tests/test_opponent_play.py` |
-| Change `.gitignore`, tracked files, or release packaging | `.gitignore`, `tools/bundle.py`, `tools/release.py`, `tests/test_repository_privacy.py` | `tests/test_repository_privacy.py tests/test_release_workflow.py` |
+| Change `.gitignore`, tracked files, or release packaging | `.gitignore`, `tools/bundle.py`, `tests/test_repository_privacy.py` | `tests/test_repository_privacy.py tests/test_release_workflow.py` |
 
 ## Hotspots & Colliding Filenames
 
