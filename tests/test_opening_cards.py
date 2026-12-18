@@ -194,7 +194,7 @@ def test_existing_catalog_refreshes_once_and_saves_the_same_force(app, service):
         assert service.active == 1
         saved = service.get(service.selected)
         assert saved.name == row.name and opening(saved).units == row.units
-        assert w.list.currentItem().data(OpeningCard.details)[3] == (3, 1)
+        assert w.library_tab.isChecked() and w.collections[True].isVisible()
         reopened = ReplayStore(folder)
         with closing(reopened.connect()) as db:
             assert db.execute("SELECT id,payload FROM timelines").fetchall() == original

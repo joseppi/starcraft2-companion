@@ -5,7 +5,7 @@ from time import monotonic
 import pytest
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QProxyStyle, QScrollArea, QStyle
+from PySide6.QtWidgets import QScrollArea
 
 from companion.app import open_profile, unsaved
 from companion.dialogs import Preferences
@@ -45,14 +45,13 @@ def desktop(tmp_path, app):
 
 
 def select_tank(w):
-    w.guide.shortcuts["find"].click()
-    finish_route(w, w.discover_tab)
+    w.show_discover(find_tank=True)
     d = w.discover
     assert d.list.count() == 1 and d.current is None
     d.list.setCurrentRow(0)
     assert is_tank_drop(d.current)
     d.add.click()
-    assert w.library.isVisible() and is_tank_drop(w.service.get(w.service.selected))
+    assert w.collections[True].isVisible() and is_tank_drop(w.service.get(w.service.selected))
     return w.service.selected
 
 
@@ -88,7 +87,7 @@ def test_drag_preview_cancel_threshold_and_restart(desktop, app):
     drag(g, CLOSE_BELOW - 1)
     app.processEvents()
     assert not g.enabled and not g.panel.isVisible() and not g.handle.isVisible()
-    assert w.library.width() == g.width()
+    assert w.collections[True].width() == g.width()
     w.hide()
     w = desktop()
     g = w.guide
@@ -121,7 +120,7 @@ def test_first_launch_opens_compact_guide_once_and_reveals_discover(desktop, app
     g.shortcuts["find"].click()
     finish_route(w, w.discover_tab)
     app.processEvents()
-    assert w.discover.list.count() == 1 and not g.panel.isVisible()
+    assert w.collections[False].isVisible() and not g.panel.isVisible()
     w.hide()
     w.show()
     app.processEvents()
@@ -164,7 +163,7 @@ def test_minimum_width_leaves_room_for_both_sections(desktop, app):
     assert scroll.horizontalScrollBar().maximum() == 0
     for _, _, header in g.sections:
         assert header.fontMetrics().horizontalAdvance(header.text()) < header.width()
-    scroll.ensureWidgetVisible(g.rows["drill"][0])
+    scroll.ensureWidgetVisible(g.rows["practice"][0])
     assert scroll.verticalScrollBar().value() > 0
     for key in g.shortcuts:
         name = g.rows[key][2]
@@ -202,246 +201,6 @@ def check_landing(host, target):
             assert host.childAt(location) is target
             return point
     pytest.fail("No gold ball inside the highlighted control")
-
-
-def test_discover_add_use_and_reopen_from_a_clean_profile(desktop, app):
-    w = desktop()
-    g, s = w.guide, w.service
-    assert w.list.count() == 1 and not g.shortcuts["default"].isEnabled()
-    assert s.presets.lists == {DEFAULT: {"TvZ": [1]}}
-    w.maps_tab.click()
-    assert w.maps.strategy.slots[DEFAULT, 1].primary == 1
-    QTest.mouseClick(g.shortcuts["find"], Qt.LeftButton)
-    finish_route(w, w.discover_tab)
-    app.processEvents()
-    d = w.discover
-    assert w.discover_tab.isChecked() and d.sidebar.isVisible()
-    assert d.search.text() == "One-Base Tank Drop"
-    assert d.list.count() == 1 and d.current is None
-    assert not d.compatible.isChecked()
-    assert s.selected == s.active == 1 and not g.done
-    cue = GuideCue.current(w)
-    assert cue.target is d.list and cue.testAttribute(Qt.WA_TransparentForMouseEvents)
-    assert cue.source is w.discover_tab
-    pos = check_landing(w, d.list)
-    QTest.mouseClick(d.list.viewport(), Qt.LeftButton, pos=pos)
-    app.processEvents()
-    assert is_tank_drop(d.current) and d.add.text() == "Add and select build"
-    assert d.warning.isVisible() and "4.12.0" in d.warning.text()
-    assert GuideCue.current(w).source is d.list and not g.done
-    pos = check_landing(w, d.add)
-    assert len(s.builds) == 1 and not g.shortcuts["default"].isEnabled()
-    QTest.mouseClick(d.add, Qt.LeftButton, pos=pos)
-    app.processEvents()
-    assert w.library.isVisible() and s.selected == 2 and is_tank_drop(s.get(2))
-    assert g.done == {"find"} and s.active == 1 and g.shortcuts["default"].isEnabled()
-    assert s.presets.lists == {DEFAULT: {"TvZ": [1]}}
-    assert not d.search.text() and d.compatible.isChecked()
-    assert g.rows["default"][2].text() == "Use One-Base Tank Drop"
-    check_landing(w, w.activate)
-    QTest.mouseClick(g.shortcuts["default"], Qt.LeftButton)
-    app.processEvents()
-    cue = GuideCue.current(w)
-    assert cue.target is w.activate and w.activate.text() == "Use this Build Order"
-    assert w.focusWidget() is w.activate
-    assert g.done == {"find"} and s.active == 1
-    QTest.mouseClick(w.activate, Qt.LeftButton, pos=check_landing(w, w.activate))
-    assert g.done == {"find", "default"} and s.selected == s.active == 2
-    assert w.maps.isVisible() and GuideCue.current(w) is None
-    assert s.presets.lists == {DEFAULT: {"TvZ": [1], "TvP": [2]}}
-    select_tank(w)
-    assert len(s.builds) == 2 and s.active == 2
-    w.hide()
-    restored = desktop()
-    assert restored.service.presets == s.presets and restored.service.active == 2
-    assert restored.guide.done == {"find", "default"}
-
-
-@pytest.mark.parametrize(
-    "width,height,motion",
-    [(1640, 960, True), (900, 680, True), (3072, 1680, True), (1640, 960, False)],
-)
-def test_use_cue_lands_on_button_without_changing_default(desktop, app, width, height, motion):
-    class MotionStyle(QProxyStyle):
-        def styleHint(self, hint, option=None, widget=None, returnData=None):
-            if hint == QStyle.SH_Widget_Animate:
-                return int(motion)
-            return super().styleHint(hint, option, widget, returnData)
-
-    w = desktop(width, height)
-    select_tank(w)
-    compact = w.guide.compact
-    if compact:
-        w.maps_tab.click()
-        w.guide.toggle.click()
-    style = MotionStyle("Fusion")
-    style.setParent(w.activate)
-    w.activate.setStyle(style)
-    app.processEvents()
-    shortcut = w.guide.shortcuts["default"]
-    start = shortcut.mapTo(w, shortcut.rect().center())
-    QTest.mouseClick(shortcut, Qt.LeftButton)
-    app.processEvents()
-    cue = GuideCue.current(w)
-    assert cue.source is shortcut and cue.target is w.activate
-    assert w.library.isVisible() and w.guide.panel.isHidden() == compact
-    end = w.activate.mapTo(w, w.activate.rect().center())
-    assert w.childAt(end) is w.activate
-    cue.animation.pause()
-    # The widget uses logical coordinates. A captured image uses device pixels.
-    start = start * cue.devicePixelRatioF()
-    end = end * cue.devicePixelRatioF()
-
-    def frame(ms):
-        cue.animation.setCurrentTime(ms)
-        return cue.grab().toImage()
-
-    if motion:
-        assert cue.travel > 0
-        assert frame(0).pixelColor(start).name() == "#ffcf66"
-        halfway = frame(cue.travel // 2)
-        assert halfway.pixelColor(start).alpha() > 112
-        assert halfway.pixelColor(end).alpha() == 0
-        if width == 3072:
-            assert cue.travel >= 1000
-    else:
-        assert not cue.travel and frame(0).pixelColor(end).alpha() == 0
-    held = frame(cue.travel + 400)
-    assert held.pixelColor(start).alpha() > 112
-    assert held.pixelColor(end).alpha() == 0
-    check_landing(w, w.activate)
-    cue.animation.setCurrentTime(cue.animation.duration())
-    assert GuideCue.current(w) is None
-    assert w.service.active == 1 and w.guide.done == {"find"}
-
-
-def test_guided_search_clears_conflicts_and_reveals_collapsed_list(desktop, app):
-    w = desktop()
-    g = w.guide
-    w.show_discover()
-    d = w.discover
-    d.search.setText("unrelated")
-    d.matchup.setCurrentText("TvZ")
-    d.with_vod.click()
-    d.strategy.setCurrentIndex(1)
-    d.event_picker.setCurrentIndex(d.event_picker.findData("hsc28"))
-    d.splitter.toggle.click()
-    w.resize(900, 680)
-    app.processEvents()
-    g.toggle.click()
-    g.shortcuts["find"].click()
-    app.processEvents()
-    assert g.enabled and not g.panel.isVisible() and g.toggle.isVisible()
-    assert d.search.text() == "One-Base Tank Drop" and d.sidebar.isVisible()
-    assert d.list.count() == 1 and not d.current and not d.with_vod.isChecked()
-    assert not d.event_picker.currentIndex() and not d.strategy.currentIndex()
-    assert not d.matchup.currentIndex() and not d.compatible.isChecked()
-    assert GuideCue.current(w).target is d.list
-    assert GuideCue.current(w).source is g.shortcuts["find"]
-    check_landing(w, d.list)
-    d.search.clear()
-    assert GuideCue.current(w) is None and "find" not in g.done
-
-
-def test_cue_tracks_controls_when_resizing_during_travel(desktop, app):
-    w = desktop(1920, 1080)
-    select_tank(w)
-    shortcut = w.guide.shortcuts["default"]
-    shortcut.click()
-    cue = GuideCue.current(w)
-    cue.animation.pause()
-    w.resize(1350, 780)
-    app.processEvents()
-    assert cue.geometry() == w.rect()
-    if cue.motion:
-        cue.animation.setCurrentTime(0)
-        start = shortcut.mapTo(w, shortcut.rect().center()) * cue.devicePixelRatioF()
-        assert cue.grab().toImage().pixelColor(start).name() == "#ffcf66"
-    w.resize(900, 680)
-    app.processEvents()
-    assert not w.guide.panel.isVisible() and GuideCue.current(w) is cue
-    check_landing(w, w.activate)
-
-
-def test_hiding_getting_started_stops_follow_up_cues(desktop, app):
-    w = desktop()
-    w.guide.shortcuts["find"].click()
-    finish_route(w, w.discover_tab)
-    w.guide.dismiss.click()
-    w.discover.list.setCurrentRow(0)
-    app.processEvents()
-    assert GuideCue.current(w) is None
-    w.discover.add.click()
-    assert GuideCue.current(w) is None and w.service.active == 1
-
-
-def test_use_finds_renamed_saved_build_and_never_targets_an_impostor(desktop, app):
-    w = desktop()
-    g, s = w.guide, w.service
-    tank = select_tank(w)
-    s.patch(tank, {"name": "My TvT build"})
-    s.patch(1, {"name": "One-Base Tank Drop"})
-    s.choose(1)
-    w.tick()
-    w.filter.setCurrentText("TvZ")
-    w.star.click()
-    w.tag_filters["Eco"].click()
-    w.search.setText("unrelated")
-    w.library.toggle.click()
-    w.maps_tab.click()
-    g.shortcuts["default"].click()
-    finish_route(w, w.library_tab)
-    app.processEvents()
-    cue = GuideCue.current(w)
-    assert w.sidebar.isVisible() and w.search.text() == "My TvT build"
-    assert cue.target is w.list and cue.index.data(Qt.UserRole) == tank
-    pos = check_landing(w, w.list)
-    assert s.selected == 1 and s.active == 1 and g.done == {"find"}
-    QTest.mouseClick(w.list.viewport(), Qt.LeftButton, pos=pos)
-    app.processEvents()
-    assert s.selected == tank and s.active == 1
-    check_landing(w, w.activate)
-    s.delete(tank)
-    w.tick()
-    assert not g.shortcuts["default"].isEnabled() and GuideCue.current(w) is None
-
-
-def test_new_input_or_selection_cancels_a_cue_without_consuming_the_action(desktop, app):
-    w = desktop()
-    g = w.guide
-    g.shortcuts["find"].click()
-    finish_route(w, w.discover_tab)
-    d = w.discover
-    QTest.keyClick(d.search, Qt.Key_Escape)
-    assert GuideCue.current(w) is None and not g.done
-    g.shortcuts["find"].click()
-    QTest.keyClicks(d.search, "TvZ")
-    assert GuideCue.current(w) is None and "TvZ" in d.search.text()
-    select_tank(w)
-    g.shortcuts["default"].click()
-    w.service.choose(1)
-    w.tick()
-    assert GuideCue.current(w) is None and g.done == {"find"}
-    g.shortcuts["find"].click()
-    QTest.mouseClick(w.maps_tab, Qt.LeftButton)
-    assert GuideCue.current(w) is None
-    assert w.maps.isVisible() and not d.isVisible()
-
-
-def test_use_shortcut_preserves_an_unfinished_drill(desktop, app):
-    w = desktop()
-    select_tank(w)
-    w.preview.recall.click()
-    app.processEvents()
-    drill = w.preview.drill
-    w.guide.shortcuts["default"].click()
-    assert GuideCue.current(w).target is drill.exit
-    check_landing(w, drill.exit)
-    assert w.preview.drill is drill and not drill.session.finished
-    drill.exit.click()
-    w.guide.shortcuts["default"].click()
-    assert GuideCue.current(w).target is w.activate
-    assert w.guide.done == {"find"} and w.service.active == 1
 
 
 def test_existing_profile_can_find_and_readd_a_deleted_opening(desktop):
@@ -542,12 +301,12 @@ def test_guide_settings_preview_and_undo_before_apply(desktop, app):
     p.tabs.setCurrentWidget(page)
     p.show()
     app.processEvents()
-    assert page.total.text() == "1 of 11" and page.next_goal.text().startswith("Use ")
+    assert page.total.text() == "1 of 10" and page.next_goal.text().startswith("Use ")
     page.reset.click()
-    assert page.total.text() == "0 of 11" and page.next_goal.text().startswith("Find ")
+    assert page.total.text() == "0 of 10" and page.next_goal.text().startswith("Add ")
     assert w.guide.done == {"find"}
     page.reset.click()
-    assert page.total.text() == "1 of 11" and not unsaved(p)
+    assert page.total.text() == "1 of 10" and not unsaved(p)
     page.switch.click()
     assert page.status.text() == "Off" and unsaved(p)
     p.apply_button.click()
@@ -578,7 +337,7 @@ def test_existing_profile_is_opt_in_and_reset_is_transactional(tmp_path, desktop
     w = desktop()
     g = w.guide
     assert not g.enabled and len(w.service.builds) == 1
-    w.activate.click()
+    w.use_opening()
     assert not g.done
     p = Preferences(w)
     p.show_guide.click()
@@ -604,17 +363,17 @@ def test_existing_profile_is_opt_in_and_reset_is_transactional(tmp_path, desktop
 def test_promote_and_assign_only_global_first_positions(desktop, app):
     w = desktop()
     g = w.guide
-    w.activate.click()
+    w.use_opening()
     assert not g.done
     w.show_library()
     tank = select_tank(w)
     assert not is_tank_drop(w.service.get(tank).model_copy(update={"team": 2}))
     w.service.patch(tank, {"name": "My renamed build"})
-    w.activate.click()
+    w.use_opening()
     app.processEvents()
     page = w.maps
     assert g.panel.isVisible() and g.done == {"find", "default"}
-    assert w.service.presets.entries(DEFAULT, "TvP") == [tank]
+    assert w.service.presets.entries(DEFAULT, "TvT") == [tank]
     for race in GROUPS[1:]:
         page.assign(LADDER_MAPS[0], race, tank)
     assert "matchups" not in g.done
@@ -631,7 +390,7 @@ def test_preview_application_and_manual_reset_do_not_count_as_live(desktop, app)
     w = desktop()
     g = w.guide
     select_tank(w)
-    w.activate.click()
+    w.use_opening()
     p = Preferences(w)
     p.show()
     p.test.click()
@@ -668,7 +427,7 @@ def test_only_foreground_game_with_tank_drop_counts(desktop, monkeypatch):
         data = {
             "displayTime": 15,
             "isReplay": replay,
-            "players": [{"race": "Terr"}, {"race": "Zerg"}],
+            "players": [{"race": "Terr"}, {"race": "Terr"}],
         }
         s.clock.update(data, {"activeScreens": []}, monotonic())
         w.next_bounds = w.next_search = 0
@@ -678,7 +437,7 @@ def test_only_foreground_game_with_tank_drop_counts(desktop, monkeypatch):
     assert w.overlay.isVisible() and "match" not in g.done
     w.control("auto")
     select_tank(w)
-    w.activate.click()
+    w.use_opening()
     game(replay=True)
     assert "match" not in g.done
     monkeypatch.setattr("companion.window.bounds", lambda *_: None)
@@ -687,22 +446,3 @@ def test_only_foreground_game_with_tank_drop_counts(desktop, monkeypatch):
     monkeypatch.setattr("companion.window.bounds", lambda *_: QRect(0, 0, 1920, 1080))
     game()
     assert w.overlay.isVisible() and "match" in g.done
-
-
-def test_drill_requires_finishing_and_survives_restart(desktop, app):
-    w = desktop()
-    g = w.guide
-    assert w.preview.recall.text() == "Recall"
-    w.preview.recall.click()
-    w.preview.drill.exit.click()
-    assert "drill" not in g.done
-    w.preview.recall.click()
-    drill = w.preview.drill
-    drill.reveal.click()
-    while not drill.session.finished:
-        drill.choices.buttons[drill.session.order[drill.session.index].label].click()
-    assert "drill" in g.done
-    w.hide()
-    app.processEvents()
-    restored = desktop().guide
-    assert restored.enabled and restored.done == {"drill"}

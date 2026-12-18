@@ -281,9 +281,6 @@ def preview(folder, key):
     return result
 
 
-preview.cache_clear = lambda: None
-
-
 def _save_preview_meta(path, result):
     meta = {k: v for k, v in vars(result).items() if k != "image"}
     result.image.setText("melee", json.dumps(meta))

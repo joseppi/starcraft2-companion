@@ -116,10 +116,18 @@ def test_library_count_updates_when_scrubbing(app, service, monkeypatch):
     service.save(build)
     window = Window(service, False)
     try:
+        window.timer.stop()
         window.resize(1650, 1000)
+        window.hide_tickets()
+        window.library.show()
+        window.empty.hide()
+        window.detail.show()
         window.show()
         app.processEvents()
         p = window.preview
+        p.load(build, window.pack, service.settings)
+        p.markers.primary.click()
+        app.processEvents()
         assert p.production.isVisible() and p.history.isVisible()
         assert p.production.alive["Hellion"] == 4 and p.production.alive["Banshee"] == 1
         assert p.history.bases == 3 and p.history.counts[2] == 0

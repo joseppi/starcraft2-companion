@@ -322,7 +322,7 @@ def test_open_save_archive_reopen_and_remove_are_independent(app, service, local
         d.command.click()
         lib = selected(app, w, True, origin + ":5")
         assert not service.replays.contains(origin)
-        assert lib.side.plan.isVisible() and not lib.details.review.isVisible()
+        assert lib.side.plan.isVisible()
         assert not lib.side.use.isEnabled()  # This synthetic side only recorded a unit birth.
         assert lib.details.preview.stack.currentIndex() == 0
         lib.details.favorite.click()

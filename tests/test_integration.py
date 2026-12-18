@@ -27,7 +27,6 @@ def test_application(app, tmp_path, monkeypatch):
     assert not (folder / "api.port").exists()
     assert {p.stem for p in output.glob("*.png")} == {
         "library",
-        "review",
         "import",
         "settings",
         "rehearsal",

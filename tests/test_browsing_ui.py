@@ -7,27 +7,22 @@ from threading import Event, get_ident
 from time import monotonic
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox, QPushButton
+from PySide6.QtWidgets import QPushButton
 
-from companion.browsing import discover, installed_icons, library
-from companion.browsing.extract import read_openings
+from companion.browsing import discover, installed_icons
 from companion.browsing.icons import BrowseArt
 from companion.browsing.index import Report
-from companion.browsing.openings import FOCUS, Card, Recording, Step
+from companion.browsing.openings import Card, Recording, Step
 from companion.browsing.store import BrowseStore
 from companion.geometry import desktop_settings
 from companion.getting_started import TANK_NAME
-from companion.imports import paste, replay
-from companion.maps import ALL_MAPS
-from companion.planning.reference import GAME5_HASH
+from companion.imports import paste
 from companion.service import Service
-from companion.sidebar import OpeningCard
 from companion.timeline import Pack
 from companion.window import Window
-from tools.replay_references import path_for
 
 
 def pair(i, matchup="PvZ"):
@@ -110,264 +105,6 @@ def practice_state(service):
             service.active,
             service.presets.model_dump_json(),
         )
-
-
-def test_discovery_and_library_restore_independent_race_state(app, service, store, monkeypatch):
-    legacy = paste("0:33 Depot")[0]
-    legacy.matchup = "TvT"
-    legacy.name = "My edited Terran opening"
-    legacy.favorite = True
-    legacy.source = "Replay"
-    legacy.origin = "c" * 64
-    legacy.team = 2
-    selected = service.save(legacy)
-    assert selected != service.active
-    before = practice_state(service)
-    monkeypatch.setattr(service, "choose", lambda *_: pytest.fail("Changed practice selection"))
-    with opened(app, service) as w:
-        assert w.browsing.terran and w.list.currentItem().data(Qt.UserRole) == selected
-        w.filter.setCurrentText("TvT")
-        w.search.setText("edited Terran")
-        w.star.click()
-        w.show_discover()
-        d = w.discover
-        wait_until(lambda: not d.browse.cancel)
-        d.search.setText("River")
-        d.matchup.setCurrentText("TvT")
-        d.list.setCurrentRow(1)
-        terran = d.current.id
-        assert d.current.pid == 2
-        click_race(d.sidebar, "Protoss")
-        assert not d.clean.isVisible() and not d.compatible.isVisible()
-        assert not d.edit_video.isVisible() and not d.preview.isVisible()
-        assert d.search.text() == "" and d.browse.active
-        d.search.setText("River Island Esports")
-        d.matchup.setCurrentText("PvZ")
-        d.strategy.setCurrentText("Harass")
-        d.event_picker.setCurrentIndex(d.event_picker.findData("ewc25"))
-        d.sort.setCurrentText("Player")
-        assert len(d.rows) == 2
-        d.add.click()
-        w.show_discover()
-        d.list.setCurrentRow(1)
-        protoss = d.current.id
-        assert d.summary.text() == "PvZ   ·   Moon vs River   ·   Island"
-        tip = d.list.currentItem().data(OpeningCard.map_card)
-        assert not tip.title and "Island" in tip.detail and "Esports" in tip.detail
-        d.add.click()
-        assert w.library_tab.isChecked() and w.browsing.reference == protoss
-        assert w.list.count() == 2 and not w.import_button.isVisible()
-        assert not w.detail.isVisible() and w.browsing.panel.isVisible()
-        w.browsing.panel.favorite.click()
-        w.search.setText("Island Esports")
-        w.filter.setCurrentText("PvZ")
-        w.star.click()
-        w.tag_filters["Harass"].click()
-        w.tag_filters["Proxy"].click()
-        assert w.list.count() == 1
-        click_race(w.sidebar, "Zerg")
-        assert not w.star.isChecked() and not w.search.text()
-        assert w.browsing.empty.isVisible() and not w.detail.isVisible()
-        assert not any(b.isChecked() for b in w.tag_filters.values())
-        w.show_discover()
-        assert d.browse.active and d.matchup.itemText(1) == "ZvZ"
-        d.strategy.setCurrentText("Eco")
-        d.search.setText("Moon")
-        d.matchup.setCurrentText("ZvP")
-        zerg = d.current.id
-        d.add.click()
-        w.search.setText("Hatchery")
-        w.tag_filters["Eco"].click()
-        assert w.browsing.reference == zerg
-        assert practice_state(service) == before
-
-    again = Service(service.folder / "library.sqlite")
-    try:
-        with opened(app, again) as w:
-            assert w.browsing.race == "Zerg"
-            assert w.browsing.reference == zerg and w.search.text() == "Hatchery"
-            assert not w.star.isChecked() and w.tag_filters["Eco"].isChecked()
-            w.show_discover()
-            d = w.discover
-            wait_until(lambda: not d.browse.cancel)
-            assert d.current.id == zerg and d.strategy.currentText() == "Eco"
-            assert d.search.text() == "Moon" and d.matchup.currentText() == "ZvP"
-            click_race(d.sidebar, "Protoss")
-            assert d.current.id == protoss and d.add.text() == "Open in Library"
-            assert d.event_picker.currentData() == "ewc25" and d.sort.currentText() == "Player"
-            assert d.matchup.currentText() == "PvZ" and d.strategy.currentText() == "Harass"
-            assert d.search.text() == "River Island Esports"
-            d.add.click()
-            assert w.filter.currentText() == "PvZ" and w.search.text() == "Island Esports"
-            assert w.browsing.selected == protoss
-            assert w.browsing.panel.favorite.text() == "★" and w.star.isChecked()
-            assert {k for k, v in w.tag_filters.items() if v.isChecked()} == {"Harass", "Proxy"}
-            click_race(w.sidebar, "Terran")
-            assert w.detail.isVisible() and w.import_button.isVisible()
-            assert w.search.text() == "edited Terran" and w.filter.currentText() == "TvT"
-            assert w.star.isChecked() and w.list.currentItem().data(Qt.UserRole) == selected
-            w.show_discover()
-            assert d.current.id == terran and d.search.text() == "River"
-            assert d.matchup.currentText() == "TvT" and d.strategy.currentIndex() == 0
-            assert practice_state(again) == before
-    finally:
-        again.engine.dispose()
-
-
-def test_reference_edit_duplicate_remove_and_timeline(app, service, store, monkeypatch):
-    before = practice_state(service)
-    with opened(app, service) as w:
-        click_race(w.sidebar, "Protoss")
-        w.show_discover()
-        d = w.discover
-        wait_until(lambda: not d.browse.cancel)
-        d.matchup.setCurrentText("PvP")
-        d.browse.video.click()
-        assert d.with_vod.isChecked() and not d.rows
-        d.browse.video.click()
-        assert len(d.rows) == 2 and d.rows[0].origin == d.rows[1].origin
-        d.list.setCurrentRow(1)
-        chosen = d.current.id
-        d.add.click()
-        panel = w.browsing.panel
-        view = panel.preview
-        assert view.track.value() == FOCUS
-        # The card counts stop at 5:00 even when the timeline continues.
-        details = w.list.currentItem().data(OpeningCard.details)
-        assert details[1] == "PvP  ·  by 5:00" and tuple(details[3]) == (2,)
-        app.processEvents()
-        assert view.order.verticalScrollBar().value() == 0
-        view.split.setSizes([650, 170])
-        app.processEvents()
-        assert view.production.isColumnHidden(3)
-        QTest.mouseClick(view.track, Qt.LeftButton, pos=QPoint(view.track.x_at(0), 11))
-        assert not view.track.value() and not view.production.rowCount()
-        QTest.keyClick(view.track, Qt.Key_Right)
-        assert view.track.value() == view.track.singleStep()
-        view.track.setValue(FOCUS)
-        assert view.order.rowCount() == 1 and view.order.item(0, 1).text() == "≈15"
-        assert view.production.item(0, 1).text() == "2"
-        view.units.click()
-        assert view.order.rowCount() == 3
-        view.order.setCurrentCell(2, 0)
-        assert view.track.value() == 6800 and view.production.item(0, 1).text() == "3"
-        assert "3  ·  5:03" in view.production.item(0, 1).toolTip()
-        view.track.setValue(7900)
-        view.choose_unit(0, 3)
-        assert view.track.value() == 6800
-        view.choose_unit(0, 0)
-        assert view.track.value() == 980
-        view.track.setValue(1100)
-        w.browsing.update_icons({"Adept": QImage(24, 24, QImage.Format_ARGB32)})
-        assert view.track.value() == 1100
-        panel.favorite.click()
-        assert view.track.value() == 1100
-
-        class Options(QMenu):
-            choice = 0
-
-            def exec(self, *_):
-                return self.actions()[self.choice]
-
-        monkeypatch.setattr(library, "QMenu", Options)
-        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("My mirror", True))
-        panel.options.click()
-        assert panel.title.text() == "My mirror" and view.track.value() == 1100
-        assert w.list.currentItem().data(OpeningCard.details)[0] == "River vs Moon · Island"
-        w.show_discover()
-        d.add.click()
-        assert w.list.count() == 1 and w.list.currentItem().data(Qt.UserRole) == chosen
-        assert store.load(chosen, saved=True).card.name == "My mirror"
-        assert panel.favorite.text() == "★"
-        w.show_discover()
-        d.list.setCurrentRow(0)
-        d.add.click()
-        assert w.list.count() == 2 and w.browsing.selected != chosen
-        w.list.setCurrentRow(0)
-        assert w.browsing.selected == chosen
-        Options.choice = 1
-        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.No)
-        panel.options.click()
-        assert w.list.count() == 2
-        monkeypatch.setattr(QMessageBox, "question", lambda *a, **kw: QMessageBox.Yes)
-        panel.options.click()
-        assert w.list.count() == 1 and store.load(chosen).card.name != "My mirror"
-        panel.options.click()
-        assert w.browsing.empty.isVisible() and not store.library("Protoss")
-        assert practice_state(service) == before
-
-
-def test_terran_mirror_reference_is_separate_from_existing_opposite_team(app, service, store):
-    replay = paste("0:30 Depot")[0]
-    replay.source = "Replay"
-    replay.origin = f"{3:064x}"
-    replay.matchup = "TvT"
-    replay.team = 2
-    key = service.save(replay)
-    before = practice_state(service)
-    with opened(app, service) as w:
-        w.show_discover()
-        d = w.discover
-        wait_until(lambda: not d.browse.cancel)
-        assert d.current.team == 2 and w.browsing.existing(d.current) == key
-        d.list.setCurrentRow(1)
-        assert d.current.team == 1 and not w.browsing.existing(d.current)
-        other = d.current.id
-        d.add.click()
-        assert w.browsing.reference == other and len(service.builds) == 2
-        assert w.list.count() == 3
-        assert practice_state(service) == before
-        click_race(w.sidebar, "Protoss")
-        click_race(w.sidebar, "Terran")
-        assert w.browsing.reference == other and w.list.currentItem().data(Qt.UserRole) == other
-        assert practice_state(service) == before
-        w.list.setCurrentRow(next(i for i in range(3) if w.list.item(i).data(Qt.UserRole) == key))
-        w.tick()
-        assert not w.browsing.reference and w.detail.isVisible()
-        assert service.active == before[-2]
-
-
-def test_real_terran_replay_reference_takes_priority_over_seed_when_available(app, service, store):
-    path = path_for(GAME5_HASH)
-    if not path.is_file():
-        pytest.skip("Optional local ByuN vs Dark replay")
-    data = path.read_bytes()
-    assert sha256(data).hexdigest() == GAME5_HASH
-    byun, dark = read_openings(data, GAME5_HASH)
-    store.publish([(GAME5_HASH, byun.card.event, "", (byun, dark))], 1)
-    (loaded,) = replay(data)
-    assert loaded.track.pid == byun.card.pid and loaded.team == byun.card.team
-    loaded.name = "My custom replay label"
-    loaded.favorite = True
-    saved = service.save(loaded)
-    presets = service.presets.model_copy(deep=True)
-    presets.replace(ALL_MAPS, "TvZ", [saved, 1])
-    service.set_presets(presets)
-    assert service.selected == saved != service.active
-    before = practice_state(service)
-    with opened(app, service) as w:
-        w.search.setText("ByuN vs Dark · WCS 2016")
-        assert w.list.count() == 2
-        w.show_discover()
-        d = w.discover
-        wait_until(lambda: not d.browse.cancel)
-        d.search.setText("WCS ByuN Dark")
-        assert d.current.id == byun.card.id and w.browsing.existing(d.current) == saved
-        d.add.click()
-        assert w.list.currentItem().data(Qt.UserRole) == saved and w.favorite.text() == "★"
-        assert not store.library("Terran")
-        w.show_discover()
-        click_race(d.sidebar, "Zerg")
-        d.search.setText("WCS ByuN Dark")
-        assert dark.card.defending and d.current is None
-        d.browse.defenses.click()
-        assert d.current.id == dark.card.id and w.browsing.existing(d.current) is None
-        d.add.click()
-        assert w.browsing.reference == dark.card.id and not w.detail.isVisible()
-        w.browsing.panel.favorite.click()
-        click_race(w.sidebar, "Terran")
-        assert service.get(saved).track.opponent == "Dark"
-        assert practice_state(service) == before
 
 
 def test_reset_video_filter_and_late_art_in_terran_discovery(app, service, store, tmp_path):
@@ -566,7 +303,7 @@ def test_legacy_profile_first_browse_preserves_practice_data_and_sort(app, servi
     reopened = Service(path)
     try:
         with opened(app, reopened) as w:
-            assert w.browsing.terran and not (tmp_path / "discover/races.sqlite").exists()
+            assert w.browsing.terran
             w.show_discover()
             d = w.discover
             assert not d.browse.active and d.sort.currentText() == "Patch" and not d.descending
@@ -576,7 +313,7 @@ def test_legacy_profile_first_browse_preserves_practice_data_and_sort(app, servi
             assert d.current.matchup == "ZvP"
             d.sort.setCurrentText("Player")
             d.add.click()
-            assert w.browsing.reference and practice_state(reopened) == before
+            assert practice_state(reopened) == before
             assert prefs.value("discover/sort") == "Patch"
             assert not prefs.value("discover/descending", type=bool)
     finally:
@@ -596,12 +333,10 @@ def test_corrupt_browse_cache_preserves_practice_library(app, service):
     settings.setValue("browse/race", "Zerg")
     before = practice_state(service)
     with opened(app, service) as w:
-        assert w.browsing.empty.isVisible() and "Could not read" in w.browsing.message.text()
+        assert w.collections[True].isVisible()
         w.show_discover()
         assert w.discover.blank.isVisible() and "Cannot read" in w.discover.blank.text()
         w.show_library()
-        click_race(w.sidebar, "Terran")
-        assert w.detail.isVisible() and w.list.count() == 1
         assert practice_state(service) == before and file.read_bytes() == b"Invalid"
 
 

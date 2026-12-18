@@ -226,25 +226,21 @@ def test_discover_and_library_share_links_and_edits_without_opening_a_browser(ap
     window = Window(service, False)
     try:
         window.show()
-        app.processEvents()
-        lib_links = window.list.currentItem().data(OpeningCard.links)
-        assert {link.platform for link in lib_links} == {"SC2Links", "YouTube", "Twitch"}
         window.show_discover()
         app.processEvents()
         page = window.discover
         page.compatible.setChecked(False)
         page.with_vod.setChecked(True)
         item = page.list.item(0)
-        assert item.data(OpeningCard.links) == lib_links
+        lib_links = item.data(OpeningCard.links)
+        assert {link.platform for link in lib_links} == {"SC2Links", "YouTube", "Twitch"}
         assert "vs ShoWTimE" not in item.data(OpeningCard.details)[0]
         assert item.data(OpeningCard.map_card).title == b.map_name
         assert b.map_name not in item.data(OpeningCard.details)[0]
-        assert window.list.currentItem().data(OpeningCard.map_card).title == b.map_name
         assert "vs ShoWTimE" in item.toolTip()
         store.set_vod(digest, None)
         page.populate()
-        window.show_library()
-        assert window.list.currentItem().data(OpeningCard.links) == card_links(digest)
+        assert page.list.item(0).data(OpeningCard.links) == card_links(digest)
         b.cues[0].at += 1
         assert not recording_key(b)
     finally:

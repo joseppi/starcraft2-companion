@@ -105,19 +105,17 @@ def test_first_launch_distinguishes_selected_and_armed(app, tmp_path):
     try:
         window.show()
         app.processEvents()
-        assert window.list.count() == 1 and window.guide.panel.isVisible()
+        assert window.collections[True].isVisible() and window.guide.panel.isVisible()
         assert window.settings.isVisible() and not hasattr(window, "test_overlay")
         assert not window.warning.isVisible()
         assert VERSION in window.windowTitle()
-        assert window.activate.text() == "Using as default"
         service.save(next(starter_openings()))
         window.tick()
         assert service.active == 1
-        assert window.activate.text() == "Use this Build Order"
-        window.activate.click()
+        window.use_opening()
         assert service.active == 2 and window.maps_tab.isChecked()
         window.show_library()
-        assert window.activate.text() == "Using as default"
+        assert window.library_tab.isChecked() and window.collections[True].isVisible()
         window.show_discover()
         app.processEvents()
         assert window.discover.event_picker.currentData() is None

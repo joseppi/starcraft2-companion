@@ -1132,10 +1132,13 @@ class Window(QWidget):
             self.guide.drawer_open = False
             self.guide.fit()
         if key == "find":
-            self.show_discover(find_tank=True, source=source)
+            self.show_tickets(False, replays=False)
         elif key == "default":
-            self.show_library()
-            self.show_tank_drop(source)
+            page = self.show_tickets(True, replays=False)
+            target = page.side.use
+            if target.isEnabled() and target.isVisible():
+                target.setFocus(Qt.ShortcutFocusReason)
+                GuideCue(target, source).start()
         else:
             self.preferences(key)
 

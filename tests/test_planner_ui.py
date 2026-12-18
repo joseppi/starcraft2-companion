@@ -16,7 +16,14 @@ from companion.window import Window
 @pytest.fixture
 def studio(app, service):
     window = Window(service, False)
+    window.timer.stop()
+    window.hide_tickets()
+    window.library.show()
+    window.empty.hide()
+    window.detail.show()
     window.show()
+    app.processEvents()
+    window.preview.load(service.get(1), window.pack, service.settings)
     app.processEvents()
     yield window
     window.shutdown()
@@ -202,9 +209,9 @@ def test_no_benchmark_for_unverified_build(studio, app):
     b.cues[4].at += 1
     assert not is_game5(b)
     studio.service.save(b)
-    studio.tick()
-    app.processEvents()
     preview = studio.preview
+    preview.load(b, studio.pack, studio.service.settings)
+    app.processEvents()
     assert not preview.markers.phases and not preview.production.enabled
     assert not preview.history.isVisible()
     assert preview.slider.benchmark is None and preview.canvas.benchmark is None

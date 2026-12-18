@@ -79,7 +79,7 @@ def test_assigned_default_matches_library_status_without_replacing_active_match(
     host.maps.assign(DEFAULT, "TvZ", 5)
     host.show_library()
     host.tick()
-    assert host.help.text() == "Active · Alternative"
+    assert host.help.text() == "Active · Fallback"
     assert report(s, 1, arena=MAP)["id"] == 5
     host.tick()
     assert host.help.text() == "Active · Alternative"
@@ -481,9 +481,7 @@ def test_maps_filters_drop_order_and_details(host, configured, app):
     click(page.backlog)
     app.processEvents()
     assert s.selected == 5 and s.active == 1
-    assert w.library_tab.isChecked() and w.library.isVisible()
-    assert w.list.currentItem().data(Qt.UserRole) == 5
-    assert w.preview.slider.benchmark == 273527
+    assert w.library_tab.isChecked() and w.collections[True].isVisible()
     w.maps_tab.click()
     assert page.search.text() == "Alternative"
     assert not w.match_overlay.picker

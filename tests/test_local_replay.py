@@ -385,7 +385,7 @@ def test_drop_and_keep_attempt_isolated_from_replays_and_openings(app, local, se
         assert page.details.command.text() == "Keep in history"
         assert not service.practice_history.cards()
         assert not any(b.isEnabled() for b in page.details.comparison.cards)
-        assert not page.side.plan.isVisible() and not page.details.review.isVisible()
+        assert not page.side.plan.isVisible()
         page.details.command.click()
         until(app, lambda: ORIGIN in page.members and not page.details.command.isVisible())
         assert service.practice_history.original(ORIGIN) == RAW

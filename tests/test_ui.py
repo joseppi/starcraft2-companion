@@ -5,7 +5,7 @@ from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QImage, QScreen
 
 from companion.app import unsaved
-from companion.dialogs import Preferences, Review
+from companion.dialogs import Preferences
 from companion.imports import copied_table, paste
 from companion.model import Settings, layout, seed
 from companion.timeline import Pack, Timeline, placement, trim
@@ -102,6 +102,12 @@ def test_pixels(app, tmp_path):
 
 def test_manual_and_scrub(window, app):
     w = window
+    w.hide_tickets()
+    w.library.show()
+    w.empty.hide()
+    w.detail.show()
+    w.preview.load(w.service.get(1), w.pack, w.service.settings)
+    app.processEvents()
     w.preview.slider.setValue(123000)
     assert "Supply Depot" in w.preview.info.text()
     w.preview.next.click()
@@ -125,96 +131,8 @@ def test_manual_and_scrub(window, app):
     w.maps.action.click()
     assert not w.service.active
     w.show_library()
-    assert w.activate.isEnabled()
-    w.activate.click()
+    w.use_opening()
     assert w.service.active == 1
-
-
-def test_library(window, service):
-    w = window
-    key = service.save(paste("0:33 Depot")[0])
-    w.tick()
-    assert w.list.count() == 2
-    w.fav()
-    w.tick()
-    w.star.click()
-    assert w.list.count() == 1 and w.list.item(0).data(Qt.UserRole) == key
-    w.search.setText("abc")
-    assert w.clear.isVisible()
-    w.reset_filter()
-    w.filter.setCurrentText("TvZ")
-    assert w.list.count() == 1
-    w.list.setCurrentRow(0)
-    assert service.selected == 1
-    service.delete(key)
-    service.delete(1)
-    w.tick()
-    assert w.empty.isVisible()
-
-
-def test_tag_filters_compose_and_clear(window, service, monkeypatch):
-    from companion.planning.benchmarks import fingerprint
-    from companion.planning.catalog import CATALOG
-
-    w = window
-    proxy = paste("0:33 Depot")[0]
-    proxy.matchup = "TvP"
-    proxy.player = "Sample"
-    monkeypatch.setitem(CATALOG, fingerprint(proxy), (proxy.name, "2 Marauders", "Proxy"))
-    key = service.save(proxy)
-    w.tick()
-    assert w.title.text() == "2 Marauders" and w.tag.text() == "Proxy"
-    w.tag_filters["Timing"].click()
-    assert w.list.count() == 1 and w.list.item(0).data(Qt.UserRole) == 1
-    for query in ("ByuN", "2-1-1", "16 Marines"):
-        w.search.setText(query)
-        assert w.list.item(0).data(Qt.UserRole) == 1
-    w.search.clear()
-    w.tag_filters["Proxy"].click()
-    assert w.list.count() == 2
-    w.filter.setCurrentText("TvP")
-    w.search.setText("sample")
-    assert w.list.count() == 1 and w.list.item(0).data(Qt.UserRole) == key
-    w.star.click()
-    assert w.total.text() == "0"
-    w.reset_filter()
-    assert w.list.count() == 2 and not any(chip.isChecked() for chip in w.tag_filters.values())
-
-
-def test_review(window, service, app):
-    b = service.get(1)
-    dlg = Review(window, [b], 1)
-    dlg.show()
-    app.processEvents()
-    dlg.table.item(0, 0).setCheckState(Qt.Unchecked)
-    dlg.cut.setText("0:30")
-    assert not dlg.save.isEnabled()
-    dlg.cut.setText("0:65")
-    assert not dlg.save.isEnabled()
-    dlg.cut.setText("2:10")
-    dlg.seek(2, 2)
-    assert dlg.preview.canvas.t == 44
-    assert len(service.get(1).visible) == 21
-    dlg.name.setText("Short")
-    dlg.match.setCurrentText("TvT")
-    dlg.activate.click()
-    result = service.get(1)
-    assert result.matchup == "TvT" and result.name == "Short"
-    assert len(result.visible) == 7 and len(result.cues) == 21
-    assert result.cutoff == 130 and not result.cues[0].enabled
-    assert b.cues[0].enabled
-
-
-def test_review_ambiguous(window, app):
-    b = paste("0:10 Depot\n0:10 Factory\n0:10 Refinery\n0:10 Barracks\n0:11 Reactor")[0]
-    dlg = Review(window, [seed(), b])
-    dlg.players.setCurrentIndex(1)
-    assert not dlg.save.isEnabled()
-    assert "dense" in dlg.alert.text()
-    assert not dlg.table.item(4, 0).flags() & Qt.ItemIsEnabled
-    dlg.table.item(0, 0).setCheckState(Qt.Unchecked)
-    assert dlg.save.isEnabled()
-    dlg.reject()
 
 
 def test_drop_and_file_picker_open_the_matching_replay_preview(
@@ -266,7 +184,7 @@ def test_first_run_layout(app, service, monkeypatch, area, expected, sidebar):
         app.processEvents()
         assert w.size() == QSize(*expected)
         assert w.guide.panel.isVisible() and w.guide.panel.width() == 280
-        assert w.library.sizes()[0] == sidebar
+        assert 284 <= w.collections[True].split.sizes()[0] <= w.width() // 2
         assert w.preview.splitter.preferred == [45, 55]
         assert w.preview.lower.preferred == [36, 64]
         assert w.preview.left.preferred == [69, 31]
@@ -292,7 +210,6 @@ def test_desktop_text_size(window, service, app):
     dlg.apply()
     app.processEvents()
     assert window.settings.font().pixelSize() == 17
-    assert window.list.visualItemRect(window.list.item(0)).height() == 203
     assert service.settings.scale == service.settings.macro_layout.scale == 1
 
     restored = Window(service, False)

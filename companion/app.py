@@ -320,6 +320,11 @@ def smoke(app, window, api, token, output):
             window.show_library()
         # A reproducible full library view for the public screenshots, regardless of desktop size.
         window.resize(1280, 1000)
+        window.hide_tickets()
+        window.library.show()
+        window.empty.hide()
+        window.detail.show()
+        window.preview.load(reference, window.pack, window.service.settings)
         app.processEvents()
         assert window.guide.panel.isVisible() and window.guide.enabled
         window.goal.click()
@@ -376,9 +381,15 @@ def smoke(app, window, api, token, output):
         assert picker.grab().save(str(output / "picker.png"))
         picker.dismiss.click()
         preview_settings.reject()
-        window.show_library()
-        assert window.activate.text() == "Using as default"
         window.preview.slider.setValue(123000)
+        canvas = window.preview.canvas
+        target = next(rect for cue, rect, _ in canvas.sprites() if cue.at == 119)
+        canvas.inspect(canvas.transform().map(target.center()))
+        assert "Barracks #1 Reactor" in window.preview.info.text()
+        assert window.grab().save(str(output / "rehearsal.png"))
+        canvas.clear_hover()
+        window.show_library()
+        app.processEvents()
         for widget, name in [
             (window, "library"),
             (Preferences(window), "settings"),
@@ -386,13 +397,6 @@ def smoke(app, window, api, token, output):
             widget.show()
             app.processEvents()
             assert widget.grab().save(str(output / (name + ".png")))
-            if widget is window:
-                canvas = window.preview.canvas
-                target = next(rect for cue, rect, _ in canvas.sprites() if cue.at == 119)
-                canvas.inspect(canvas.transform().map(target.center()))
-                assert "Barracks #1 Reactor" in window.preview.info.text()
-                assert window.grab().save(str(output / "rehearsal.png"))
-                canvas.clear_hover()
             if isinstance(widget, Preferences):
                 before = window.service.snapshot()
                 widget.test.click()

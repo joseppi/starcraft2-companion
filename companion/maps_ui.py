@@ -100,7 +100,7 @@ class PresetList(OpeningList):
         self.itemActivated.connect(self.open_item)
 
     def resizeEvent(self, event):
-        self.hide_timeline_hover()
+        self.page.hide_timeline_hover()
         super().resizeEvent(event)
         self.empty.setGeometry(self.viewport().rect().adjusted(0, 1, -3, -2))
         delegate = self.itemDelegate()

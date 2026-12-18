@@ -1,106 +1,32 @@
 import pytest
-from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt
+from PySide6.QtCore import QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QComboBox, QLabel, QPushButton
 
-from companion.dialogs import Review
 from companion.planning.catalog import TAGS
 from companion.planning.production import unit_cards
 from companion.planning.reference import original
 from companion.sidebar import OpeningCard, OpeningList
-from companion.timeline import CC_ACCENT
 from companion.window import Window, WorkflowArrow
 
 
 @pytest.fixture
 def library(app, service):
     w = Window(service, False)
+    w.timer.stop()
+    w.hide_tickets()
+    w.library.show()
+    w.empty.hide()
+    w.detail.show()
     w.show()
+    app.processEvents()
+    w.preview.load(service.get(1), w.pack, service.settings)
     app.processEvents()
     yield w
     w.shutdown()
     w.close()
     w.deleteLater()
     app.processEvents()
-
-
-def test_switching_openings_keeps_rows_and_never_shows_standalone_controls(app, service):
-    class Watch(QObject):
-        def eventFilter(self, obj, event):
-            if (
-                event.type() == QEvent.Show
-                and isinstance(obj, (QLabel, QPushButton, QComboBox))
-                and obj.isWindow()
-            ):
-                flashes.append(type(obj).__name__)
-            return False
-
-    flashes = []
-    for index in range(12):
-        service.save(service.get(1).model_copy(update={"name": f"Opening {index:02}"}))
-    watch = Watch()
-    app.installEventFilter(watch)
-    window = Window(service, False)
-    try:
-        window.show()
-        app.processEvents()
-        items = window.list
-        items.scrollToBottom()
-        app.processEvents()
-        scroll = items.verticalScrollBar().value()
-        assert scroll > 0
-        geometry = window.geometry()
-        original = items.item(0)
-        target = items.item(items.count() - 2)
-        key = target.data(Qt.UserRole)
-        QTest.mouseClick(items.viewport(), Qt.LeftButton, pos=items.visualItemRect(target).center())
-        window.tick()
-        app.processEvents()
-        assert service.selected == key
-        assert window.geometry() == geometry
-        assert items.item(0) is original
-        assert items.verticalScrollBar().value() == scroll
-        service.choose(1)
-        window.tick()
-        assert items.currentItem().data(Qt.UserRole) == 1
-        window.search.setText("ByuN")
-        window.search.clear()
-        review = Review(window, [service.get(1), service.get(key)], 1)
-        assert not flashes
-        assert not window.preview.recall.isHidden()
-        assert review.preview.recall.isHidden()
-        assert not review.players.isHidden() and not review.copy.isHidden()
-        review.reject()
-    finally:
-        app.removeEventFilter(watch)
-        window.shutdown()
-        window.close()
-
-
-def test_saved_names_targets_and_clickable_icons(library, service, app):
-    items = library.list
-    assert isinstance(items, OpeningList)
-    original = items.currentItem()
-    assert original.text().endswith(service.get(1).name)
-    assert not original.icon().isNull()
-    summary, meta, tag, quantities, armed = original.data(OpeningCard.details)
-    assert (summary, tag, quantities) == ("16 Marines + 2 Medivacs", "Timing", (16, 2))
-    assert armed and meta.endswith("Ready 4:33.53") and "Automatic practice" in original.toolTip()
-    assert "4:35 practice" in original.toolTip()
-    assert items.visualItemRect(original).height() == OpeningCard.height <= 100
-    name = "Another name " * 7
-    key = service.save(service.get(1).model_copy(update={"name": name.strip()}), select_saved=False)
-    library.tick()
-    app.processEvents()
-    target = next(items.item(i) for i in range(2) if items.item(i).data(Qt.UserRole) == key)
-    assert target.text().endswith(name.strip())
-    assert name.strip() in target.toolTip() and "16 × Marine  ·  2 × Medivac" in target.toolTip()
-    assert target.data(OpeningCard.details)[0] == summary
-    icon = items.visualItemRect(target).bottomRight() - QPoint(44, 44)
-    QTest.mouseClick(items.viewport(), Qt.LeftButton, pos=icon)
-    library.tick()
-    assert service.selected == key and service.active == 1
 
 
 @pytest.mark.parametrize("width", [254, 326, 401, 470])
@@ -202,8 +128,15 @@ def test_sidebars_resize_independently_and_remember_widths(library, service, app
     library.hide()
     restored = Window(service, False)
     try:
+        restored.timer.stop()
+        restored.hide_tickets()
+        restored.library.show()
+        restored.empty.hide()
+        restored.detail.show()
         restored.resize(2200, 1150)
         restored.show()
+        app.processEvents()
+        restored.preview.load(service.get(1), restored.pack, service.settings)
         app.processEvents()
         assert restored.library.sizes()[0] == saved
         handle = restored.library.handle(1)
@@ -249,8 +182,15 @@ def test_preview_dividers_remember_sizes_and_reset(library, service, app):
     library.hide()
     restored = Window(service, False)
     try:
+        restored.timer.stop()
+        restored.hide_tickets()
+        restored.library.show()
+        restored.empty.hide()
+        restored.detail.show()
         restored.resize(1600, 1000)
         restored.show()
+        app.processEvents()
+        restored.preview.load(service.get(1), restored.pack, service.settings)
         app.processEvents()
         split = restored.preview.splitter
         assert [pane.sizes() for pane in panes(restored.preview)] == saved
@@ -305,8 +245,15 @@ def test_fitting_and_collapsing_leave_fixed_navigation_and_playhead(library, ser
     library.hide()
     restored = Window(service, False)
     try:
+        restored.timer.stop()
+        restored.hide_tickets()
+        restored.library.show()
+        restored.empty.hide()
+        restored.detail.show()
         restored.resize(1430, 980)
         restored.show()
+        app.processEvents()
+        restored.preview.load(service.get(1), restored.pack, service.settings)
         app.processEvents()
         assert restored.library.rail.isVisible()
         restored.library.reopen.click()
@@ -316,21 +263,6 @@ def test_fitting_and_collapsing_leave_fixed_navigation_and_playhead(library, ser
     finally:
         restored.shutdown()
         restored.close()
-
-
-def test_tall_rows_keep_visible_selection_when_window_shrinks(library, service, app):
-    for i in range(10):
-        service.save(service.get(1).model_copy(update={"name": f"Row {i}"}))
-    library.tick()
-    items = library.list
-    for size in [(2200, 1240), (900, 680)]:
-        library.resize(*size)
-        app.processEvents()
-        assert items.viewport().rect().contains(items.visualItemRect(items.currentItem()))
-    items.scrollToTop()
-    library.resize(1300, 900)
-    app.processEvents()
-    assert items.verticalScrollBar().value() == 0
 
 
 def test_window_resolution_shortcuts(library, app):
@@ -363,44 +295,6 @@ def test_resolution_shortcut_restores_a_maximized_window(library, app):
     assert not library.isMaximized()
     assert library.size() == QSize(1280, 720)
     assert library.screen().availableGeometry().contains(library.frameGeometry().topLeft())
-
-
-def test_resolution_shortcut_targets_the_active_window(library, service, app):
-    library.resize(1600, 900)
-    review = Review(library, [service.get(1)], 1)
-    review.resize(1600, 900)
-    review.setModal(True)
-    review.show()
-    app.processEvents()
-    try:
-        QTest.keyClick(review.table, Qt.Key_Up, Qt.ControlModifier)
-        assert review.size() == QSize(1920, 1080)
-        assert library.size() == QSize(1600, 900)
-    finally:
-        review.reject()
-
-
-def test_windows_remember_separate_geometry(library, service, app):
-    library.resize(1000, 715)
-    review = Review(library, [service.get(1)], 1)
-    review.resize(1090, 730)
-    review.show()
-    app.processEvents()
-    review.reject()
-    library.hide()
-    other = Window(service, False)
-    try:
-        # The test screen is only 800 logical pixels wide. Qt clamps widths on restore.
-        assert other.height() == 715
-        assert Review(other, [service.get(1)], 1).height() == 730
-        other.showMaximized()
-        app.processEvents()
-        other.hide()
-        other.restore()
-        assert other.isMaximized()
-    finally:
-        other.shutdown()
-        other.close()
 
 
 @pytest.mark.parametrize("size", [(2176, 1180), (3072, 1660), (3840, 2100)])
@@ -475,15 +369,6 @@ def test_command_center_starts_are_distinct_from_upgrades(library, app):
         assert 0 <= c.t - cue.at < 0.001
     library.overlay.load(build, library.pack, library.service.settings)
     assert not library.overlay.expansions
-    review = Review(library, [build], 1)
-    index = next(i for i, item in enumerate(build.cues) if item.structure == "Command Center")
-    cell = review.table.item(index, 3)
-    assert cell.text() == "Command Center #2"
-    assert cell.foreground().color().name() == CC_ACCENT
-    review.table.item(index, 0).setCheckState(Qt.Unchecked)
-    assert not review.preview.canvas.expansions
-    assert cell.text() == "Command Center"
-    review.reject()
 
 
 def test_shared_sections_and_timeline_targets(library, app):

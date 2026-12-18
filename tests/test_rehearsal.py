@@ -4,7 +4,6 @@ from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 
 from companion.app import activate_existing, icon_folder, instance_name
-from companion.dialogs import Review
 from companion.imports import paste
 from companion.model import Settings, seed
 from companion.session import Clock
@@ -15,8 +14,15 @@ from companion.window import Window
 @pytest.fixture
 def studio(app, service):
     window = Window(service, False)
+    window.timer.stop()
+    window.hide_tickets()
+    window.library.show()
+    window.empty.hide()
+    window.detail.show()
     window.show()
     window.activateWindow()
+    app.processEvents()
+    window.preview.load(service.get(1), window.pack, service.settings)
     app.processEvents()
     yield window
     window.shutdown()
@@ -164,24 +170,6 @@ def test_favorite_keeps_active_recall(studio, service):
     assert p.drill.session.index == 1
     p.drill.exit.click()
     assert p.slider.value() == 123000 and service.snapshot()["elapsed"] == 0
-
-
-def test_draft_per_player(studio, service):
-    a = seed()
-    b = paste("0:33 Depot\n1:03 Barracks")[0]
-    b.player = "Another Terran"
-    dlg = Review(studio, [a, b])
-    dlg.name.setText("Drill")
-    dlg.match.setCurrentText("TvX")
-    dlg.cut.setText("3:30")
-    dlg.table.item(0, 0).setCheckState(Qt.Unchecked)
-    dlg.players.setCurrentIndex(1)
-    assert dlg.name.text() == b.name
-    dlg.players.setCurrentIndex(0)
-    assert dlg.name.text() == "Drill" and dlg.cut.text() == "3:30"
-    assert dlg.match.currentText() == "TvX" and not dlg.build.cues[0].enabled
-    dlg.reject()
-    assert service.get(1).cues[0].enabled
 
 
 def test_inactive_selection_and_finish(studio, service, monkeypatch):

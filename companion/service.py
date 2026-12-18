@@ -479,9 +479,11 @@ class Service:
         if self.next_game and self.usable(self.next_game.keys[0]):
             return self.next_game.keys[0]
         if self.automatic:
-            for key in self.presets.choices(DEFAULT, DEFAULT):
-                if self.usable(key):
-                    return key
+            choices = [k for k in self.presets.choices(DEFAULT, DEFAULT) if self.usable(k)]
+            if self.active in choices:
+                return self.active
+            if choices:
+                return choices[0]
         return self.active if self.usable(self.active) else 0
 
     def use_default(self, key):

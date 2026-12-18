@@ -166,7 +166,11 @@ def test_replay_picker_cancel_keeps_private_clipboard_and_selection(app, service
             window, "Open replay", str(replay.parent), "SC2 replay (*.SC2Replay)"
         )
         assert app.clipboard().text() == "existing clipboard"
-        assert not window.collections and service.active == service.selected == 1
+        assert (
+            not window.collections[True].history
+            and not window.collections[True].replays
+            and service.active == service.selected == 1
+        )
     finally:
         window.shutdown()
 

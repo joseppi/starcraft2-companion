@@ -176,7 +176,7 @@ def test_failed_catalog_upgrade_keeps_library_usable(app, service, monkeypatch):
         window.show()
         window.show_discover()
         app.processEvents()
-        assert messages and window.library_tab.isChecked() and window.library.isVisible()
+        assert messages and window.library_tab.isChecked() and window.collections[True].isVisible()
         assert read(store.path, "PRAGMA user_version") == [(1,)]
         assert read(store.path, "SELECT * FROM timelines") == [(1, "invalid")]
         window.control("start")

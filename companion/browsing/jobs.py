@@ -10,9 +10,11 @@ class Jobs(QObject):
     finished = Signal(str, object)
     progress = Signal(int)
 
-    def __init__(self, parent):
+    def __init__(self, parent, *, max_workers=3):
         super().__init__(parent)
-        self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="companion-replay")
+        self.pool = ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="companion-replay"
+        )
         self.tasks = {}
         self.closed = Event()
         self.finished.connect(self.receive, Qt.QueuedConnection)
@@ -48,7 +50,7 @@ class Jobs(QObject):
         if task := self.tasks.pop(name, None):
             task[0].cancel()
 
-    def shutdown(self):
+    def shutdown(self, *, wait=True):
         self.closed.set()
         self.tasks.clear()
-        self.pool.shutdown(wait=False, cancel_futures=True)
+        self.pool.shutdown(wait=wait, cancel_futures=True)

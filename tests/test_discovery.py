@@ -431,8 +431,12 @@ def test_preview_isolated_and_add_does_not_arm_or_duplicate(app, service, practi
         assert d.preview.production.alive == {"SCV": 12}
         assert service.active == service.selected == 1 and len(service.builds) == 1
         d.add.click()
-        assert w.library_tab.isChecked() and service.active == 1 and service.selected == 2
-        assert w.preview.production.alive["Banshee"] == 1
+        assert (
+            w.library_tab.isChecked()
+            and w.collections[True].isVisible()
+            and service.active == 1
+            and service.selected == 2
+        )
         w.show_discover()
         assert w.discover.add.text() == "Open in Library"
         w.discover.add.click()

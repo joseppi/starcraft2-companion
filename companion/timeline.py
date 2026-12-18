@@ -179,6 +179,7 @@ class Timeline(QWidget):
         super().__init__()
         self.plan = []
         self.cutoff = 0
+        self.speed = 6
         self.t = 0
         self.overlay = overlay
         self.fit = fit and not overlay
