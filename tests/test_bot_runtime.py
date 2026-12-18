@@ -148,3 +148,17 @@ def test_experimental_badges_and_banner_toggle(app):
     assert not pane.experimental_banner.isHidden()
     pane.builtin.setChecked(True)
     assert pane.experimental_banner.isHidden()
+
+
+def test_download_map_to_profile_saves_verified_s2ma(tmp_path, monkeypatch):
+    from companion.opponents.tickets import Catalog
+
+    data = b"MPQ\x1a" + b"map-bytes"
+    digest = hashlib.sha256(data).hexdigest()
+    monkeypatch.setattr(
+        bot_runtime.map_depot, "archive", lambda key: data if key == digest else b""
+    )
+    saved = bot_runtime.download_map_to_profile(digest, tmp_path)
+    assert saved == tmp_path / "opponents/maps" / f"{digest}.s2ma"
+    assert saved.read_bytes() == data
+    assert Catalog(tmp_path, tmp_path / "opponents", 98745).map_data(digest) == data

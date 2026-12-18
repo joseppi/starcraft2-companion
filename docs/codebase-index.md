@@ -14,7 +14,7 @@ Indexed **237** source modules across `companion/` and `tools/` (mapped against 
 | [`companion/browsing/engagements/`](#companionbrowsingengagements) | 7 | 2326 |
 | [`companion/opponents/`](#companionopponents) | 22 | 5196 |
 | [`companion/planning/`](#companionplanning) | 21 | 5082 |
-| [`companion/play/`](#companionplay) | 37 | 10658 |
+| [`companion/play/`](#companionplay) | 37 | 10729 |
 | [`tools/`](#tools) | 21 | 4868 |
 | [`tools/replay_bots/`](#toolsreplay_bots) | 32 | 11837 |
 
@@ -158,7 +158,7 @@ Indexed **237** source modules across `companion/` and `tools/` (mapped against 
 | `starts.py` | 66 | Small, private start records for preparing adapted openings without the original pack. | `remember`, `matches`, `require` | `test_adaptive.py` |
 | `strategy.py` | 250 | Compile a compact post-opening strategy from one verified replay side. | `research_orders`, `start_time`, `evidence`, `snapshots`, `creep_starts` +2 | `test_continuation.py` |
 | `terrain.py` | 247 | Base locations and ground routes shared by offline preparation and the Ares worker. | `Base`, `Side`, `Terrain`, `cells`, `grid_point` +3 | `test_adaptive.py`, `test_map_routes.py`, `test_zerg_extra_gas.py` |
-| `tickets.py` | 680 | Local data-only opening tickets. Only a scored private trial can verify a ticket. | `Trial`, `Ticket`, `MapUnavailable`, `Catalog`, `digest` +17 | `test_adaptive.py`, `test_extended_openings.py`, `test_game5_practice.py` +4 |
+| `tickets.py` | 680 | Local data-only opening tickets. Only a scored private trial can verify a ticket. | `Trial`, `Ticket`, `MapUnavailable`, `Catalog`, `digest` +17 | `test_adaptive.py`, `test_bot_runtime.py`, `test_extended_openings.py` +5 |
 | `tracker.py` | 195 | Race- and slot-aware replay evidence shared by import and local trials. | `structure_kind`, `standard_economy`, `starting_units`, `participants`, `products` | `test_adaptive.py`, `test_attack_stream.py`, `test_battle_support.py` +14 |
 | `transfer.py` | 101 | Choose an installed target edition and prepare an Adaptive layout for each start. | `Edition`, `Transfers`, `editions`, `retain` | `test_opponent_play.py` |
 | `waves.py` | 240 | Recognize later attacks without giving a worker the original map targets. | `transports`, `tunnel_zone`, `tunnels`, `contacts`, `confirmed` +1 | `test_continuation.py`, `test_replay_airlift.py`, `test_replay_tunnels.py` |
@@ -198,7 +198,7 @@ Indexed **237** source modules across `companion/` and `tools/` (mapped against 
 | `arena.py` | 280 | Spectate a fresh local 1v1 without attaching to an SC2 client or sending input. | `Ledger`, `Camera`, `Arena` | `test_watch_map.py` |
 | `battle_camera.py` | 93 | Project observed units on the same terrain used by the drawing board. | `BattleCamera`, `scheme` | - |
 | `bot_pipe.py` | 25 | Length-prefixed protobufs over the private QueenBot child's standard pipes. | `read`, `write` | `test_adaptive.py`, `test_play_paired.py`, `test_queenbot_play.py` +1 |
-| `bot_runtime.py` | 252 | Resolve and optionally download the isolated experimental bot worker runtime. | `BotRuntimeDownloader`, `profile_dir`, `runtime_root`, `python_executable`, `worker_script` +2 | `test_bot_runtime.py` |
+| `bot_runtime.py` | 292 | Resolve and optionally download the isolated experimental bot worker runtime. | `BotRuntimeDownloader`, `MapDownloader`, `profile_dir`, `runtime_root`, `python_executable` +4 | `test_bot_runtime.py` |
 | `choices.py` | 648 | Copy-only opening cards and role-specific Play slots. | `TicketRows`, `TicketCard`, `Choices`, `Slot`, `Tray` +8 | `test_opening_intent.py`, `test_opponent_play.py` |
 | `client.py` | 581 | Own retail SC2 processes and expose a read-only human participant. | `MatchSpec`, `LocalGame`, `participants`, `versions`, `custom_install_root` +16 | `test_adaptive.py`, `test_game5_practice.py`, `test_opponent_play.py` +7 |
 | `field.py` | 224 | A read-only spectator projection for Companion's own two-bot matches. | `Marker`, `Side`, `Perspective`, `Feed`, `kinds` | `test_watch_engine.py`, `test_watch_map.py` |
@@ -218,7 +218,7 @@ Indexed **237** source modules across `companion/` and `tools/` (mapped against 
 | `replay_viewer.py` | 185 | Play one original recording in a fresh, offline SC2 spectator client. | `ReplayViewer`, `unsupported`, `replay_map`, `prepare`, `play` | `test_replay_viewer.py` |
 | `roster.py` | 471 | Read the shared index and original replay sources without changing Library state. | `Catalog`, `Roster`, `ReadOnlyTickets`, `LocalGame`, `Preparation` +4 | `test_card_readiness.py`, `test_engagement_tickets.py`, `test_game5_practice.py` +6 |
 | `runner.py` | 135 | All game I/O lives in one worker. The UI sends control requests without accessing SC2. | `Worker` | `test_opponent_play.py`, `test_play.py`, `test_play_pacing.py` +1 |
-| `screen.py` | 1907 | Play a private match without changing Library, Discover or Game Plan selections. | `Practice`, `opening_summary` | `test_opponent_play.py`, `test_play.py`, `test_play_session.py` +1 |
+| `screen.py` | 1938 | Play a private match without changing Library, Discover or Game Plan selections. | `Practice`, `opening_summary` | `test_opponent_play.py`, `test_play.py`, `test_play_session.py` +1 |
 | `session.py` | 262 | Play selections are local to the window. No Library or Game Plan writes. | `Opening`, `Replay`, `Match`, `PlaySession`, `opening_seconds` +1 | `test_browsing.py`, `test_card_readiness.py`, `test_engagement_tickets.py` +6 |
 | `setup.py` | 575 | The two setup layouts. Both report choices to the same practice controller. | `BotInfo`, `Duration`, `MapFacts`, `Terrain`, `LaunchPanel` +8 | `test_bot_runtime.py`, `test_map_activation.py`, `test_map_drawing.py` +1 |
 | `shared.py` | 72 | Read-only boundary between practice sessions and the shared ticket browser. | `indexed`, `listing`, `preview`, `original` | `test_play_session.py` |

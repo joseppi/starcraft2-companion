@@ -12,6 +12,7 @@ from urllib.parse import urlparse
 import httpx
 from PySide6.QtCore import QObject, Signal
 
+from companion import map_depot
 from companion.version import REPOSITORY, VERSION
 
 BOT_ZIP_NAME = "SC2Companion-BotWorker-Windows-x64.zip"
@@ -250,3 +251,42 @@ class BotRuntimeDownloader(QObject):
             self.finished.emit(error)
 
         Thread(target=run, daemon=True, name="bot-runtime-download").start()
+
+
+def download_map_to_profile(digest: str, profile_folder) -> Path:
+    """Download a verified .s2ma map from Blizzard's depot into <profile>/opponents/maps/."""
+    if not map_depot.DIGEST.fullmatch(digest):
+        raise ValueError("Invalid map hash.")
+    data = map_depot.archive(digest)
+    dest_dir = Path(profile_folder) / "opponents/maps"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{digest}.s2ma"
+    tmp = dest_dir / f"{digest}.s2ma.tmp"
+    tmp.write_bytes(data)
+    tmp.replace(dest)
+    return dest
+
+
+class MapDownloader(QObject):
+    finished = Signal(str, str)
+
+    def __init__(self, parent, folder):
+        super().__init__(parent)
+        self.folder = Path(folder)
+        self.busy = False
+
+    def start(self, digest: str):
+        if self.busy:
+            return
+        self.busy = True
+
+        def run():
+            saved, error = "", ""
+            try:
+                saved = str(download_map_to_profile(digest, self.folder))
+            except (httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
+                error = str(exc) or "Could not download map from Blizzard depot."
+            self.busy = False
+            self.finished.emit(saved, error)
+
+        Thread(target=run, daemon=True, name="map-depot-download").start()

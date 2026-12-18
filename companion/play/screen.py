@@ -170,16 +170,21 @@ class Practice(QWidget):
         self.find_replay = button("Locate replay…", self.locate_replay)
         self.replace_replay = button("Choose another replay…", self.open_file)
         self.find_map = button("Locate map…", self.locate_map)
+        self.download_map = button("Download map", self.download_missing_map, "primary")
         self.find_sc2 = button("Locate StarCraft II folder…", self.locate_sc2)
         self.download_runtime = button(
             "Download Experimental Bot Runtime", self.download_bot_runtime, "primary"
         )
-        self.download_runtime.setStyleSheet(
+        primary_notice_style = (
             "QPushButton {background:#66e3c9; color:#09201e; border:1px solid #66e3c9;"
             " font-weight:600; padding:6px 12px;}"
             "QPushButton:hover {background:#94f3dc;}"
             "QPushButton:disabled {background:#1b2532; color:#70839a; border-color:#263447;}"
         )
+        self.download_map.setStyleSheet(primary_notice_style)
+        self.download_runtime.setStyleSheet(primary_notice_style)
+        self.map_downloader = bot_runtime.MapDownloader(self, self.host.service.folder)
+        self.map_downloader.finished.connect(self._map_downloaded)
         self.bot_downloader = bot_runtime.BotRuntimeDownloader(self, self.host.service.folder)
         self.bot_downloader.changed.connect(self._bot_runtime_changed)
         self.bot_downloader.finished.connect(self._bot_runtime_finished)
@@ -199,6 +204,7 @@ class Practice(QWidget):
             self.find_replay,
             self.replace_replay,
             self.find_map,
+            self.download_map,
             self.find_sc2,
             self.download_runtime,
             self.check_button,
@@ -833,6 +839,30 @@ class Practice(QWidget):
         self.reload_tickets()
         self.refresh()
 
+    def _missing_map_digest(self):
+        match = self.state.match
+        if self.ticket and self.ticket.map_id:
+            return self.ticket.map_id
+        if match.bot and match.bot.preset:
+            return queenbot.MAP_HASH
+        return match.map_id or ""
+
+    def download_missing_map(self):
+        digest = self._missing_map_digest()
+        if not digest:
+            return
+        self.download_map.setEnabled(False)
+        self.problem.setText("Downloading map from Blizzard depot…")
+        self.notice.setVisible(True)
+        self.map_downloader.start(digest)
+
+    def _map_downloaded(self, saved_path, error):
+        self.download_map.setEnabled(True)
+        if error:
+            self.blocked(error, retry_map=True)
+            return
+        self.configure(map_file=Path(saved_path))
+
     def change_map(self, digest):
         if not self.busy and not self.state.from_replay:
             self.state.custom.map_id = digest
@@ -1101,6 +1131,7 @@ class Practice(QWidget):
         self.find_replay.setVisible(missing is not None)
         self.replace_replay.setVisible(bad_file)
         self.find_map.setVisible(map_file)
+        self.download_map.setVisible(bool(map_file and self._missing_map_digest()))
         self.find_sc2.setVisible(sc2_install)
         self.download_runtime.setVisible(
             bool(
