@@ -93,8 +93,66 @@ def versions(root):
     }
 
 
-def locate():
+def _profile_dir(profile_dir=None):
+    if profile_dir is not None:
+        return Path(profile_dir)
+    env_home = os.environ.get("SC2_COMPANION_HOME", "").strip()
+    if env_home:
+        return Path(env_home)
+    local_app = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData/Local")
+    return Path(local_app) / "SC2 Companion"
+
+
+def custom_install_root(profile_dir=None):
+    """Return the user-selected StarCraft II installation folder, if configured."""
+    ini = _profile_dir(profile_dir) / "windows.ini"
+    if not ini.is_file():
+        return None
+    from PySide6.QtCore import QSettings
+
+    value = str(
+        QSettings(str(ini), QSettings.IniFormat).value("play/sc2InstallPath", "") or ""
+    ).strip()
+    return Path(value) if value else None
+
+
+def set_custom_install_root(path, profile_dir=None):
+    """Persist or clear the user-selected StarCraft II folder in windows.ini."""
+    from PySide6.QtCore import QSettings
+
+    folder = _profile_dir(profile_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    settings = QSettings(str(folder / "windows.ini"), QSettings.IniFormat)
+    text = str(path).strip() if path else ""
+    if text:
+        settings.setValue("play/sc2InstallPath", text)
+    else:
+        settings.remove("play/sc2InstallPath")
+    settings.sync()
+
+
+def validate_install_root(path):
+    """Validate that a folder is a supported StarCraft II installation root."""
+    root = Path(path)
+    if not root.is_dir() or not (root / "Support64").is_dir():
+        raise FileNotFoundError(
+            "Select your StarCraft II installation folder (containing Support64 and Versions)."
+        )
+    builds = versions(root)
+    if not builds:
+        raise FileNotFoundError(
+            "No StarCraft II Versions/Base* executable was found in that folder."
+        )
+    if max(builds) != SUPPORTED_BUILD:
+        raise RuntimeError(f"This version of Play supports SC2 build {SUPPORTED_BUILD} only.")
+    return root
+
+
+def install_roots(profile_dir=None):
     candidates = []
+    custom = custom_install_root(profile_dir)
+    if custom is not None:
+        candidates.append(custom)
     try:
         info = (documents() / "ExecuteInfo.txt").read_text(encoding="utf-8-sig")
         for line in info.splitlines():
@@ -115,7 +173,11 @@ def locate():
         for k in ("ProgramFiles(x86)", "ProgramFiles")
         if k in os.environ
     )
-    for root in candidates:
+    return candidates
+
+
+def locate():
+    for root in install_roots():
         builds = versions(root)
         if builds and (root / "Support64").is_dir():
             if max(builds) != SUPPORTED_BUILD:

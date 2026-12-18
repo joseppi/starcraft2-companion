@@ -1450,3 +1450,35 @@ def test_game_uses_standard_windows_loader_and_restores_own_path(
         assert client.launch(["sc2-test"], tmp_path) == "ok"
     assert kernel.SetDllDirectoryW.call_args_list == [call(None), call(str(private))]
     assert os.environ["QT_PLUGIN_PATH"] == str(private / "plugins")
+
+
+def test_custom_install_root_priority_and_validation(tmp_path, monkeypatch):
+    profile = tmp_path / "profile"
+    sc2 = tmp_path / "Games" / "StarCraft II"
+    (sc2 / "Support64").mkdir(parents=True)
+    exe = sc2 / "Versions" / f"Base{client.SUPPORTED_BUILD}" / "SC2_x64.exe"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"exe")
+
+    assert client.custom_install_root(profile) is None
+    with pytest.raises(FileNotFoundError):
+        client.validate_install_root(tmp_path / "missing")
+
+    wrong = tmp_path / "WrongBuild"
+    (wrong / "Support64").mkdir(parents=True)
+    old = wrong / "Versions" / "Base90000" / "SC2_x64.exe"
+    old.parent.mkdir(parents=True)
+    old.write_bytes(b"old")
+    with pytest.raises(RuntimeError):
+        client.validate_install_root(wrong)
+
+    assert client.validate_install_root(sc2) == sc2
+    client.set_custom_install_root(sc2, profile)
+    assert client.custom_install_root(profile) == sc2
+    monkeypatch.setenv("SC2_COMPANION_HOME", str(profile))
+    monkeypatch.setattr(client, "documents", lambda: tmp_path / "no-docs")
+    assert client.install_roots()[0] == sc2
+    assert client.locate() == exe
+
+    client.set_custom_install_root(None, profile)
+    assert client.custom_install_root(profile) is None

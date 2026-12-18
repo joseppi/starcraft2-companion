@@ -37,7 +37,7 @@ from companion.widgets import (
     row,
 )
 
-from . import profiles, queenbot, replay_match, shared, spectate
+from . import bot_runtime, client, profiles, queenbot, replay_match, shared, spectate
 from .arena import Arena
 from .choices import CYCLONE_NOTE, adaptive_card, describe, summary, timing_warning
 from .client import SUPPORTED_BUILD, MatchSpec, documents, ensure_idle, locate, map_bytes
@@ -170,6 +170,13 @@ class Practice(QWidget):
         self.find_replay = button("Locate replay…", self.locate_replay)
         self.replace_replay = button("Choose another replay…", self.open_file)
         self.find_map = button("Locate map…", self.locate_map)
+        self.find_sc2 = button("Locate StarCraft II folder…", self.locate_sc2)
+        self.download_runtime = button(
+            "Download Experimental Bot Runtime", self.download_bot_runtime, "primary"
+        )
+        self.bot_downloader = bot_runtime.BotRuntimeDownloader(self, self.host.service.folder)
+        self.bot_downloader.changed.connect(self._bot_runtime_changed)
+        self.bot_downloader.finished.connect(self._bot_runtime_finished)
         self.use_ai = button("Use Built-in AI", self.practice_against_ai)
         self.use_ai.setToolTip("Keep your opening and use a ladder map in Custom Match.")
         self.issue_title = label("", "head", True)
@@ -186,6 +193,8 @@ class Practice(QWidget):
             self.find_replay,
             self.replace_replay,
             self.find_map,
+            self.find_sc2,
+            self.download_runtime,
             self.check_button,
             self.original_button,
         ):
@@ -789,6 +798,35 @@ class Practice(QWidget):
         if path:
             self.configure(map_file=Path(path))
 
+    def locate_sc2(self):
+        folder = QFileDialog.getExistingDirectory(self, "Locate StarCraft II folder")
+        if not folder:
+            return
+        try:
+            validated = client.validate_install_root(folder)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.blocked(str(exc), title="StarCraft II unavailable")
+            return
+        client.set_custom_install_root(validated, self.host.service.folder)
+        self.refresh()
+
+    def download_bot_runtime(self):
+        self.download_runtime.setEnabled(False)
+        self.bot_downloader.start()
+
+    def _bot_runtime_changed(self):
+        if self.bot_downloader.busy:
+            self.problem.setText(self.bot_downloader.message)
+            self.notice.setVisible(True)
+
+    def _bot_runtime_finished(self, error):
+        self.download_runtime.setEnabled(True)
+        if error:
+            self.blocked(error, bot_runtime_missing=True, title="Bot runtime download failed")
+            return
+        self.reload_tickets()
+        self.refresh()
+
     def change_map(self, digest):
         if not self.busy and not self.state.from_replay:
             self.state.custom.map_id = digest
@@ -957,6 +995,7 @@ class Practice(QWidget):
         ai = self.state.against_ai
         self.show_options()
         self.panel.watch.setVisible(not ai)
+        self.panel.watch_badge.setVisible(not ai)
         self.panel.watch.setToolTip(
             spectate.reason(self.state.match)
             or "Watch the left bot in SC2 or record both bots at full speed."
@@ -1008,6 +1047,8 @@ class Practice(QWidget):
         missing=None,
         shorter=None,
         map_file=False,
+        sc2_install=False,
+        bot_runtime_missing=False,
         title="",
         unsupported=False,
         bad_file=False,
@@ -1054,6 +1095,8 @@ class Practice(QWidget):
         self.find_replay.setVisible(missing is not None)
         self.replace_replay.setVisible(bad_file)
         self.find_map.setVisible(map_file)
+        self.find_sc2.setVisible(sc2_install)
+        self.download_runtime.setVisible(bot_runtime_missing)
         self.shorten_button.setVisible(bool(shorter))
         if shorter:
             self.shorten_button.setText(f"Shorten to {stamp(shorter)}")
@@ -1071,6 +1114,7 @@ class Practice(QWidget):
         retry_map=False,
         unsupported=False,
         bad_file=False,
+        bot_runtime_missing=False,
         title="Practice unavailable",
     ):
         error = error.strip() or "Match setup failed. Check both selections and try again."
@@ -1103,8 +1147,18 @@ class Practice(QWidget):
             original=original,
             shorter=shorter,
             missing=missing,
-            check=not (shorter or original or missing or map_file or unsupported or bad_file),
+            check=not (
+                shorter
+                or original
+                or missing
+                or map_file
+                or unsupported
+                or bad_file
+                or bot_runtime_missing
+            ),
             map_file=map_file,
+            sc2_install=title == "StarCraft II unavailable",
+            bot_runtime_missing=bot_runtime_missing,
             bad_file=bad_file,
         )
 
@@ -1132,6 +1186,13 @@ class Practice(QWidget):
                     self.catalog, self.tickets.values(), self.ticket, random=random
                 )
                 return
+        if not self.state.against_ai and not replay_match.installed():
+            self.blocked(
+                "The optional experimental bot runtime is not installed yet.",
+                bot_runtime_missing=True,
+                title="Experimental Bot Runtime",
+            )
+            return
         if not self.state.against_ai and not self.ticket and not preset:
             self.checking("Choose an opponent")
             return
@@ -1193,7 +1254,7 @@ class Practice(QWidget):
         try:
             locate()
         except (OSError, RuntimeError, ValueError) as exc:
-            self.blocked(str(exc))
+            self.blocked(str(exc), title="StarCraft II unavailable")
             return
         self.state.custom.map_id = layout.selected.digest
         self.matchup()
@@ -1344,6 +1405,7 @@ class Practice(QWidget):
         self.overlay.setEnabled(not watching or not on)
         self.start_button.setVisible(not on)
         self.panel.watch.setVisible(not on and not self.state.against_ai)
+        self.panel.watch_badge.setVisible(not on and not self.state.against_ai)
         self.end_button.setVisible(on)
         self.end_button.setEnabled(on)
         self.restart_button.hide()

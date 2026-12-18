@@ -15,7 +15,7 @@ from time import monotonic
 from companion.map_depot import REVIEWED
 from companion.windows import find_game, owns, user
 
-from . import bot_pipe, client, ownership
+from . import bot_pipe, bot_runtime, client, ownership
 from .client import common, sc
 
 PROJECT = (
@@ -23,9 +23,9 @@ PROJECT = (
     if getattr(sys, "frozen", False) and Path(sys.executable).parent.parent.name == "dist"
     else Path(__file__).resolve().parents[2]
 )
-ROOT = PROJECT / "local/queenbot/worker"
-SCRIPT = PROJECT / "tools/queenbot_player.py"
-PYTHON = ROOT / "runtime/Scripts/python.exe"
+ROOT = _DEFAULT_ROOT = PROJECT / "local/queenbot/worker"
+SCRIPT = _DEFAULT_SCRIPT = PROJECT / "tools/queenbot_player.py"
+PYTHON = _DEFAULT_PYTHON = ROOT / "runtime/Scripts/python.exe"
 ARENA, MAP_HASH = REVIEWED["ae7e4d9b863e2e379b2777f6e804381c9d2114248c09dc2d993ed1671e3f3076"]
 HOST = "127.0.0.1"
 PINS = {
@@ -51,14 +51,32 @@ class QueenMatch:
             raise ValueError("Invalid human race or controls.")
 
 
+def active_root():
+    if ROOT != _DEFAULT_ROOT:
+        return ROOT
+    return bot_runtime.runtime_root() or ROOT
+
+
+def active_python():
+    if PYTHON != _DEFAULT_PYTHON:
+        return PYTHON
+    return bot_runtime.python_executable()
+
+
+def active_script():
+    if SCRIPT != _DEFAULT_SCRIPT:
+        return SCRIPT
+    return bot_runtime.worker_script("queenbot_player.py")
+
+
 def installed():
-    return SCRIPT.is_file() and PYTHON.is_file()
+    return active_script().is_file() and active_python().is_file()
 
 
 def map_bytes():
     if not installed():
         raise RuntimeError("The local QueenBot runtime is missing.")
-    path = ROOT / f"{ARENA}.SC2Map"
+    path = active_root() / f"{ARENA}.SC2Map"
     if path.is_file() and path.stat().st_size == 1_907_124:
         data = path.read_bytes()
         if sha256(data).hexdigest() == MAP_HASH:
@@ -208,8 +226,9 @@ def relay(bot, process, *, pacing=None):
 
 @contextmanager
 def worker(folder, pool, cancelled):
+    root = active_root()
     for name, digest in PINS.items():
-        data = (ROOT / name).read_bytes()
+        data = (root / name).read_bytes()
         if sha256(data).hexdigest() != digest:
             raise RuntimeError(f"The local QueenBot installation changed. Check {name}.")
         if name.startswith("opening/"):
@@ -217,7 +236,7 @@ def worker(folder, pool, cancelled):
     with (
         (folder / "worker.log").open("xb") as log,
         client.launch(
-            [str(PYTHON), "-I", "-B", str(SCRIPT)],
+            [str(active_python()), "-I", "-B", str(active_script())],
             folder,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

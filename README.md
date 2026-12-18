@@ -1,82 +1,116 @@
-# SC2 Companion
+# SC2 Companion (Alpha)
 
-Practice Terran openings in StarCraft II with a moving build-order overlay. Follow the game clock, rehearse offline or scrub through a professional replay to see what was ready at each moment.
+**Understand StarCraft II replays fast. Drill pro tournament build orders live in-game. Spar against experimental replay-driven bots.**
 
 [![Download latest version for Windows x64](docs/images/download.svg)](https://github.com/joseppi/starcraft2-companion/releases/latest/download/SC2Companion-Windows-x64.zip)
 
-[![Latest release](https://img.shields.io/github/v/release/joseppi/starcraft2-companion?label=latest&color=208a76)](https://github.com/joseppi/starcraft2-companion/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/joseppi/starcraft2-companion?label=alpha&color=208a76)](https://github.com/joseppi/starcraft2-companion/releases/latest)
 [![Windows checks](https://github.com/joseppi/starcraft2-companion/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/joseppi/starcraft2-companion/actions/workflows/windows.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-476892)](LICENSE)
 
-![Library with Terran opening cards and unit icons beside the practice timeline](docs/images/library.png)
+![SC2 Companion overview: 2D Replay Map, Library, Game Plan, and Play](docs/images/hero.webp)
 
-## Start practicing
+## What this app does
 
-1. Download **SC2Companion-Windows-x64.zip** from [Releases](https://github.com/joseppi/starcraft2-companion/releases/latest) and choose **Extract All**.
-2. Open the extracted **SC2Companion** folder and run **SC2Companion.exe**. Keep the whole folder together. The original 512×512 icons are included for offline use. You don't need Python or a GitHub account.
-3. In **Library → Practice builds**, pick a build. Scrub the timeline to see **Units alive** and **Production history**. Choose **Recall** to learn the order from memory.
-4. Click **Use this Build Order**. Companion opens **Game Plan** and places the opening first in **Multiplayer → Default**. Matchup lists still take priority. You can override the choice for one game during loading.
-5. In **Settings → Customization**, position the in-game overlay and loading picker. Enable **Macro cycles** for optional reminders after the opening.
+- **Understand replays fast** — Scrub a 2D **Replay Map**, inspect **Battle Reports**, and read full-game production and unit timelines in seconds.
+- **Learn pro tournament build orders** — Follow a live click-through **Overlay** in-game, drill timings from memory with **Recall**, and assign openings per map in **Game Plan**.
+- **Experimental bot sparring & match simulation** — Practice against **Built-in AI**, or download the optional **Companion Bot** runtime to play against replay-derived openings and watch bots fight.
 
-Start a Faster game. Begin each action when its icon’s **left edge reaches the white line**. Selecting another opening in Library only changes the preview.
+## Read this first (Alpha expectations)
 
-The private development build also includes **[Play](docs/practice.md#play-against-the-ai)**. Close SC2 and choose an opening from any race. **Custom Match** pairs independent openings or lets you practice against the built-in AI. **From Replay** lets you play either side on the original map. The optional [Companion Bot runtime](docs/replay-opponents.md) supports all three races and Dark’s [original QueenBot preset](docs/queenbot.md). Play uses the installed Windows client (build 98745).
+> [!WARNING]
+> **Early Alpha · Passion Project:** This started as a personal tool and was never meant to be shared. Expect rough onboarding, a dense UI, and plenty of bugs.
 
-Replay tickets remain playable as **Experimental** after a controller update. **Verified** requires a matching local match. You can [recheck saved games offline](docs/replay-opponents.md#review-saved-matches-offline) without launching SC2.
+- **Windows x64 only** · **1080p resolution or higher required** (`1920×1080+`).
+- **StarCraft II settings:** Legacy of the Void (**Faster** speed) and **Options → Graphics → Windowed (Fullscreen)** so the overlay stays visible.
+- **Unsigned Windows EXE:** Windows SmartScreen will warn you on first launch — verify your download with the `.sha256` file on the [Releases page](https://github.com/joseppi/starcraft2-companion/releases/latest) ([how to verify](docs/releases.md#verify-a-download)).
+- **Race priority:** **Terran** is the main focus right now, though all 3 races are supported for replays and openings.
+- **Bots are experimental:** Companion Bot & Watch Bots are fun side projects — **not** meant to be competitive or challenge anyone **Diamond or above**. **Zerg** has the most work; **Terran and Protoss bots are very underdeveloped**.
 
-![Practice overlay with the Barracks icon reaching the white playhead at 1:50](docs/images/overlay.png)
+---
+
+## Understand replays fast
+
+Drop any `.SC2Replay` or browse tournament packs in **Discover**. Scrub the **Replay Map** to see unit positions, economy, upgrades, and **Battle Reports** for every fight.
+
+![Discover Replay Map showing 2D battlefield playback, Battle Reports, and live economy](docs/images/replay-map.png)
+
+## Learn pro build orders & hit your timings
+
+Pick a build in **Library**, scrub **Units alive** and **Production history**, or click **Recall** to test yourself from memory.
+
+![Library with build order timeline, surviving units, and production history](docs/images/library.png)
+
+Start a Faster game and trigger each building or upgrade as its icon's **left edge hits the white line**.
+
+![In-game practice overlay strip with icons reaching the playhead](docs/images/overlay.png)
 
 | Shortcut | Action |
 | --- | --- |
-| Ctrl + Alt + F8 | Start, pause or resume manual practice |
-| Ctrl + Alt + F9 | Reset the manual clock |
-| Ctrl + Alt + F10 | Hide or show the overlay |
-| Ctrl + Alt + Shift + C | Show or hide the loading picker |
+| `Ctrl + Alt + F8` | Start, pause, or resume manual practice |
+| `Ctrl + Alt + F9` | Reset manual clock |
+| `Ctrl + Alt + F10` | Hide or show overlay |
+| `Ctrl + Alt + Shift + C` | Show or hide loading-screen picker |
 
-If the strip disappears over SC2, try **Options → Graphics → Windowed (Fullscreen)**. Adjust position, scale and shortcuts in **Settings**. [Practice controls and custom icons](docs/practice.md)
+## Plan every map & matchup
 
-When no icon pack is loaded, Companion downloads 35 Terran icons from Blizzard and caches them on this PC. In [**Settings → Icons**](docs/practice.md#offline-icons-and-personal-pngs), you can repair the cache, turn off automatic downloads, preview local 4× upscaling or use your own artwork.
+**Game Plan** lets you pin a **Default** opening per matchup (`TvP`, `TvZ`, `TvT`, etc.) and override specific ladder maps.
 
-## Getting Started
+![Game Plan Strategy map board with live melee maps and matchup columns](docs/images/game-plan.png)
 
-Open **Getting Started** beside **Settings**, or choose **Settings → Getting Started → Show the Getting Started checklist → Apply**. New profiles show the checklist automatically. Hiding it keeps your progress. Use **Reset progress** and **Apply** to clear the eleven goals without changing your builds.
+## Experimental: Play vs bots & Watch bots
 
-## Find an opening
+Close StarCraft II and open **Play** to rehearse against **Built-in AI** out of the box — or switch to **Companion Bot** / **Watch bots** (`EXPERIMENTAL`) and click **Download Experimental Bot Runtime** inside the app.
 
-- **Library** starts with ByuN’s 2-1-1 as the default for all maps. Browse by army, matchup or strategy. Save a copy to try a different timing.
-- **Discover → Replays** compares both players on a full-game timeline. Drop a local `.SC2Replay` or use **Import replay**. Companion checks that both players started with 12 workers in a Faster 1v1. **Save replay** stores a private copy of the exact file.
-- **Discover → Openings** filters by opening race and opponent race. Choose either player, scrub the opening and inspect **Production** or **Build order**. **Save opening** keeps just that side. The two tabs in **Library** keep these saves separate from practice builds.
-- **[Game Plan](docs/practice.md#game-plan-and-match-selection)** keeps separate plans for each race. **Multiplayer** shows your matchup openings followed by Default. **Strategy** lets you compare the live melee maps, assign an opening per map and matchup, and queue a choice for one game. Optional [loading-screen recognition](docs/practice.md#automatic-map-selection) puts that map’s opening first. It’s off by default.
-- **Library** and **Discover** share a [timeline and production view](docs/replays.md#reading-the-timeline). In ByuN vs Dark, all 16 Marines and both Medivacs were ready at **4:33.53**. The move-out order followed at **4:35.94**.
-- **[Recall](docs/practice.md#recall-the-opening)** hides the timeline so you can practice the opening from memory. Pick the actions in order, skipping add-ons and Orbital Command upgrades, then jump back to any missed step. Find the reviewed Tank Drop through **Getting Started** or **Discover → Practice catalog**.
+![Play screen showing Experimental Companion Bot mode, Watch bots, and disclaimer](docs/images/play-experimental.png)
 
-![ByuN vs Dark in Library with surviving units and production history at the drop benchmark](docs/images/visualizer.png)
+---
 
-Designed for **Windows x64** and **Legacy of the Void on Faster**. The overlay displays scheduled construction and research starts. **Play** compares observed starts with your selected opening in its own local match. Companion never controls your units or reads game memory. The optional bot controls only its own participant. The [patch filter](docs/replays.md#discover) compares selected opening costs and starting conditions against [5.0.17](https://news.blizzard.com/en-us/article/24309308/starcraft-ii-5-0-17-patch-notes). Maps and balance changes can still affect timings.
+## Install & Getting Started
 
-## Updates and privacy
+No installer, no Python, no account required.
 
-Your builds, favorites, settings and tournament cache stay in `%LOCALAPPDATA%\SC2 Companion`. Use **Settings → App & updates → Open data folder** to find them. Share the release ZIP with a friend and they start with their own library.
+1. Download **`SC2Companion-Windows-x64.zip`** from [Releases](https://github.com/joseppi/starcraft2-companion/releases/latest) and choose **Extract All**.
+2. Open the extracted **`SC2Companion`** folder and run **`SC2Companion.exe`** (keep the folder together).
+3. Companion auto-detects your StarCraft II install (or click **Locate StarCraft II folder…** in **Play** if you installed it on another drive).
+4. Follow the **Getting Started** checklist on the right (11 quick goals to set up your first build, overlay, and match — toggle anytime in **Settings**).
 
-Existing profiles keep their original collection. To try the bundled openings, check **Add missing starter openings** in **App & updates** and click **Apply**. The app skips saved matches and names you already use.
+## Files, folders & network
 
-At launch, Companion checks GitHub for a stable release at most once per day. Disable this or check manually in **App & updates**. Tournament downloads use the network on request. Local replays stay on your PC. There are no accounts or analytics.
+| Location | What lives there |
+| --- | --- |
+| Extracted `SC2Companion/` | `SC2Companion.exe`, Python/Qt runtime, bundled offline icons, licenses |
+| `%LOCALAPPDATA%\SC2 Companion\library.sqlite` | Your saved builds, favorites, settings, Game Plan, and archived replays |
+| `%LOCALAPPDATA%\SC2 Companion\discover\` | Indexed replays, tournament packs, and saved openings |
+| `%LOCALAPPDATA%\SC2 Companion\SC2-icons-98745\` | Official SC2 icons downloaded automatically from Blizzard's CDN |
+| `%LOCALAPPDATA%\SC2 Companion\map-previews\` | Cached 2D map terrain renders |
+| `%LOCALAPPDATA%\SC2 Companion\bot-worker\` | Optional experimental bot runtime (only if you click Download in **Play**) |
+| `%LOCALAPPDATA%\SC2 Companion\backups\` & `windows.ini` | Pre-migration database backups, window layout, and custom SC2 path |
 
-To update, open **Download update**, download the new ZIP and right-click the tray icon → **Quit SC2 Companion**. Extract into a fresh folder and run the new executable. Your profile loads automatically. The close button normally hides the window in the tray.
-
-The Windows build is unsigned. [Windows may display a warning](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation). Use the official release page and [compare the ZIP checksum](docs/releases.md#verify-a-download).
+**Network transparency:**
+- **Blizzard CDN:** Downloads official SC2 unit/building icons on first launch (falls back to bundled vector icons if offline) and caches missing map terrain on hover.
+- **GitHub Releases:** Checks once per day for new releases (toggleable in **Settings → App & updates**) and downloads the optional bot runtime when requested.
+- **Zero telemetry:** No accounts, no analytics, and your replays never leave your PC.
 
 ## Run from source
 
-On Windows with [uv](https://docs.astral.sh/uv/), run these commands from the repository root.
+On Windows x64 with [uv](https://docs.astral.sh/uv/):
 
 ```powershell
 uv sync --locked --python 3.12
 uv run --locked python launch.pyw
 ```
 
-Maintainers can [build a shareable ZIP](docs/releases.md#build-locally) or follow the [release checklist](docs/releases.md#release-checklist) to publish from GitHub Actions.
+## Credits & open source
 
-[Architecture and storage](docs/architecture.md) · [Local API](docs/api.md) · [Replay processing](docs/replays.md) · [Benchmarks](BENCHMARKS.md) · [Testing](docs/testing.md) · [Releases](docs/releases.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+Built with great open-source tools and StarCraft II bot projects:
 
-Independent fan project. StarCraft II belongs to Blizzard Entertainment. See the [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
+- **Desktop & Backend:** [PySide6 / Qt](https://doc.qt.io/qtforpython-6/) (LGPLv3), [FastAPI](https://fastapi.tiangolo.com/), [Uvicorn](https://www.uvicorn.org/), [Pydantic](https://docs.pydantic.dev/), [SQLAlchemy](https://www.sqlalchemy.org/), [httpx](https://www.python-httpx.org/), [BeautifulSoup4](https://www.crummy.com/software/BeautifulSoup/), [Pillow](https://python-pillow.org/), [psutil](https://github.com/giampaolo/psutil), [websockets](https://github.com/python-websockets/websockets), [PyInstaller](https://pyinstaller.org/), [uv](https://docs.astral.sh/uv/).
+- **StarCraft II Replay & Protocol:** [sc2reader](https://github.com/ggtracker/sc2reader), [mpyq](https://github.com/eagleflo/mpyq), [pys2clientprotocol](https://github.com/maxnus/py-s2client-proto), [s2client-proto](https://github.com/Blizzard/s2client-proto).
+- **Experimental Bot Runtime:** [QueenBot](https://github.com/AresSC2/QueenBot), [Ares (`ares-sc2`)](https://github.com/AresSC2/ares-sc2), [python-sc2 (`BurnySc2`)](https://github.com/august-k/python-sc2), [WilldZergBot](https://github.com/willeli/WilldZergBot) (inspiration for Zerg), [SC2MapAnalysis](https://github.com/spudde123/SC2MapAnalysis) (GPLv3), and [cython-extensions-sc2](https://pypi.org/project/cython-extensions-sc2/) (GPLv3). Terran and Protoss bot prototypes are early original experiments built on Ares/python-sc2.
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [LICENSE](LICENSE) for full license details. Independent fan project — StarCraft II is a trademark of Blizzard Entertainment.
+
+---
+
+[Architecture](docs/architecture.md) · [Replay processing](docs/replays.md) · [Practice & Overlay](docs/practice.md) · [Releases](docs/releases.md) · [Testing](docs/testing.md) · [Contributing](CONTRIBUTING.md)

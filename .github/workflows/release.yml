@@ -87,11 +87,17 @@ jobs:
           if ($LASTEXITCODE) { throw 'Cannot inspect release branches.' }
           if ($branches -ccontains $snapshot) { throw "$snapshot already exists." }
 
+          $title = if ($version.StartsWith('0.')) { "SC2 Companion $version (Alpha)" } else { "SC2 Companion $version" }
           $options = @('--repo', $env:GITHUB_REPOSITORY, '--target', $env:GITHUB_SHA, '--latest',
-                       '--title', "SC2 Companion $version", '--generate-notes')
+                       '--title', $title, '--generate-notes')
           if ($latest) { $options += @('--notes-start-tag', $latest) }
-          $notes = "Windows x64 · Download $archive and extract the entire folder. Quit Companion from the tray before updating. Your library stays on this PC."
-          gh release create "v$version" $archive "$archive.sha256" @options --notes $notes
+          $notes = "Windows x64 · Early Alpha release (expect bugs and rough UI). Download $archive and extract the entire folder. Quit Companion from the tray before updating. Your library stays on this PC."
+          $files = @($archive, "$archive.sha256")
+          $botArchive = 'SC2Companion-BotWorker-Windows-x64.zip'
+          if ((Test-Path -LiteralPath $botArchive) -and (Test-Path -LiteralPath "$botArchive.sha256")) {
+            $files += @($botArchive, "$botArchive.sha256")
+          }
+          gh release create "v$version" @files @options --notes $notes
           if ($LASTEXITCODE) { throw 'GitHub could not publish the release.' }
 
           $published = gh api "$repo/commits/refs/tags/v$version" --jq '.sha'

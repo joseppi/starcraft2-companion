@@ -1,5 +1,10 @@
 # Windows releases
 
+Each Alpha release (`v0.x.y`, starting with `v0.1.0 (Alpha)`) uses a two-archive model:
+
+- **`SC2Companion-Windows-x64.zip`** (+ `.sha256`) — the portable desktop app (MIT + LGPLv3 Qt). Replay visualization, Library, Overlay, Game Plan, and **Play vs Built-in AI** work out of the box.
+- **`SC2Companion-BotWorker-Windows-x64.zip`** (+ `.sha256`) — optional experimental bot runtime (containing GPLv3 `SC2MapAnalysis` / `cython-extensions-sc2` isolated in a child process). Users can download it with one click inside **Play** into `%LOCALAPPDATA%\SC2 Companion\bot-worker\`.
+
 ## Verify a download
 
 Download both assets from the [same official release](https://github.com/joseppi/starcraft2-companion/releases/latest).

@@ -18,11 +18,11 @@ from companion.opponents.controller import PLAY_STEP
 from companion.opponents.tickets import validate
 from companion.opponents.tracker import FPS
 
-from . import bot_pipe, client, ownership, queenbot
+from . import bot_pipe, bot_runtime, client, ownership, queenbot
 from .client import RACES, sc
 from .paired import PairedHuman, PairedSteps
 
-SCRIPT = queenbot.PROJECT / "tools/replay_bots/player.py"
+SCRIPT = _DEFAULT_SCRIPT = queenbot.PROJECT / "tools/replay_bots/player.py"
 
 
 @dataclass(frozen=True)
@@ -49,8 +49,14 @@ class ReplayMatch:
         return self.adaptation.arena if self.adaptation else self.plan["map_name"]
 
 
+def active_script():
+    if SCRIPT != _DEFAULT_SCRIPT:
+        return SCRIPT
+    return bot_runtime.worker_script("replay_bots/player.py")
+
+
 def installed():
-    return SCRIPT.is_file() and queenbot.installed()
+    return active_script().is_file() and queenbot.installed()
 
 
 @dataclass(frozen=True)
@@ -117,8 +123,9 @@ def check(plan, data, adaptation=None):
         raise ValueError("The exact replay map is missing or changed.")
     if not installed():
         raise RuntimeError("The local replay opponent runtime is missing.")
+    root = queenbot.active_root()
     for name, digest in queenbot.PINS.items():
-        if sha256((queenbot.ROOT / name).read_bytes()).hexdigest() != digest:
+        if sha256((root / name).read_bytes()).hexdigest() != digest:
             raise RuntimeError(f"The local QueenBot installation changed. Check {name}.")
 
 
@@ -196,7 +203,12 @@ def worker(
     folder.mkdir(exist_ok=True)
     # Only the private stepped runner creates a new, checked source snapshot.
     # Play always uses the script from this Companion installation.
-    script = folder.parent / "source" / SCRIPT.relative_to(queenbot.PROJECT) if stepped else SCRIPT
+    resolved_script = active_script()
+    script = (
+        folder.parent / "source" / resolved_script.relative_to(queenbot.PROJECT)
+        if stepped
+        else resolved_script
+    )
     (folder / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     session = {"stepped": stepped, "step": step}
     if paced:
@@ -212,7 +224,7 @@ def worker(
     with (
         (folder / "worker.log").open("xb") as log,
         client.launch(
-            [str(queenbot.PYTHON), "-I", "-B", str(script.resolve(strict=True))],
+            [str(queenbot.active_python()), "-I", "-B", str(script.resolve(strict=True))],
             folder,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

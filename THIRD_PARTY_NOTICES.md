@@ -27,14 +27,19 @@ with the Companion release number. Keep access to matching source when redistrib
 ## Other software
 
 The Windows distribution includes CPython and its bundled libraries,
-a PyInstaller bootloader and Python dependencies. The release builder
-copies their license files from the interpreter and locked packages.
-PyInstaller's license includes a bootloader exception. The Microsoft
-runtime DLLs remain subject to Microsoft's redistribution terms.
-The public CA bundle is provided by [certifi](https://github.com/certifi/python-certifi)
-from [Mozilla's certificate data](https://curl.se/docs/caextract.html).
-[Pillow](https://python-pillow.org/) provides local icon resampling. Its
-[license](https://github.com/python-pillow/Pillow/blob/main/LICENSE) is included in the ZIP.
+a PyInstaller bootloader and Python dependencies (`uv` for environment
+management and `PyInstaller` for packaging):
+
+- [FastAPI](https://fastapi.tiangolo.com/) (MIT), [Uvicorn](https://www.uvicorn.org/) (BSD 3-Clause), and [Pydantic](https://docs.pydantic.dev/) (MIT) power the local loopback service and data validation.
+- [SQLAlchemy](https://www.sqlalchemy.org/) (MIT) manages local SQLite persistence.
+- [httpx](https://www.python-httpx.org/) (BSD 3-Clause) and [BeautifulSoup4](https://www.crummy.com/software/BeautifulSoup/) (MIT) handle verified downloads and HTML parsing.
+- [sc2reader](https://github.com/ggtracker/sc2reader) (MIT) and [mpyq](https://github.com/eagleflo/mpyq) (BSD 3-Clause) decode `.SC2Replay` and `.SC2Map` archives.
+- [Pillow](https://python-pillow.org/) (HPND / MIT-CMU) provides local icon resampling and image processing.
+- [certifi](https://github.com/certifi/python-certifi) provides the public CA bundle from [Mozilla's certificate data](https://curl.se/docs/caextract.html).
+
+The release builder copies their license files from the interpreter and locked
+packages into `licenses/`. PyInstaller's license includes a bootloader exception.
+The Microsoft runtime DLLs remain subject to Microsoft's redistribution terms.
 
 ## Local practice
 
@@ -66,14 +71,17 @@ under the following terms. These terms cover the protocol code only.
 > OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 > THE SOFTWARE.
 
-### Optional local QueenBot pilot
+### Optional Experimental Bot Runtime (`SC2Companion-BotWorker-Windows-x64.zip`)
 
-The separate, private worker uses [QueenBot](https://github.com/AresSC2/QueenBot/blob/6dd547335f10c0e57a7b1dfaa3a94680fdccc698/LICENSE),
+The separate, optional bot worker subprocess uses [QueenBot](https://github.com/AresSC2/QueenBot/blob/6dd547335f10c0e57a7b1dfaa3a94680fdccc698/LICENSE),
 [Ares](https://github.com/AresSC2/ares-sc2/blob/bc405fca5c4b4b680038623b9f9db79f37d8405f/LICENSE)
-and [python-sc2](https://github.com/august-k/python-sc2/blob/194cd34b0ac53aa387fda65c0fc3fc3ed7452697/LICENSE)
-under MIT, plus [SC2MapAnalysis](https://github.com/spudde123/SC2MapAnalysis/blob/2e1d5bd73a408339f8c1acfb18823247c49ad765/LICENSE)
+and [python-sc2 (`BurnySc2` / `august-k`)](https://github.com/august-k/python-sc2/blob/194cd34b0ac53aa387fda65c0fc3fc3ed7452697/LICENSE)
+under MIT (with Zerg behavior inspired by [WilldZergBot](https://github.com/willeli/WilldZergBot)),
+plus [SC2MapAnalysis](https://github.com/spudde123/SC2MapAnalysis/blob/2e1d5bd73a408339f8c1acfb18823247c49ad765/LICENSE)
 and [cython-extensions-sc2 0.18.0](https://pypi.org/project/cython-extensions-sc2/0.18.0/)
-under GPLv3. The worker environment and its private inputs are excluded from the Windows ZIP.
+under GPLv3. The bot worker is distributed separately as `SC2Companion-BotWorker-Windows-x64.zip`
+and runs strictly as an isolated child process over standard pipes; its archive includes
+GPLv3 notices and source links, while `SC2Companion-Windows-x64.zip` remains free of GPLv3 dependencies.
 
 ## Game and replay sources
 

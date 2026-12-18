@@ -22,11 +22,23 @@ from companion.opponents.tracker import FPS
 from companion.sidebar import OpeningTitle
 from companion.widgets import art_scale, box, button, card, combo, label, row, set_badge
 
+from .bot_runtime import EXPERIMENTAL_DISCLAIMER
 from .choices import Slot, Tray, tooltip
 from .client import LEVELS, RACES, MatchSpec
 from .map_guide import RouteSummary
 from .map_mode import MapMode
 from .ticket_art import ACCENT, COLORS, ArmyStrip, by_time, map_name, replay_time, symbol
+
+
+def experimental_pill():
+    pill = label("EXPERIMENTAL")
+    pill.setObjectName("experimentalPill")
+    pill.setStyleSheet(
+        "background:#3b2d18; color:#ffcb84; border:1px solid #805933;"
+        " border-radius:4px; padding:1px 6px; font-size:10px; font-weight:700;"
+    )
+    pill.setToolTip(EXPERIMENTAL_DISCLAIMER)
+    return pill
 
 
 def flat(text, action=None):
@@ -198,9 +210,14 @@ class LaunchPanel(QFrame):
         self.watch.setIcon(symbol("watch"))
         self.watch.setMinimumHeight(40)
         self.watch.setEnabled(False)
-        self.actions = row(self.start, self.watch, gap=7)
-        for i, control in enumerate((self.start, self.watch)):
-            control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.watch_badge = experimental_pill()
+        self.watch_badge.hide()
+        watch_box = row(self.watch, self.watch_badge, gap=4)
+        watch_box.setStretch(0, 1)
+        self.actions = row(self.start, watch_box, gap=7)
+        for i, control in enumerate((self.start, watch_box)):
+            if i == 0:
+                control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             self.actions.setStretch(i, 1)
         self.terrain = Terrain()
         self.size_note = label("", "hint") if replay else MapFacts("hint")
@@ -291,6 +308,7 @@ class CustomPane(QWidget):
         self.enemy = Slot(self.enemies.list, "Opponent")
         self.panel = LaunchPanel()
         self.bot = BotInfo()
+        self.experimental_badge = experimental_pill()
         self.builtin = button("Built-in AI")
         self.swap = flat("Swap sides")
         self.swap.setIcon(symbol("swap", ACCENT))
@@ -301,7 +319,14 @@ class CustomPane(QWidget):
         top.addLayout(row(None, self.swap, None), 29)
         self.enemy_label = label("Opponent", "head")
         top.addLayout(
-            row(self.enemy_label, None, segmented(self.bot, self.builtin, compact=True), gap=3), 34
+            row(
+                self.enemy_label,
+                self.experimental_badge,
+                None,
+                segmented(self.bot, self.builtin, compact=True),
+                gap=4,
+            ),
+            34,
         )
         self.builtin.setChecked(True)
         self.columns = box(gap=14, h=True)
@@ -326,6 +351,9 @@ class CustomPane(QWidget):
         self.columns.addWidget(self.panel, 29)
         self.columns.addLayout(right, 34)
         body.addLayout(top)
+        self.experimental_banner = label(EXPERIMENTAL_DISCLAIMER, "hint", True)
+        self.experimental_banner.setStyleSheet("color:#ffcb84;")
+        body.addWidget(self.experimental_banner)
         body.addLayout(self.columns, 1)
         body.addWidget(divider())
         self.human = OpeningTitle("")
@@ -358,6 +386,7 @@ class CustomPane(QWidget):
         self.panel.fixed.hide()
         self.swap.setVisible(not enabled)
         self.import_button.setVisible(not enabled)
+        self.experimental_banner.setVisible(not enabled)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

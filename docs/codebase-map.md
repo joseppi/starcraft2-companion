@@ -55,3 +55,4 @@ Do not confuse identically named modules across packages:
 - **Single-process desktop + locked `Service`**: [ADR 0001](adr/0001-single-process-qt-and-local-service.md), [architecture.md](architecture.md).
 - **Split SQLite stores + backup-before-migrate**: [ADR 0002](adr/0002-split-sqlite-stores-and-manual-migrations.md).
 - **Default-deny `.gitignore` + `SC2_COMPANION_HOME` isolation**: [ADR 0003](adr/0003-allowlist-gitignore-and-local-profile-isolation.md).
+- **2-ZIP bot worker packaging + MIT/GPLv3 process boundary**: [ADR 0004](adr/0004-bot-worker-packaging-and-license-boundary.md).
