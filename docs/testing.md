@@ -6,7 +6,7 @@ For routine UI review, show Josep one screenshot or short clip with local SC2 ic
 
 Use the [first-session playtest](playtest.md) to observe a new player and record where the Getting Started checklist needs work.
 
-[Windows CI](../.github/workflows/windows.yml) runs Ruff and pytest on every push to `main` (not `develop`), including direct commits and merges from `develop`. The commands below cover the local checks and the separate packaging checks for releases.
+[Windows CI](../.github/workflows/windows.yml) runs Ruff, pytest, Blizzard map depot verification (`tools.check_map_depot`), packaged app smoke (`./package.ps1 -ZipOnly`), and relocatable BotWorker smoke (`tools.bot_worker --zip-only`) on every push to `main` (not `develop`), including direct commits and merges from `develop`. The commands below cover local checks, CI-parity checks, and the standalone fresh-user E2E pre-promotion check against real SC2.
 
 Use Windows x64, Python 3.12 and [uv](https://docs.astral.sh/uv/). Run these commands in PowerShell at the repository root. Quit any local build first.
 
@@ -16,7 +16,10 @@ uv run --locked python launch.pyw
 uv run --locked ruff check
 uv run --locked ruff format --check
 uv run --locked pytest -q --cov=companion
+uv run --locked python -m tools.check_map_depot
 .\package.ps1
+uv run --locked python -m tools.bot_worker --zip-only
+uv run --locked python -m tools.verify_standalone --reuse-dist
 Start-Process -FilePath '.\dist\SC2Companion\SC2Companion.exe' -WindowStyle Hidden -ArgumentList '--smoke','previews' -Wait
 Get-Content .\previews\result.txt
 ```

@@ -1,0 +1,86 @@
+{
+  "replay_sha256": "ae7e4d9b863e2e379b2777f6e804381c9d2114248c09dc2d993ed1671e3f3076",
+  "map_sha256": "f3614abb9f664e3a1840065e8fde7f94e170bc75a2bd1630e12e3b60085146a7",
+  "structures": [
+    {
+      "type": "Extractor",
+      "tracker_loop": 997,
+      "command_loop": 978,
+      "command_xy": [
+        23.5,
+        132.5
+      ],
+      "replay_ability": 5826
+    },
+    {
+      "type": "SpawningPool",
+      "tracker_loop": 1115,
+      "command_loop": 1104,
+      "command_xy": [
+        20.5,
+        132.5
+      ],
+      "replay_ability": 5827
+    },
+    {
+      "type": "Hatchery",
+      "tracker_loop": 1766,
+      "command_loop": 1753,
+      "command_xy": [
+        50.5,
+        110.5
+      ],
+      "replay_ability": 5824
+    },
+    {
+      "type": "Hatchery",
+      "tracker_loop": 4690,
+      "command_loop": 4679,
+      "command_xy": [
+        66.5,
+        147.5
+      ],
+      "replay_ability": 5824
+    },
+    {
+      "type": "Extractor",
+      "tracker_loop": 5165,
+      "command_loop": 5128,
+      "command_xy": [
+        57.5,
+        113.5
+      ],
+      "replay_ability": 5826
+    },
+    {
+      "type": "EvolutionChamber",
+      "tracker_loop": 5580,
+      "command_loop": 5572,
+      "command_xy": [
+        53.5,
+        120.5
+      ],
+      "replay_ability": 5828
+    },
+    {
+      "type": "EvolutionChamber",
+      "tracker_loop": 5581,
+      "command_loop": 5500,
+      "command_xy": [
+        51.5,
+        123.5
+      ],
+      "replay_ability": 5828
+    },
+    {
+      "type": "BanelingNest",
+      "tracker_loop": 6486,
+      "command_loop": 6476,
+      "command_xy": [
+        53.5,
+        117.5
+      ],
+      "replay_ability": 5834
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+MyBotName: QueenBot
+MyBotRace: Zerg
+UseData: false
+Debug: false
+GameStep: 2
+DebugGameStep: 4
+DebugOptions:
+  ActiveGrid: Ground
+  ChatDebug: false
+  DebugSpawn: false
+  ShowPathingCost: false
+  ResourceDebug: false

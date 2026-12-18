@@ -29,7 +29,13 @@
 !/tools/
 !/tools/automatic.py
 !/tools/benchmark.py
+!/tools/bot_worker.py
+!/tools/bot_worker/
+!/tools/bot_worker/*
+!/tools/bot_worker/opening/
+!/tools/bot_worker/opening/*
 !/tools/bundle.py
+!/tools/check_map_depot.py
 !/tools/check_version.ps1
 !/tools/codebase_index.py
 !/tools/drop_benchmark.py
@@ -50,6 +56,7 @@
 !/tools/replay_bots/
 !/tools/replay_bots/*.py
 !/tools/replay_references.py
+!/tools/verify_standalone.py
 !/tools/visual_references.py
 
 # Only the shared workflow tests belong with the release automation.
@@ -80,6 +87,7 @@
 # These names stay private even if they have an otherwise allowed extension.
 # Keep these rules last. Match mixed-case filenames on Linux and Windows.
 .*
+!/.gitattributes
 !/.gitignore
 !/.github/
 # Only the shared coordinator skill belongs in .agents.

@@ -61,7 +61,7 @@ The owner of `joseppi/starcraft2-companion` completes these steps once before pu
 
 ## Publish from main
 
-First, promote verified `develop` into `main`: merge (or fast-forward) `develop` into `main`, push `origin main`, and wait for [Windows CI](../.github/workflows/windows.yml) to pass on that exact commit.
+First, verify locally on `develop` (including full `pytest` and the clean-profile standalone check `uv run --locked python -m tools.verify_standalone`), then promote verified `develop` into `main`: merge (or fast-forward) `develop` into `main`, push `origin main`, and wait for [Windows CI](../.github/workflows/windows.yml) to pass on that exact commit.
 
 After the first reviewed commit has been pushed, preview the checks. Only include the two review switches once you have completed [both reviews](#release-checklist).
 
@@ -85,8 +85,8 @@ The command uses [GitHub CLI](https://cli.github.com/manual/gh_api) to [dispatch
 
 - The offline dry run checks local tags and reports missing prerequisites. If it reports a missing first release, refresh your local tags with `git fetch --tags origin`. A real request checks GitHub's published releases directly, even when your local tags are stale. It requires a clean working tree on `main`, the intended GitHub remote and the exact published commit.
 - Use three decimal components between 0 and 65535 with no leading zeroes, suffixes or build metadata. The first release must match the development version. After that, choose a version newer than every official release and use an unused tag. The input stamps both the executable and in-app version. Source runs use the development version in `pyproject.toml`. No version-bump commit is generated.
-- [Windows](../.github/workflows/windows.yml) runs Ruff and pytest on every push to `main`. Release requests require a successful Windows push run for the exact commit being published. The release job builds and smoke-tests the versioned ZIP without repeating pytest.
-- [Release](../.github/workflows/release.yml) waits for success. Its publishing job downloads only the verified assets, compares the checksum, and checks that neither the latest official release nor the tested main commit changed. [GitHub CLI](https://cli.github.com/manual/gh_release_create) creates the tag at the tested SHA, generates notes since the previous release, attaches both files and publishes the latest stable version. Release runs are serialized.
+- [Windows](../.github/workflows/windows.yml) runs Ruff, pytest, Blizzard map depot verification, PyInstaller packaging/smoke (`SC2Companion-Windows-x64.zip`), and relocatable BotWorker packaging/smoke (`SC2Companion-BotWorker-Windows-x64.zip`) on pushes to `main`. Release requests require a successful Windows push run for the exact commit being published, rebuild versioned release ZIPs, and upload both archives with checksums.
+- [Release](../.github/workflows/release.yml) waits for success. Its publishing job downloads the verified assets, compares both checksums, and checks that neither the latest official release nor the tested main commit changed. [GitHub CLI](https://cli.github.com/manual/gh_release_create) creates the tag at the tested SHA, generates notes since the previous release, attaches both ZIPs and their `.sha256` files, and publishes the latest stable version. Release runs are serialized.
 - Confirm the release is marked immutable and the [permanent download](https://github.com/joseppi/starcraft2-companion/releases/latest/download/SC2Companion-Windows-x64.zip) works. Test **Settings → App & updates → Check for updates** from an older installation. The app reads [GitHub's latest release metadata](https://docs.github.com/en/rest/releases/releases#get-the-latest-release) and requires both uploaded assets.
 
 ## Release branches

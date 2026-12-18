@@ -64,9 +64,15 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $archive = 'SC2Companion-Windows-x64.zip'
-          $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-          $checksum = (Get-Content -LiteralPath "$archive.sha256" -Raw).TrimEnd()
-          if ($checksum -ne "$digest  $archive") { throw 'Checksum mismatch.' }
+          $botArchive = 'SC2Companion-BotWorker-Windows-x64.zip'
+          foreach ($item in ($archive, $botArchive)) {
+            if (!(Test-Path -LiteralPath $item) -or !(Test-Path -LiteralPath "$item.sha256")) {
+              throw "Missing release asset: $item"
+            }
+            $digest = (Get-FileHash -LiteralPath $item -Algorithm SHA256).Hash
+            $checksum = (Get-Content -LiteralPath "$item.sha256" -Raw).TrimEnd()
+            if ($checksum -ne "$digest  $item") { throw "Checksum mismatch for $item." }
+          }
           $version = $env:VERSION
           if ($version -notmatch '^[0-9]+\.[0-9]+\.[0-9]+\z') { throw 'Invalid version.' }
 
@@ -92,11 +98,7 @@ jobs:
                        '--title', $title, '--generate-notes')
           if ($latest) { $options += @('--notes-start-tag', $latest) }
           $notes = "Windows x64 · Early Alpha release (expect bugs and rough UI). Download $archive and extract the entire folder. Quit Companion from the tray before updating. Your library stays on this PC."
-          $files = @($archive, "$archive.sha256")
-          $botArchive = 'SC2Companion-BotWorker-Windows-x64.zip'
-          if ((Test-Path -LiteralPath $botArchive) -and (Test-Path -LiteralPath "$botArchive.sha256")) {
-            $files += @($botArchive, "$botArchive.sha256")
-          }
+          $files = @($archive, "$archive.sha256", $botArchive, "$botArchive.sha256")
           gh release create "v$version" @files @options --notes $notes
           if ($LASTEXITCODE) { throw 'GitHub could not publish the release.' }
 

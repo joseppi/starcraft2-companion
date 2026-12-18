@@ -9,6 +9,7 @@ from textwrap import dedent
 
 import pytest
 
+from companion.play.bot_runtime import BOT_ZIP_NAME
 from companion.version import REPOSITORY, ZIP_NAME
 from tools.notices import ROOT
 
@@ -24,9 +25,16 @@ def test_direct_main_push_runs_all_windows_checks():
     for setup in ("uses: astral-sh/setup-uv@", "run: uv sync --locked"):
         step = next(s for s in steps if s.startswith(setup))
         assert "\n        if:" not in step
-    for command in ("ruff check", "ruff format --check", "pytest -q"):
+    for command in (
+        "ruff check",
+        "ruff format --check",
+        "pytest -q",
+        "python -m tools.check_map_depot",
+    ):
         step = next(s for s in steps if s.startswith(f"run: uv run --locked {command}"))
         assert step.splitlines()[1].strip() == "if: github.event_name == 'push'"
+    pkg_step = next(s for s in steps if "./package.ps1" in s and "tools.bot_worker" in s)
+    assert "\n        if:" not in pkg_step
     assert "pull-requests:" not in WINDOWS + RELEASE
 
 
@@ -147,14 +155,16 @@ function gh {
 @pytest.mark.parametrize(
     ("previous", "version", "head", "tags", "corrupt", "ok"),
     [
-        ("", "0.1.0", "abc", "", False, True),
-        ("v1.10.0", "1.11.0", "abc", "v1.10.0\nv2.0.0-rc\nv1.9.9", False, True),
-        ("", "1.0.0", "other", "", False, False),
-        ("", "1.0.0", "collision", "", False, False),
-        ("", "1.0.0", "mismatch", "", False, False),
-        ("v1.9.0", "1.10.0", "abc", "v1.9.0\nv1.10.0", False, False),
-        ("", "1.0.0", "abc", "", True, False),
-        ("", "1.0.0;echo", "abc", "", False, False),
+        ("", "0.1.0", "abc", "", "", True),
+        ("v1.10.0", "1.11.0", "abc", "v1.10.0\nv2.0.0-rc\nv1.9.9", "", True),
+        ("", "1.0.0", "other", "", "", False),
+        ("", "1.0.0", "collision", "", "", False),
+        ("", "1.0.0", "mismatch", "", "", False),
+        ("v1.9.0", "1.10.0", "abc", "v1.9.0\nv1.10.0", "", False),
+        ("", "1.0.0", "abc", "", "app", False),
+        ("", "1.0.0", "abc", "", "bot", False),
+        ("", "1.0.0", "abc", "", "missing-bot", False),
+        ("", "1.0.0;echo", "abc", "", "", False),
     ],
 )
 def test_publish_step(tmp_path, previous, version, head, tags, corrupt, ok):
@@ -162,10 +172,13 @@ def test_publish_step(tmp_path, previous, version, head, tags, corrupt, ok):
     script = dedent(RELEASE.split("        run: |\n")[-1])
     assert script.startswith("$ErrorActionPreference")
     data = b"sample release"
-    (tmp_path / ZIP_NAME).write_bytes(data + (b"tamper" if corrupt else b""))
-    (tmp_path / (ZIP_NAME + ".sha256")).write_text(
-        f"{hashlib.sha256(data).hexdigest()}  {ZIP_NAME}\n", encoding="ascii", newline="\n"
-    )
+    for name, tag in ((ZIP_NAME, "app"), (BOT_ZIP_NAME, "bot")):
+        if corrupt == "missing-bot" and tag == "bot":
+            continue
+        (tmp_path / name).write_bytes(data + (b"tamper" if corrupt == tag else b""))
+        (tmp_path / f"{name}.sha256").write_text(
+            f"{hashlib.sha256(data).hexdigest()}  {name}\n", encoding="ascii", newline="\n"
+        )
     env = {k: os.environ[k] for k in ("SYSTEMROOT", "TEMP", "WINDIR")}
     env.update(
         GITHUB_REPOSITORY=REPOSITORY,
@@ -198,7 +211,15 @@ def test_publish_step(tmp_path, previous, version, head, tags, corrupt, ok):
             else f"{create} -f sha=abc --silent",
         ]
         args = request.read_text(encoding="utf-8-sig").splitlines()
-        assert args[:5] == ["release", "create", "v" + version, ZIP_NAME, ZIP_NAME + ".sha256"]
+        assert args[:7] == [
+            "release",
+            "create",
+            "v" + version,
+            ZIP_NAME,
+            ZIP_NAME + ".sha256",
+            BOT_ZIP_NAME,
+            BOT_ZIP_NAME + ".sha256",
+        ]
         assert "--generate-notes" in args and "--latest" in args
         assert args[args.index("--target") + 1] == "abc"
         assert ("--notes-start-tag" in args) == bool(previous)
