@@ -3,6 +3,7 @@
 *
 !/README.md
 !/AGENTS.md
+!/CONTEXT.md
 !/BENCHMARKS.md
 !/CHANGELOG.md
 !/CONTRIBUTING.md
@@ -30,11 +31,13 @@
 !/tools/benchmark.py
 !/tools/bundle.py
 !/tools/check_version.ps1
+!/tools/codebase_index.py
 !/tools/drop_benchmark.py
 !/tools/export_counts.py
 !/tools/export_discover.py
 !/tools/inspect_benchmarks.py
 !/tools/notices.py
+!/tools/plan_decisions.py
 !/tools/planner_check.py
 !/tools/queenbot_ares.py
 !/tools/queenbot_combat.py
@@ -59,6 +62,8 @@
 !/.github/workflows/*.yml
 !/docs/
 !/docs/*.md
+!/docs/adr/
+!/docs/adr/*.md
 !/docs/images/
 !/docs/images/download.svg
 !/docs/images/library.png
@@ -73,6 +78,17 @@
 .*
 !/.gitignore
 !/.github/
+# Only the shared coordinator skill belongs in .agents.
+!/.agents/
+!/.agents/skills/
+!/.agents/skills/sc2-coordinator/
+!/.agents/skills/sc2-coordinator/SKILL.md
+!/.agents/skills/sc2-coordinator/agents/
+!/.agents/skills/sc2-coordinator/agents/openai.yaml
+!/.agents/skills/sc2-coordinator/references/
+!/.agents/skills/sc2-coordinator/references/feature-research.md
+!/.agents/skills/sc2-coordinator/references/project-plans.md
+!/.agents/skills/sc2-coordinator/references/visual-review.md
 *.[Ee][Nn][Vv].*
 *.[Ll][Oo][Cc][Aa][Ll].*
 [Ll][Oo][Cc][Aa][Ll][._-]*
