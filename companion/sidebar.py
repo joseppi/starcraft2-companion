@@ -276,6 +276,7 @@ class OpeningCard(QStyledItemDelegate):
     links = Qt.UserRole + 4
     map_card = Qt.UserRole + 5
     replay_ticket = Qt.UserRole + 8
+    build_card = Qt.UserRole + 9
     height = 96
     link_step = 24
 
@@ -290,6 +291,10 @@ class OpeningCard(QStyledItemDelegate):
         return getattr(self.parent().window(), "text_percent", 100)
 
     def sizeHint(self, option, index):
+        if data := index.data(self.build_card):
+            scale = self.text_percent() / 100
+            width = self.parent().viewport().width() - 4
+            return QSize(1, round(data.height_for(width, scale) * scale) + 9)
         if item := index.data(self.replay_ticket):
             from .browsing.opening_ticket import layout
 
@@ -373,6 +378,40 @@ class OpeningCard(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         if index.data(self.arriving):
+            return
+        if data := index.data(self.build_card):
+            from .cards import CardChrome
+
+            scale = self.text_percent() / 100
+            rect = option.rect.adjusted(0, 0, -4, -9)
+            details = index.data(self.details) or ("", "", "", (), False)
+            armed = bool(details[4])
+            default = bool(index.data(self.default_choice))
+            links = index.data(self.links) or ()
+            hovered_link = self.hovered[0] if self.hovered else None
+            status = "Auto" if armed else ("Default" if default else "")
+            art = getattr(self.parent(), "build_art", None) or getattr(
+                self.parent(), "replay_art", None
+            )
+            data.draw(
+                painter,
+                rect,
+                art,
+                scale,
+                CardChrome(
+                    selected=bool(option.state & QStyle.State_Selected),
+                    hovered=bool(option.state & QStyle.State_MouseOver),
+                    status_badge=status,
+                    status_accent=armed,
+                    links=links,
+                    hovered_link=hovered_link,
+                ),
+            )
+            boxes = [
+                (link, box.translated(-option.rect.topLeft()))
+                for link, box in data.link_boxes(rect, links, scale)
+            ]
+            self.regions[index.row()] = option.rect.size(), boxes
             return
         if item := index.data(self.replay_ticket):
             from .browsing.ticket_art import draw_ticket, video_boxes

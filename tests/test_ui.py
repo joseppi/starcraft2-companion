@@ -292,7 +292,7 @@ def test_desktop_text_size(window, service, app):
     dlg.apply()
     app.processEvents()
     assert window.settings.font().pixelSize() == 17
-    assert window.list.visualItemRect(window.list.item(0)).height() == 115
+    assert window.list.visualItemRect(window.list.item(0)).height() == 203
     assert service.settings.scale == service.settings.macro_layout.scale == 1
 
     restored = Window(service, False)

@@ -6,6 +6,7 @@ from PySide6.QtCore import QRect, QSize, Qt
 from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import QStyle
 
+from ..cards import BUILD_CARD_HEIGHT, BuildCard, CardChrome
 from ..planning.benchmarks import observed
 from ..planning.catalog import TAGS
 from ..planning.readiness import PRODUCED, Benchmark, build_benchmark
@@ -28,6 +29,7 @@ class PlanItem:
     point: Benchmark
     origin: str
     card: Card | None = None
+    build_card: BuildCard | None = None
 
     @classmethod
     def from_card(cls, card):
@@ -43,7 +45,7 @@ class PlanItem:
         name = build.name
         opponent = ""
         if " vs " in name:
-            name, opponent = name.rsplit(" vs ", 1)
+            _, opponent = name.rsplit(" vs ", 1)
         if reference:
             opponent = reference.opponent
         elif build.track and build.track.opponent:
@@ -53,7 +55,20 @@ class PlanItem:
             point = benchmark(reference)
         if not point:
             point = Benchmark(round(build.cutoff * LOOPS), "Cutoff", info.army)
-        return cls(key, name, opponent, point, reference.id if reference else "", reference)
+        card_data = (
+            None
+            if (reference and reference.engagement)
+            else BuildCard.from_build(build, info, point)
+        )
+        return cls(
+            key,
+            name,
+            opponent,
+            point,
+            reference.id if reference else "",
+            reference,
+            card_data,
+        )
 
     def subtitle(self, position="", queued=False):
         players = f"{self.card.player} vs {self.card.opponent}"
@@ -112,6 +127,20 @@ def draw_opening(
             title=title,
             subtitle=record.subtitle(position, queued),
             action=action,
+        )
+        return
+    if record.build_card is not None and rect.height() >= round(120 * scale):
+        record.build_card.draw(
+            p,
+            rect,
+            page.art,
+            scale,
+            CardChrome(
+                status_badge="Next game" if queued else position,
+                status_accent=first or queued,
+                action_label=action,
+                show_panel=False,
+            ),
         )
         return
     color = COLORS[page.race][2]
@@ -197,6 +226,9 @@ class PlanCard(OpeningCard):
                 subtitle=record.subtitle(position, queued),
             )
             return QSize(1, round(spec.height * scale) + 7 + extra)
+        if record and record.build_card is not None:
+            scale = self.room() * self.text_percent() / 100
+            return QSize(1, round(BUILD_CARD_HEIGHT * scale) + 7 + extra)
         return QSize(1, self.card_height() + extra)
 
     def paint(self, p, option, index):

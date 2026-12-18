@@ -19,6 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from .browsing.library import Browser, practice_source, reviewed_event, summary
 from .browsing.openings import search_terms
+from .cards import BuildCard
 from .dialogs import Preferences, Review
 from .discover_ui import Discover
 from .geometry import WindowGeometry, desktop_settings, text_size
@@ -35,7 +36,14 @@ from .play.replay_viewer import ReplayViewer
 from .play.ticket_art import PlayArt
 from .replay_store import REVIEWED_NAME, ReplayStore
 from .sc2_icons import GameIcons
-from .sidebar import OpeningList, OpeningTitle, SidebarSplit, build_subtitle, build_summary
+from .sidebar import (
+    OpeningCard,
+    OpeningList,
+    OpeningTitle,
+    SidebarSplit,
+    build_subtitle,
+    build_summary,
+)
 from .timeline import Timeline, emblem, placement
 from .updates import Updates
 from .version import VERSION
@@ -662,6 +670,7 @@ class Window(QWidget):
                     self.list.setCurrentRow(selected)
                 return
             self.guided_item = None
+            self.list.build_art = self.browsing.art
             self.list.clear()
             for i, name, subtitle, meta, tag, army, armed, links, map_card in rows:
                 item = self.list.add_opening(
@@ -680,7 +689,10 @@ class Window(QWidget):
                 if isinstance(i, str):
                     item.setToolTip(summary(self.browsing.saved[i]))
                 else:
-                    item.setToolTip(build_summary(builds[i], opening(builds[i]), armed=armed))
+                    build = builds[i]
+                    info = opening(build)
+                    item.setData(OpeningCard.build_card, BuildCard.from_build(build, info))
+                    item.setToolTip(build_summary(build, info, armed=armed))
                 if i == choice:
                     self.list.setCurrentItem(item)
             self.total.setText(str(self.list.count()))

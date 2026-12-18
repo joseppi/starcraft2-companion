@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 from companion.browsing.engagements.presentation import PRACTICE_FILTERS, STYLES
 from companion.browsing.library import summary as card_summary
 from companion.browsing.openings import matches_players, search_terms, versus
+from companion.cards import BUILD_CARD_HEIGHT, BuildCard, BuildCardView, CardChrome
 from companion.maps_ui import MIME
 from companion.model import stamp
 from companion.replay_store import PAGE_SIZE
@@ -201,12 +202,11 @@ class TicketCard(QStyledItemDelegate):
         self.browser = shared.ticket_art.TicketDelegate(view)
 
     def sizeHint(self, option, index):
-        if self.browser:
-            entry = self.view.entries.get(index.data(Qt.UserRole))
-            if self.view.replays or (entry and entry.card):
-                return self.browser.sizeHint(
-                    option, index, None if self.view.replays else entry.card
-                )
+        entry = self.view.entries.get(index.data(Qt.UserRole))
+        if self.browser and (self.view.replays or (entry and entry.card)):
+            return self.browser.sizeHint(option, index, None if self.view.replays else entry.card)
+        if not self.view.replays and entry and getattr(entry, "build", None) is not None:
+            return QSize(1, round(BUILD_CARD_HEIGHT * self.view.scale) + 6)
         return QSize(1, self.view.item_height)
 
     def paint(self, painter, option, index):
@@ -219,6 +219,15 @@ class TicketCard(QStyledItemDelegate):
         if ticket := shared.listing(item.sides if self.view.replays else (item,)):
             shared.ticket_art.draw_ticket(
                 painter, rect, ticket, self.view.art.races, selected, hover, self.view.scale
+            )
+            return
+        if not isinstance(item, Replay) and getattr(item, "build", None) is not None:
+            BuildCard.from_play_opening(item).draw(
+                painter,
+                rect,
+                self.view.art,
+                self.view.scale,
+                CardChrome(selected=selected, hovered=hover, show_panel=True),
             )
             return
         painter.save()
@@ -344,25 +353,31 @@ class Slot(QFrame):
         self.placeholder.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.placeholder.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         content.addWidget(self.placeholder, 1)
+        self.build_card = BuildCardView()
+        self.build_card.hide()
+        content.addWidget(self.build_card, 1)
         self.empty = True
         self.race = ""
         self.border()
 
     def bind(self, side, art, text="", note=""):
         self.empty = side is None
+        use_build_card = bool(side is not None and side.build is not None)
         for widget in (
             self.player,
             self.badge,
             self.title,
             self.summary,
             self.army,
-            self.clear_button,
         ):
-            widget.setVisible(not self.empty)
+            widget.setVisible(not self.empty and not use_build_card)
+        self.clear_button.setVisible(not self.empty)
+        self.build_card.setVisible(use_build_card)
         self.placeholder.setVisible(self.empty)
         self.race = side.race if side else ""
         if not side:
             self.tag.hide()
+            self.build_card.bind(None, None)
             self.placeholder.setText(
                 f"Choose {self.heading.lower()}\nSelect or drag an opening here."
             )
@@ -371,15 +386,23 @@ class Slot(QFrame):
             self.player.setText(side.player)
             self.badge.setText(side.race)
             self.badge.setStyleSheet(f"color:{COLORS[side.race][2]};font-weight:600;")
-            if side.card:
-                set_badge(self.tag, side.card.badge, styles=STYLES)
+            if use_build_card:
+                self.tag.hide()
+                self.build_card.bind(
+                    BuildCard.from_play_opening(side),
+                    art,
+                    CardChrome(show_panel=False),
+                )
             else:
-                set_badge(self.tag, side.tag)
+                if side.card:
+                    set_badge(self.tag, side.card.badge, styles=STYLES)
+                else:
+                    set_badge(self.tag, side.tag)
             self.title.setText(side.title)
             if side.card:
                 text = ""
             self.summary.setText(text)
-            self.summary.setVisible(bool(text))
+            self.summary.setVisible(bool(text) and not use_build_card)
             self.summary.setStyleSheet("color:#e6edf7;")
             self.army.bind(side, art)
             self.setToolTip(note or tooltip(side))

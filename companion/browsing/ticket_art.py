@@ -7,13 +7,10 @@ from PySide6.QtGui import QColor, QFontMetricsF, QPainter
 from PySide6.QtWidgets import QPushButton, QSizePolicy, QStyle, QStyledItemDelegate
 
 from ..artwork import GOLD
-from ..model import stamp
-from ..opponents.tracker import FPS
 from ..planning.readiness import ESTIMATED, PRODUCED
-from ..play.ticket_art import COLORS, INK, badge, font, line, map_name, panel
-from ..vod_ui import video_icon
+from ..play.ticket_art import COLORS, INK, badge, font, line, panel
 from . import opening_ticket
-from .benchmarks import benchmark, explain, match_label, short_title
+from .benchmarks import benchmark, explain, short_title
 from .engagements.presentation import ROLES, STYLES
 from .opening_axis import paint_icon
 
@@ -233,44 +230,23 @@ def video_boxes(rect, item, scale):
 
 
 def draw_ticket(p, rect, item, art, selected=False, hover=False, scale=1):
-    p.save()
-    p.setClipRect(rect)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setRenderHint(QPainter.SmoothPixmapTransform)
-    c = item.card
-    panel(p, rect, "" if item.replay else c.race, selected, hover)
-    body = rect.adjusted(12, 8, -12, -9)
-    h = round(24 * scale)
-    top = QRect(body.x(), body.y(), body.width(), h)
-    links_width = len(item.links) * round(23 * scale)
+    from ..cards import BuildCard, CardChrome, ReplayCard
+
     if item.replay:
-        duration = stamp(c.frames / FPS) if c.frames else ""
-        line(p, top, duration, round(14 * scale), MUTED, True, Qt.AlignRight)
-        line(
-            p,
-            top.adjusted(0, 0, -round(59 * scale), 0),
-            map_name(c.map_name),
-            round(17 * scale),
-            INK,
-            True,
+        ReplayCard.from_ticket(item).draw(
+            p, rect, art, scale, CardChrome(selected=selected, hovered=hover)
         )
-        line(
-            p,
-            top.translated(0, h).adjusted(0, 0, -links_width - 3, 0),
-            match_label(c) or c.played or c.matchup,
-            round(13 * scale),
-            MUTED,
-        )
-        y = body.y() + 2 * h + 3
-        height = (body.bottom() - y - 4) // 2
-        for index, side in enumerate(item.sides):
-            bounds = QRect(body.x() - 4, y + index * (height + 5), body.width() + 8, height)
-            draw_side(p, bounds, side, art[side.race], scale)
-    else:
-        opening_ticket.draw(p, rect, c, art[c.race], scale, links=len(item.links))
-    for link, bounds in video_boxes(rect, item, scale):
-        video_icon(link.platform).paint(p, bounds)
-    p.restore()
+        return
+
+    c = item.card
+    card = BuildCard.from_opening(c)
+    card.draw(
+        p,
+        rect,
+        art[c.race],
+        scale,
+        CardChrome(selected=selected, hovered=hover, links=tuple(item.links), kind_label=""),
+    )
 
 
 class TicketDelegate(QStyledItemDelegate):
