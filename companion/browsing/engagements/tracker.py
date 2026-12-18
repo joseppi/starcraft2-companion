@@ -233,19 +233,21 @@ class History:
                 # The timeline excludes known hallucinations before calling change().
                 # Distinguish those tags from a genuinely incomplete selection.
                 self.hallucinations.add(event.unit_id)
-            if event.name == "PlayerStatsEvent" and event.pid in self.sides:
-                self.sides[event.pid].samples.append(
-                    Sample(
-                        event.frame,
-                        getattr(event, "workers_active_count", None),
-                        getattr(event, "minerals_used_current_army", None),
-                        getattr(event, "minerals_collection_rate", None),
-                        getattr(event, "minerals_lost_army", None),
-                        getattr(event, "minerals_used_current", None),
-                        getattr(event, "minerals_lost", None),
-                    )
-                )
             yield event
+
+    def stats(self, event, players):
+        if event.pid in self.sides:
+            self.sides[event.pid].samples.append(
+                Sample(
+                    event.frame,
+                    getattr(event, "workers_active_count", None),
+                    getattr(event, "minerals_used_current_army", None),
+                    getattr(event, "minerals_collection_rate", None),
+                    getattr(event, "minerals_lost_army", None),
+                    getattr(event, "minerals_used_current", None),
+                    getattr(event, "minerals_lost", None),
+                )
+            )
 
     def positions(self, event, entities):
         for index, xy in getattr(event, "positions", ()):

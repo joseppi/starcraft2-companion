@@ -707,3 +707,27 @@ def test_a_last_failed_attack_needs_losses_from_the_actual_selected_force():
     assert attack.final_fight and attack.role == "Attack" and attack.order.ids == group
     side.losses[:] = [replace(d, tag=d.tag + 100) for d in side.losses]
     assert not next(commitments((side, enemy)))
+
+
+def test_history_recorder_accepts_player_stats_from_build_timelines():
+    from companion.replay_timeline import build_timelines
+
+    one, two = front("Terran"), front("Zerg")
+    two.pid = 1
+    history = History({1: two, 2: one}, [])
+    stats = event(
+        "PlayerStatsEvent",
+        300,
+        pid=2,
+        workers_active_count=20,
+        minerals_used_current_army=150,
+        minerals_collection_rate=950,
+        minerals_lost_army=0,
+        minerals_used_current=1100,
+        minerals_lost=50,
+    )
+    build_timelines(
+        history.events([stats]), origin=ORIGIN, players={1, 2}, end=600, recorder=history
+    )
+    assert one.samples == [Sample(300, 20, 150, 950, 0, 1100, 50)]
+    assert two.samples == []

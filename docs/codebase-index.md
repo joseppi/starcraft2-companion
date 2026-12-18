@@ -11,7 +11,7 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | --- | ---: | ---: |
 | [`companion/`](#companion) | 63 | 20740 |
 | [`companion/browsing/`](#companionbrowsing) | 37 | 12863 |
-| [`companion/browsing/engagements/`](#companionbrowsingengagements) | 7 | 2326 |
+| [`companion/browsing/engagements/`](#companionbrowsingengagements) | 7 | 2328 |
 | [`companion/opponents/`](#companionopponents) | 22 | 5196 |
 | [`companion/planning/`](#companionplanning) | 21 | 5082 |
 | [`companion/play/`](#companionplay) | 37 | 11159 |
@@ -65,7 +65,7 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | `replay_stats.py` | 433 | Derived supply, research spans, and cumulative casualty counts for replay playback. | `Supply`, `Economy`, `ResearchSpan`, `UpgradeState`, `research_duration_frames` +10 | `test_replay_stats.py` |
 | `replay_store.py` | 499 | SQLite storage for Discover. Each operation owns its thread-local connection. | `Summary`, `Page`, `ReplayStore`, `patch_key`, `catalog_v1` +9 | `test_browsing.py`, `test_card_links.py`, `test_discovery.py` +5 |
 | `replay_terrain.py` | 93 | Reconstruct the playable surface from the installed map's terrain paint and elevation. | `mask_plane`, `detailed_tile` | `test_replay_terrain.py` |
-| `replay_timeline.py` | 418 | Replay comparison for two verified player slots. All times are integer game loops. | `Count`, `Snapshot`, `Start`, `Marker`, `Upgrade` +5 | `test_card_readiness.py`, `test_local_replay.py`, `test_opening_preview.py` +7 |
+| `replay_timeline.py` | 418 | Replay comparison for two verified player slots. All times are integer game loops. | `Count`, `Snapshot`, `Start`, `Marker`, `Upgrade` +5 | `test_card_readiness.py`, `test_engagements.py`, `test_local_replay.py` +8 |
 | `replay_workers.py` | 102 | Worker assignments for the replay map. Economy counts use the unfiltered tracker. | `worker_action`, `assignments`, `worker_on_map` | - |
 | `research.py` | 234 | Terran practice cues and research identifiers for all three replay races. | `key`, `replay_label`, `is_research`, `completion_name`, `completions` +1 | - |
 | `sc2_icons.py` | 423 | SC2 5.0.17.98745 icons. Only pinned byte ranges and checksums ship. | `GameIcons`, `rgb565`, `dxt5`, `decode`, `fetch` +1 | `test_sc2_icons.py` |
@@ -138,7 +138,7 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | `evidence.py` | 273 | Small, immutable replay facts persisted with a single player's opening. | `Evidence`, `Selection`, `SecondDrop`, `Opener`, `Expansion` +7 | `test_cards.py`, `test_engagement_tickets.py`, `test_opening_intent.py` |
 | `openers.py` | 384 | One optional, smaller action before the first push. Never fill in missing units. | `Candidate`, `fits`, `payloads`, `drop`, `split_landing` +4 | `test_engagement_tickets.py`, `test_engagements.py`, `test_opening_intent.py` |
 | `presentation.py` | 324 | Readable, player-specific evidence for tickets and the opening inspector. | `clock`, `exact`, `units`, `workforce`, `economy` +4 | `test_opening_intent.py` |
-| `tracker.py` | 456 | Join orders to physical units, deaths, and base locations in game-loop order. | `Loss`, `Order`, `Hall`, `Sample`, `Side` +4 | `test_engagements.py`, `test_opening_intent.py` |
+| `tracker.py` | 458 | Join orders to physical units, deaths, and base locations in game-loop order. | `Loss`, `Order`, `Hall`, `Sample`, `Side` +4 | `test_engagements.py`, `test_opening_intent.py` |
 | `waves.py` | 584 | Find a player's first commitment. Cut off reinforcements at local contact. | `Economy`, `Wave`, `economy`, `fronts`, `roles` +13 | `test_engagements.py`, `test_opening_intent.py` |
 
 ## `companion/opponents/`
