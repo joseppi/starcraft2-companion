@@ -6,13 +6,21 @@ from collections import Counter
 
 import pytest
 
+import companion.imports as companion_imports
 from companion.imports import replay
 from companion.model import Producer
 from companion.planning.counts import counts_for, producers_for, unreplaced_losses
 from companion.planning.producer_records import PRODUCTION
+from companion.planning.profiles import PROFILES
 from companion.planning.recordings import RECORDINGS
 from companion.planning.spec import LOOPS
 from tools import replay_references as refs
+
+AI_DEMOS = {
+    digest
+    for digest, _, targets in PROFILES.values()
+    if digest and any("AI demonstration" in evidence for _, _, evidence in targets)
+}
 
 
 def test_collect_rejects_unknown_games_and_preserves_existing_files(tmp_path, monkeypatch):
@@ -51,7 +59,7 @@ def test_visual_reference_seed_keeps_only_verified_home_story_cup_pairs(tmp_path
 
 
 @pytest.mark.parametrize("digest", refs.PLAYERS, ids=lambda digest: digest[:10])
-def test_local_reference_game(digest):
+def test_local_reference_game(digest, monkeypatch):
     if not refs.FOLDER.exists() and "SC2_REFERENCE_REPLAYS" not in os.environ:
         pytest.skip("Optional local games. See docs/references.md.")
     raw = refs.checked(digest).read_bytes()
@@ -60,6 +68,11 @@ def test_local_reference_game(digest):
         with pytest.raises(ValueError, match="Eight-worker start"):
             replay(raw)
         return
+    if digest in AI_DEMOS:
+        # AI demonstration references test verified tracking while still rejected as openings.
+        with pytest.raises(ValueError, match="Practice games are for review only"):
+            replay(raw)
+        monkeypatch.setattr(companion_imports, "require_opening_source", lambda *_: None)
     builds = replay(raw)
     by_pid = {b.track.pid: b for b in builds if b.track}
     for pid in refs.PLAYERS[digest]:

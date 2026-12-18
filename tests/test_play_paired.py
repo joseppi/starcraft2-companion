@@ -81,6 +81,7 @@ def worker_pipe(*requests):
     "scenario", ["stop", "end", "bonus", "offset", "drift", "late", "bot", "brain"]
 )
 def test_one_loop_per_side_and_close_mid_batch(monkeypatch, tmp_path, scenario):
+    monkeypatch.setenv("SC2_COMPANION_HOME", str(tmp_path))
     clock = Mock(return_value=100)
     monkeypatch.setattr(replay_match, "monotonic", clock)
     monkeypatch.setattr(replay_match, "check", lambda *args: None)
