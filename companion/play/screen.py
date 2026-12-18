@@ -1097,7 +1097,14 @@ class Practice(QWidget):
         self.find_map.setVisible(map_file)
         self.find_sc2.setVisible(sc2_install)
         self.download_runtime.setVisible(
-            bool(bot_runtime_missing or (unsupported and not replay_match.installed()))
+            bool(
+                bot_runtime_missing
+                or (
+                    unsupported
+                    and not self.state.against_ai
+                    and bot_runtime.runtime_root(self.host.service.folder) is None
+                )
+            )
         )
         self.shorten_button.setVisible(bool(shorter))
         if shorter:
@@ -1542,15 +1549,6 @@ class Practice(QWidget):
                 map_bytes(self.state.ai.arena)
             except (ValueError, KeyError, OSError) as exc:
                 self.ladder_problem(self.state.ai.arena, exc)
-                return
-        if not self.state.against_ai and not replay_match.installed():
-            preset = self.state.match.bot and self.state.match.bot.preset
-            if not (preset and queenbot.installed()):
-                self.blocked(
-                    "The optional experimental bot runtime is not installed yet.",
-                    bot_runtime_missing=True,
-                    title="Experimental Bot Runtime",
-                )
                 return
         try:
             spec = self.match_spec()

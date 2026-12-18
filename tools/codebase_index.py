@@ -399,7 +399,7 @@ def cmd_check(root: Path, output: str) -> int:
     with out_path.open("r", encoding="utf-8", newline="") as handle:
         existing = handle.read()
     expected = render_index(root)
-    if existing == expected:
+    if existing.replace("\r\n", "\n") == expected.replace("\r\n", "\n"):
         print(f"OK: {rel} is up to date.")
         return 0
     print(f"STALE: {rel} is out of date. Run: uv run --locked python tools/codebase_index.py build")
