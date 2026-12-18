@@ -1,26 +1,45 @@
 """Local replay terrain and the recorded layer of the Watch camera."""
 
+import re
 from collections import Counter, defaultdict
 from functools import lru_cache
+from hashlib import sha256
 from itertools import chain, product
 from math import cos, hypot, pi, sin, tau
+from pathlib import Path, PureWindowsPath
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainterPath, QPen
 
 from .. import map_depot, map_preview
+from ..imports import decode_replay
 from ..model import stamp
 from ..opponents.tracker import FPS
 from ..play.battle_camera import BattleCamera, scheme
 from ..play.ticket_art import line
+from ..producer_replay import ProducerReplay
 from ..replay_workers import MAP_WORKERS
+from . import index
 from .army_groups import ICON, Symbol, army_symbols, is_army
 from .match_data import with_battlefield
+
+
+def _local_map_data(catalog, folder, key):
+    try:
+        return catalog.map_data(key)
+    except Exception:
+        from ..opponents.tickets import checked
+
+        bot_map = folder / "practice" / "bot-matches" / "maps" / f"{key[:20]}.SC2Map"
+        if content := checked(bot_map, key, map_depot.MAX_MAP):
+            return content
+        raise
 
 
 @lru_cache(maxsize=3)
 def local_terrain(folder, key):
     """Use only the exact edition. The regular hover helper can download on a miss."""
+    folder = Path(folder)
     if not key or not map_depot.DIGEST.fullmatch(key):
         raise ValueError("Missing map digest.")
     from ..play import queenbot
@@ -29,7 +48,7 @@ def local_terrain(folder, key):
 
     catalog = Catalog(folder, queenbot.PROJECT / "local/replay-opponents", SUPPORTED_BUILD)
     try:
-        return map_preview.load(catalog.map_data(key), detailed=True)[0]
+        return map_preview.load(_local_map_data(catalog, folder, key), detailed=True)[0]
     except Exception:  # Missing or unreadable local archive.
         path = folder / "map-previews" / f"v1-{key}.png"
         if path.is_file() and (cached := map_preview.cached_preview(path)) and cached.bounds:
@@ -37,10 +56,68 @@ def local_terrain(folder, key):
         raise
 
 
-def prepare(folder, match, archive, store=None):
-    match = with_battlefield(match, archive, store)
+def _resolve_prefix(folder, stem):
+    if len(stem) == 64:
+        return stem
+    from ..play import queenbot
+
+    bot_map = folder / "practice" / "bot-matches" / "maps" / f"{stem}.SC2Map"
+    if bot_map.is_file() and not bot_map.is_symlink():
+        try:
+            with bot_map.open("rb") as stream:
+                data = stream.read(map_depot.MAX_MAP + 1)
+            if len(data) <= map_depot.MAX_MAP:
+                full = sha256(data).hexdigest()
+                if full.startswith(stem):
+                    return full
+        except OSError:
+            pass
+    for root in (folder / "opponents" / "maps", queenbot.PROJECT / "local/replay-opponents/maps"):
+        if root.is_dir():
+            for candidate in root.glob(f"{stem}*.s2ma"):
+                if map_depot.DIGEST.fullmatch(candidate.stem) and candidate.stem.startswith(stem):
+                    return candidate.stem
+    return ""
+
+
+def _terrain_key(folder, match, archive, store):
+    if match.map_hash and map_depot.DIGEST.fullmatch(match.map_hash):
+        return match.map_hash
     try:
-        terrain = local_terrain(folder, match.map_hash)
+        with (folder / "map-previews" / "refs" / match.origin).open("rb") as stream:
+            key = stream.read(65).decode("ascii")
+        if map_depot.DIGEST.fullmatch(key):
+            return key
+    except (OSError, UnicodeError):
+        pass
+    try:
+        raw = archive.original(match.origin) if archive is not None else None
+        if raw is None and (store is not None or match.source):
+            raw = index.original(store, match.origin, path=match.source)
+        if raw and sha256(raw).hexdigest() == match.origin:
+            game = decode_replay(raw, tracker=ProducerReplay)
+            desc = game.raw_data["replay.initData"]["game_description"]
+            path = PureWindowsPath(desc.get("map_file_name", ""))
+            if (
+                path.suffix.casefold() == ".sc2map"
+                and re.fullmatch(r"[a-f0-9]{20}|[a-f0-9]{64}", path.stem)
+                and (resolved := _resolve_prefix(folder, path.stem))
+            ):
+                map_depot.remember_map(folder, match.origin, resolved)
+                return resolved
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        pass
+    if match.pair:
+        return map_depot.LADDER.get(match.pair[0].card.map_name, "")
+    return ""
+
+
+def prepare(folder, match, archive, store=None):
+    folder = Path(folder)
+    match = with_battlefield(match, archive, store)
+    key = _terrain_key(folder, match, archive, store)
+    try:
+        terrain = local_terrain(folder, key)
     except Exception:  # noqa: BLE001 - malformed MPQs raise parser-specific exceptions.
         terrain = None
     return match, terrain, match.battlefield.battles(match.end)

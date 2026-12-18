@@ -10,6 +10,7 @@ from PySide6.QtCore import QThread, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFrame, QSizePolicy
 
+from companion import map_depot
 from companion.browsing import match_data
 from companion.imports import MAX_REPLAY
 from companion.model import stamp
@@ -149,6 +150,7 @@ class WatchWorker(QThread):
                 self.stage.emit("Saving to Practice history")
                 try:
                     self.recording = keep_match(self.history, self.result.replay)
+                    map_depot.remember_map(self.home, self.recording, self.arena)
                 except Exception as exc:  # noqa: BLE001 - keep raw bytes even for incomplete games
                     self.issue = str(exc)[:230] or type(exc).__name__
         except InterruptedError:

@@ -163,14 +163,37 @@ class _Participant:
         self.last_request = monotonic()
         self.loop = None
         self.results = ()
+        self.workers = None
+        self.army_and_worker_value = None
+        self.hopeless_since = None
+        self.surrendered = False
 
     def update(self, observation):
         tick = observation.observation.game_loop
         # The final reply can contain a stub at UINT32_MAX.
         if observation.observation.HasField("game_loop") and tick != 0xFFFFFFFF:
             self.loop = max(self.loop or 0, tick)
+        if observation.observation.HasField("player_common"):
+            pc = observation.observation.player_common
+            self.workers = pc.food_workers
+            if observation.observation.HasField("score"):
+                sd = observation.observation.score.score_details
+                self.army_and_worker_value = sd.total_value_units + sd.total_value_structures
+            else:
+                self.army_and_worker_value = (pc.food_workers + pc.food_army) * 50
         if observation.player_result:
             self.results = tuple((p.player_id, p.result) for p in observation.player_result)
+
+    def surrender(self):
+        if self.surrendered or self.status == sc.ended:
+            return
+        self.surrendered = True
+        with self.access:
+            if not self.closing and self.game.status != sc.ended:
+                try:
+                    self.game.request("leave_game")
+                except (InterruptedError, BrokenPipeError, EOFError, ConnectionClosed):
+                    pass
 
     @property
     def status(self):
@@ -212,6 +235,29 @@ class _Participant:
         self.monitor.check(loop)
 
 
+def _check_surrender(sides, loop):
+    if len(sides) != 2:
+        return
+    for side, other in ((sides[0], sides[1]), (sides[1], sides[0])):
+        if getattr(side, "surrendered", False) or side.status == sc.ended:
+            continue
+        workers = getattr(side, "workers", None)
+        value = getattr(side, "army_and_worker_value", None)
+        other_value = getattr(other, "army_and_worker_value", None)
+        if workers is None or value is None or other_value is None:
+            continue
+        crippled = workers == 0 and value < 400
+        hopeless = loop >= 6 * 60 * FPS and other_value > 0 and value < 0.15 * other_value
+        if crippled or hopeless:
+            if side.hopeless_since is None:
+                side.hopeless_since = loop
+            elif loop - side.hopeless_since >= 15 * FPS:
+                side.surrender()
+                return
+        else:
+            side.hopeless_since = None
+
+
 def _play(sides, guards, tasks, cancelled, on_clock=None):
     started = monotonic()
     deadline = started + 70
@@ -226,6 +272,7 @@ def _play(sides, guards, tasks, cancelled, on_clock=None):
             if guard.done():
                 guard.result()
         loop = max(side.loop or 0 for side in sides)
+        _check_surrender(sides, loop)
         for side, task in zip(sides, tasks, strict=True):
             try:
                 side.check(task, loop, deadline)

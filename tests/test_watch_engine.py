@@ -615,6 +615,52 @@ def test_live_mode_requires_a_feed_and_recording_only_refuses_one(match):
     assert not match.clients
 
 
+def test_check_surrender_triggers_when_crippled_or_hopeless():
+    fps = watch.FPS
+    a = SimpleNamespace(
+        status=sc.in_game,
+        surrendered=False,
+        workers=0,
+        army_and_worker_value=0,
+        hopeless_since=None,
+        surrender=Mock(),
+    )
+    b = SimpleNamespace(
+        status=sc.in_game,
+        surrendered=False,
+        workers=20,
+        army_and_worker_value=2000,
+        hopeless_since=None,
+        surrender=Mock(),
+    )
+    watch._check_surrender([a, b], 100)
+    a.surrender.assert_not_called()
+    watch._check_surrender([a, b], 100 + 15 * fps)
+    a.surrender.assert_called_once()
+
+    c = SimpleNamespace(
+        status=sc.in_game,
+        surrendered=False,
+        workers=5,
+        army_and_worker_value=200,
+        hopeless_since=None,
+        surrender=Mock(),
+    )
+    d = SimpleNamespace(
+        status=sc.in_game,
+        surrendered=False,
+        workers=40,
+        army_and_worker_value=5000,
+        hopeless_since=None,
+        surrender=Mock(),
+    )
+    t0 = 6 * 60 * fps
+    watch._check_surrender([c, d], t0)
+    c.surrender.assert_not_called()
+    watch._check_surrender([c, d], t0 + 15 * fps)
+    c.surrender.assert_called_once()
+
+
 def test_foreign_observation_is_never_forwarded_to_a_worker(tmp_path):
     game = Mock(player=1, status=sc.in_game)
     game._exchange.return_value = sc.Response(

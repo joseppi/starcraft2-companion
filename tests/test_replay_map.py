@@ -496,3 +496,59 @@ def test_switch_clears_previous_map_and_discards_late_task(
         assert "unavailable" in r.camera.empty_message
         d.overview_button.click()
         assert d.comparison.isVisible() and d.comparison.match.origin == other
+
+
+def test_prepare_resolves_terrain_for_offline_watch_replay(tmp_path, monkeypatch):
+    from companion import map_depot
+    from companion.browsing import battlefield
+
+    map_bytes = b"MPQ\x1a" + b"test-map"
+    full_digest = sha256(map_bytes).hexdigest()
+    bot_maps = tmp_path / "practice" / "bot-matches" / "maps"
+    bot_maps.mkdir(parents=True)
+    (bot_maps / f"{full_digest[:20]}.SC2Map").write_bytes(map_bytes)
+
+    raw = b"fake-replay-bytes"
+    origin = sha256(raw).hexdigest()
+    match = SimpleNamespace(
+        origin=origin,
+        source=None,
+        map_hash="",
+        pair=(SimpleNamespace(card=SimpleNamespace(map_name="Ultralove")),),
+    )
+    fake_game = SimpleNamespace(
+        raw_data={
+            "replay.initData": {
+                "game_description": {
+                    "map_file_name": f"C:/tmp/{full_digest[:20]}.SC2Map",
+                }
+            }
+        }
+    )
+    monkeypatch.setattr(battlefield, "decode_replay", lambda *a, **kw: fake_game)
+    archive = SimpleNamespace(original=lambda key: raw if key == origin else None)
+
+    resolved = battlefield._terrain_key(tmp_path, match, archive, None)
+    assert resolved == full_digest
+    assert (tmp_path / "map-previews" / "refs" / origin).read_text(encoding="ascii") == full_digest
+
+    # Cached reference works even without the replay bytes or map_hash.
+    match_no_archive = SimpleNamespace(
+        origin=origin,
+        source=None,
+        map_hash="",
+        pair=(SimpleNamespace(card=SimpleNamespace(map_name="Ultralove")),),
+    )
+    assert battlefield._terrain_key(tmp_path, match_no_archive, None, None) == full_digest
+
+    # Ladder fallback works if neither map_hash, ref, nor archive is present.
+    ladder_match = SimpleNamespace(
+        origin="b" * 64,
+        source=None,
+        map_hash="",
+        pair=(SimpleNamespace(card=SimpleNamespace(map_name="Washout LE")),),
+    )
+    assert (
+        battlefield._terrain_key(tmp_path, ladder_match, None, None)
+        == map_depot.LADDER["Washout LE"]
+    )
