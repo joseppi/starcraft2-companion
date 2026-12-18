@@ -14,6 +14,7 @@ from companion.opponents.rules import GAS, PRODUCTION, point_for
 from companion.opponents.rules import footprint_radius as radius
 from companion.opponents.terrain import grid_point
 from companion.opponents.tracker import BASES, FPS
+from tools.replay_bots.production_sites import terran_lanes
 from tools.replay_bots.schedule import (
     awaiting_lift,
     blocking_minerals,
@@ -224,10 +225,28 @@ class ResourceManager(BaseResourceManager):
 class PlacementManager(BasePlacementManager):
     """Ares routes requests by class name. Keep its placement manager's name."""
 
+    def production_lanes(self):
+        if getattr(self, "lane_loop", None) != self.ai.state.game_loop:
+            self.lanes = terran_lanes(self.ai)
+            self.lane_loop = self.ai.state.game_loop
+        return self.lanes
+
     def can_place_structure(self, position, structure_type, include_addon=False):
         if self.ai.rejected.blocked(self.ai.state.game_loop, structure_type, position.position):
             return False
-        return super().can_place_structure(position, structure_type, include_addon)
+        if not super().can_place_structure(position, structure_type, include_addon):
+            return False
+        # Replay-directed continuation checks its own candidate batches. Apply
+        # the same protection to the regular Ares macro controller after handoff.
+        if (
+            self.ai.race.name == "Terran"
+            and not self.ai.director
+            and self.ai.opening
+            and self.ai.opening.end_reason
+            and structure_type.name not in GAS
+        ):
+            return self.production_lanes().allows(structure_type.name, position.position)
+        return True
 
     def _find_placements_for_base_location(self, *, el, max_dist, kernel_shape, **options):
         # A tiny disconnected pocket on King's Cove is smaller than the 5x3
@@ -560,6 +579,13 @@ class Placement:
             ):
                 continue
             if (
+                not self.adaptive
+                and j.kind in PRODUCTION
+                and (extra or p != site)
+                and not ai.manager_hub.placement_manager.production_lanes().allows(j.kind, p)
+            ):
+                continue
+            if (
                 p != site
                 and j.kind not in BASES
                 and any(
@@ -728,6 +754,7 @@ class Placement:
             and ai.in_map_bounds(p)
             and ai.in_map_bounds(p.offset((2.5, -0.5)))
             and (dist(p, j.site) <= 3 or extended)
+            and ai.manager_hub.placement_manager.production_lanes().allows(parent, p)
             and (
                 not self.adaptive
                 or (

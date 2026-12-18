@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 from math import dist
 
+from .production_lanes import ProductionLanes
 from .rules import PRODUCTION, footprint_radius
 from .terrain import Point, around, cells, towards
 from .tracker import FPS
@@ -293,9 +294,20 @@ class Allocator:
         warp = a.role == "warp"
         size = 1 if warp else int(2 * footprint_radius(kind))
         addon = kind in PRODUCTION
+        layout = None
+        if self.plan["race"] == "Terran":
+            buildings = [("COMMANDCENTER", self.side.home.center)]
+            buildings.extend(
+                (self.goals[n]["kind"], q)
+                for n, q in self.tiles.items()
+                if self.pattern.anchors[n].shared is None
+            )
+            layout = ProductionLanes(buildings, self.terrain.walkable, self.side.rally)
         for aim, search, power in self.targets(i, a):
             for p in self.candidates(i, a, aim, size, search):
                 if not self.available(p, size, addon):
+                    continue
+                if layout and not layout.allows(kind, p):
                     continue
                 if a.role == "macro" and (
                     any(dist(p, m) < 6 for m in self.terrain.minerals)

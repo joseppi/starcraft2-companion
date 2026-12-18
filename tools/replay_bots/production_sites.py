@@ -3,10 +3,45 @@
 from itertools import islice
 from math import dist
 
+from companion.opponents.production_lanes import ProductionLanes, footprint
 from companion.opponents.rules import GAS, PRODUCTION, footprint_radius
-from companion.opponents.terrain import around, grid_point
+from companion.opponents.terrain import around, grid_point, towards
 from companion.opponents.tracker import BASES
 from tools.replay_bots.schedule import warp_tiles
+
+
+def terran_lanes(ai):
+    """Include assigned workers, unfinished foundations and pads still awaiting a lab."""
+    buildings = [
+        (s.type_id.name, s.position)
+        for s in ai.structures
+        if not s.is_flying and s.type_id.name != "SUPPLYDEPOTLOWERED"
+    ]
+    for order in ai.mediator.get_building_tracker_dict.values():
+        if target := order["target"]:
+            buildings.append((order["id"].name, target.position))
+    info = getattr(ai, "game_info", None)
+    if info is None:
+        return ProductionLanes(buildings)
+    grid = info.pathing_grid
+
+    def walkable(p):
+        x, y = p
+        return 0 <= x < grid.width and 0 <= y < grid.height and grid[p]
+
+    adaptive = getattr(ai, "adaptive", None)
+    # A diagonal ramp's midpoint can be an isolated 2x2 square. Start on
+    # the main's side of the ramp, on the same route used to rally the army.
+    if adaptive:
+        rally = adaptive.sites.rally
+    else:
+        ramp = min(
+            (r.top_center for r in info.map_ramps if r.upper),
+            key=lambda p: dist(p, ai.start_location),
+            default=info.map_center,
+        )
+        rally = towards(ai.start_location, ramp, min(7, dist(ai.start_location, ramp) * 0.7))
+    return ProductionLanes(buildings, walkable, rally)
 
 
 class ProductionSites:
@@ -16,6 +51,7 @@ class ProductionSites:
         self.point = type(ai.start_location)
         self.reserved = []
         self.power_target = None
+        self.lane_loop = None
 
     def free(self, point, radius):
         return all(
@@ -87,13 +123,21 @@ class ProductionSites:
         # A previous loss can leave a functioning cluster outside the formation.
         origins = [center] if anchor is not None else (bases or [center])[:2]
         for origin in origins:
-            for xy in around(origin, int(footprint_radius(kind) * 2), 11):
+            # Space for add-ons and exits can push a later Factory beyond the first row.
+            for xy in around(
+                origin, int(footprint_radius(kind) * 2), 16 if kind in PRODUCTION else 11
+            ):
                 if anchor is None and dist(origin, xy) < 6:
                     continue
                 yield self.point(xy)
 
     def candidates(self, kind, anchor, restore):
         ai = self.ai
+        terran = ai.race.name == "Terran"
+        adaptive = getattr(ai, "adaptive", None)
+        if terran and self.lane_loop != ai.state.game_loop:
+            self.lanes = terran_lanes(ai)
+            self.lane_loop = ai.state.game_loop
         powered = kind not in {"PYLON", "NEXUS", "ASSIMILATOR"} and ai.race.name == "Protoss"
         sites = self.bases() if kind in BASES else self.local(kind, anchor, powered)
         seen = set()
@@ -115,9 +159,16 @@ class ProductionSites:
                 pad = p.offset((2.5, -0.5))
                 if not ai.in_map_bounds(pad) or not self.free(pad, 1):
                     continue
+            if (
+                terran
+                and adaptive
+                and kind not in BASES
+                and not adaptive.protected.isdisjoint(footprint(kind, p))
+            ):
+                continue
             if ai.mediator.can_place_structure(
                 position=p, structure_type=self.units[kind], include_addon=kind in PRODUCTION
-            ):
+            ) and (not terran or self.lanes.allows(kind, p)):
                 yield p
 
     async def choices(self, kind, anchor=None, *, restore=False):

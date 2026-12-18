@@ -4,6 +4,7 @@ from dataclasses import replace
 from math import dist
 
 from companion.opponents.adaptive import Adaptation
+from companion.opponents.production_lanes import ProductionLanes
 from companion.opponents.rules import PRODUCTION, footprint_radius
 from companion.opponents.sites import Allocator, destinations, estimated_power, lanes, shape
 from companion.opponents.terrain import Base, Terrain
@@ -91,6 +92,7 @@ class Assignment:
 
     def reserve_opening(self):
         self.claims = {}
+        self.structures = {}
         for i, a in self.pattern.anchors.items():
             if a.shared is None and a.role not in {"warp", "queen"}:
                 self.reserve(i, self.plan["goals"][i]["kind"], self.sites.tiles[i])
@@ -247,7 +249,18 @@ class Assignment:
 
     def reserve(self, i, kind, p):
         size = int(footprint_radius(kind) * 2)
-        self.claims[self.owner(i)] = set(shape(p, size, kind in PRODUCTION))
+        owner = self.owner(i)
+        self.claims[owner] = set(shape(p, size, kind in PRODUCTION))
+        self.structures[owner] = kind, p
+        self.lane_owner = None
+
+    def production_lanes(self, owner):
+        if self.lane_owner != owner:
+            others = [("COMMANDCENTER", self.sites.home)]
+            others.extend(entry for step, entry in self.structures.items() if step != owner)
+            self.lanes = ProductionLanes(others, self.board.walkable, self.sites.rally)
+            self.lane_owner = owner
+        return self.lanes
 
     def allows(self, i, kind, p, *, addon=None):
         """For both normal orders and replacements. Never claim a different pad."""
@@ -261,8 +274,16 @@ class Assignment:
         anchor = self.pattern.anchors.get(i)
         if anchor and anchor.role in {"town", "gas"}:
             return tuple(p) == self.sites.tiles[i]
-        return self.protected.isdisjoint(footprint) and all(
-            j == owner or occupied.isdisjoint(footprint) for j, occupied in self.claims.items()
+        if not self.protected.isdisjoint(footprint) or any(
+            j != owner and not occupied.isdisjoint(footprint) for j, occupied in self.claims.items()
+        ):
+            return False
+        # Allow a planned swap to reuse its reserved pad. Check alternate sites
+        # against all other planned or already assigned buildings.
+        return (
+            self.plan["race"] != "Terran"
+            or self.structures.get(owner, (None, None))[1] == tuple(p)
+            or self.production_lanes(owner).allows(kind, p)
         )
 
 

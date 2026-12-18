@@ -76,12 +76,22 @@ def test_queenbot_switch_pins_map_and_keeps_builtin_choices(page, app):
     assert page.start_button.text() == "Start practice"
 
 
-def test_invalid_queenbot_map_does_not_launch_or_fall_back(page, monkeypatch):
+@pytest.mark.parametrize("after_preview", [False, True])
+def test_invalid_queenbot_map_does_not_launch_or_fall_back(page, monkeypatch, after_preview):
+    if after_preview:
+        page.pick_ticket(PRESET)
+        assert page.ready
     monkeypatch.setattr(queenbot, "map_bytes", Mock(side_effect=RuntimeError("Map changed")))
-    page.pick_ticket(PRESET)
+    if not after_preview:
+        page.pick_ticket(PRESET)
     page.start_button.click()
     assert not page.busy and not page.ready and page.problem.text() == "Map changed"
     assert page.check_button.isVisible() and not page.start_button.isEnabled()
+    assert not page.use_ai.isVisible() and page.replays.isChecked()
+    monkeypatch.setattr(queenbot, "map_bytes", lambda: b"queen")
+    page.check_button.click()
+    assert page.ready and page.start_button.isEnabled() and not page.error
+    assert page.replays.isChecked() and not page.check_button.isVisible()
     page.builtin.click()
     assert page.start_button.isEnabled() and not page.error
 

@@ -590,6 +590,7 @@ def test_preview_map_before_ticket_and_recover_proxy_in_one_click(
     page.pick_ticket("2" * 64)
     wait_ui(app, lambda: not modes.work.pending)
     assert page.original_button.isVisible() and not page.check_button.isVisible()
+    assert page.original_button.text() == "Use Edition 2"
     page.original_button.click()
     assert page.ready and not page.adaptive and not page.original_button.isVisible()
     assert page.ticket.key == "2" * 64 and page.map_mode.currentText() == "Edition 2"
@@ -639,7 +640,7 @@ def test_refresh_cannot_substitute_an_unrequested_map(page, app, alternate_maps,
     page.refresh()
     wait_ui(app, lambda: not page.index_job.pending)
     wait_ui(app, lambda: not modes.work.pending)
-    assert "no longer installed" in page.error and modes.currentIndex() == -1
+    assert "unavailable for the selected opening" in page.error and modes.currentIndex() == -1
     assert not modes.adaptation and not page.start_button.isEnabled()
     choose_map(page, app, "Second")
     wait_ui(app, lambda: not modes.work.pending)
@@ -656,7 +657,7 @@ def test_adaptive_missing_maps_and_changed_map_do_not_fall_back_to_source(
         page.change_map(alternate_maps[0].digest)
         wait_ui(app, lambda: not modes.work.pending)
         assert not page.ready and (
-            "No compatible" in page.error or "no longer installed" in page.error
+            "No compatible" in page.error or "unavailable for the selected opening" in page.error
         )
     page.refresh()
     wait_ui(app, lambda: not modes.work.pending)
@@ -717,13 +718,16 @@ def test_dialog_import_uses_selected_player_and_cutoff(page, app, monkeypatch):
     assert page.ticket == new and page.ready and not page.busy
 
 
-def test_invalid_replay_shows_reason_without_launching(page, app, monkeypatch, tmp_path):
+def test_invalid_replay_shows_reason_without_launching(page, app, monkeypatch, replay_picker):
     monkeypatch.setattr(importer, "sources", lambda _: [])
     monkeypatch.setattr(importer, "open_replay", Mock(side_effect=ValueError("Need 12 workers")))
     page.import_button.click()
     dialog = page.findChild(importer.ImportOpponent)
     wait_ui(app, lambda: not dialog.pending)
-    dialog.read(tmp_path / "older.SC2Replay")
+    picker, replay = replay_picker
+    picker.return_value = (str(replay), "")
+    dialog.pick_file.click()
+    assert picker.call_args.args[1:3] == ("Open local replay", str(replay.parent))
     wait_ui(app, lambda: not dialog.pending)
     assert "Unsupported" in dialog.message.text() and "12 workers" in dialog.message.text()
     assert not page.busy and not dialog.make.isVisible()
