@@ -1,12 +1,12 @@
 # Testing on Windows
 
-Work directly on `develop`. During development, run focused pytest cases alongside manual checks, lint and formatting. For example, use `uv run --locked pytest -q tests/test_producers.py` for production tracking. Promote `develop` to `main` when ready to trigger Windows CI, and run the full local suite before an authorized merge/push to `main` or when explicitly requested.
+Work on `develop` or an isolated feature branch based on it. During development, run focused pytest cases alongside manual checks, lint and formatting. For example, use `uv run --locked pytest -q tests/test_producers.py` for production tracking. Follow the [integration checks](#integration-checks) before delivery.
 
 For routine UI review, show Josep one screenshot or short clip with local SC2 icons. Use the saved opening when possible. See [replay and visual references](references.md) for selecting a single game and for optional wider checks.
 
 Use the [first-session playtest](playtest.md) to observe a new player and record where the Getting Started checklist needs work.
 
-[Windows CI](../.github/workflows/windows.yml) runs Ruff, pytest, Blizzard map depot verification (`tools.check_map_depot`), packaged app smoke (`./package.ps1 -ZipOnly`), and relocatable BotWorker smoke (`tools.bot_worker --zip-only`) on every push to `main` (not `develop`), including direct commits and merges from `develop`. The commands below cover local checks, CI-parity checks, and the standalone fresh-user E2E pre-promotion check against real SC2.
+[Windows CI](../.github/workflows/windows.yml) runs Ruff, pytest, Blizzard map depot verification (`tools.check_map_depot`), packaged app smoke (`./package.ps1 -ZipOnly`), and relocatable BotWorker smoke (`tools.bot_worker --zip-only`) for pull requests targeting `develop` and every push to `main`. Direct pushes to `develop` skip CI. A PR run cannot satisfy the release requirement for a successful push run on the exact `main` commit. The commands below cover local checks, CI-parity checks, and the standalone fresh-user E2E pre-promotion check against real SC2.
 
 Use Windows x64, Python 3.12 and [uv](https://docs.astral.sh/uv/). Run these commands in PowerShell at the repository root. Quit any local build first.
 
@@ -34,6 +34,21 @@ Run `uv run --locked python -m tools.planner_check` for the offline reconstructi
 - `SC2_TEST_LIVE=1` checks the three public reference pages in pytest. `SC2_SMOKE_LIVE=1` checks them in the executable.
 - `SC2_SMOKE_ICONS=1` checks the reference opening for missing artwork. An empty custom folder setting uses the complete built-in pack.
 - `SC2_SMOKE_DISCOVER` points to a directory of existing event JSON files. Smoke testing imports copies into a temporary catalogue.
+
+## Integration checks
+
+Run `.\tools\check_ci.ps1` for offline bot development. It isolates the profile, checks lint, formatting and the tracked codebase index, then runs synthetic bot and paired-client tests. Include focused tests for any other changed subsystem. Use `.\tools\check_ci.ps1 -Full` before pushing the review candidate. It runs the whole pytest suite instead of the bot subset. Neither command starts a match. Regenerate a stale index with `uv run --locked python tools/codebase_index.py build` after new modules and tests are tracked.
+
+- Batch local iterations into one reviewed push. Windows CI cancels obsolete runs for the same PR. Keep the final Windows checks including map and packaging smoke tests. Local pytest alone cannot prove the packaged app works.
+- Merge only a scoped PR to `develop` with a current base, passing local checks, green Windows CI for the current candidate, no unresolved feedback or holds, and the required manual evidence. Check actual run results. Missing, cancelled, skipped or stale runs do not count. In team delivery require the Astra panel's unanimous low-risk verdict. Recheck after changes to either branch. Keep PRs blocked if evidence is missing.
+- Before promotion to `main`, require Josep's approval, full local tests and the standalone verification above. Only a passing Windows push run on that exact commit qualifies for release.
+
+### Offline bot experiments
+
+1. Before editing, define the behavior, scenario, primary metric, target and regression limits. For example, reduce absolute opening milestone error by at least five game seconds with no newly failed openings. Record the baseline revision, controller fingerprint, replay pair, map, build, seed, step, spawn and cutoff. Use matching inputs for the candidate. Keep a separate unchanged scenario to catch regressions. Use synthetic fixtures for decision logic first.
+2. Queue [private trials](replay-opponents.md#private-verification) with one owner across worktrees. A paired trial consumes **both** clients. Never overlap it with Play, replay viewing or standalone verification. The existing session mutex and idle checks reject contention. Leave existing clients alone and retry only when idle. Continue independent offline tests and analysis meanwhile.
+3. Use `--require-pass` on opening regression trials. Require both active scores to pass, clean client exit and unchanged settings. Keep failures and disruptions for diagnosis. A passive rerun can isolate interference but cannot replace a required two-sided result. A continuation requires its own outcome metric. An opening score alone says nothing about later combat strength.
+4. Repeat noisy comparisons with the same preselected seeds and report all attempts, including losses. Block behavior changes on missing required evidence, cleanup failures, missed targets or baseline regressions. Record results locally and share only sanitized summaries in PRs. Never upload game files, captures, profiles or trial output.
 
 ## Public screenshots
 

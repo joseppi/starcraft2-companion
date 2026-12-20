@@ -17,7 +17,7 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | [`companion/play/`](#companionplay) | 37 | 11213 |
 | [`tools/`](#tools) | 24 | 5648 |
 | [`tools/bot_worker/`](#toolsbot_worker) | 3 | 634 |
-| [`tools/replay_bots/`](#toolsreplay_bots) | 32 | 11837 |
+| [`tools/replay_bots/`](#toolsreplay_bots) | 32 | 11851 |
 
 ## `companion/`
 
@@ -213,7 +213,7 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | `map_guide.py` | 294 | Map route overlays and their corresponding travel estimates in Custom Match. | `Reading`, `RouteSummary`, `stroke`, `plot`, `comparison` | `test_map_routes.py` |
 | `map_mode.py` | 186 | Session-local replay map selection. Only prepare the most recent request. | `Layout`, `MapMode`, `prepare` | `test_opponent_play.py`, `test_play_session.py` |
 | `map_routes.py` | 266 | Static travel estimates for the map selected in Custom Match. | `Leg`, `Routes`, `SpawnPair`, `MapReader`, `paths` +8 | `test_map_routes.py`, `test_play_session.py` |
-| `ownership.py` | 39 | Advertise a private game across Companion profiles in this Windows session. | `claim`, `active` | `test_play.py` |
+| `ownership.py` | 39 | Advertise a private game across Companion profiles in this Windows session. | `claim`, `active` | `test_play.py`, `test_play_paired.py` |
 | `paired.py` | 146 | One simulation tick at a time across two independently owned SC2 clients. | `PairedSteps`, `PairedHuman` | `test_play_paired.py` |
 | `profiles.py` | 93 | Use the active SC2 hotkey profile temporarily without changing the original. | `plain`, `source`, `available`, `controls`, `temporary` | `test_play.py`, `test_play_races.py` |
 | `queenbot.py` | 311 | A real-time match against the optional, locally installed QueenBot pilot. | `QueenMatch`, `Minimized`, `active_root`, `active_python`, `active_script` +9 | `test_bot_worker.py`, `test_game5_practice.py`, `test_opponent_play.py` +4 |
@@ -304,7 +304,7 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | `review.py` | 266 | Re-score saved private matches and check scheduling against recorded observations. | `resource_blocker`, `observations`, `movement`, `review`, `main` | `test_replay_opponents.py` |
 | `schedule.py` | 737 | Production decisions that do not require a live SC2 client. | `Order`, `RejectedSites`, `chrono_target`, `handoff_reason`, `purchase_blocker` +38 | `test_adaptive.py`, `test_continuation.py`, `test_extended_openings.py` +3 |
 | `tactics.py` | 899 | One opening-specific move, followed by ordinary local Ares macro and defense. | `Movement` | - |
-| `trial.py` | 563 | Two local, stepped Ares opponents. No desktop calls into this test runner. | `Side`, `write`, `checkpoint_worker`, `synchronize`, `settle` +5 | `test_continuation.py`, `test_replay_opponents.py` |
+| `trial.py` | 577 | Two local, stepped Ares opponents. No desktop calls into this test runner. | `Side`, `write`, `checkpoint_worker`, `synchronize`, `settle` +6 | `test_continuation.py`, `test_replay_opponents.py` |
 | `tunnels.py` | 221 | Spend on verified forward Nydus exits under our own vision only. | `Tunnels`, `boarding_party`, `destination`, `visible_site` | `test_replay_tunnels.py` |
 | `verify.py` | 111 | Install a local ticket only after replaying its recorded evidence through the scorer. | `tested_controller`, `timing_notes`, `install` | `test_continuation.py`, `test_replay_opponents.py` |
 | `zerg_macro.py` | 175 | Spend spare Larvae and recover Zerg production after a replay opening. | `ZergMacro` | - |

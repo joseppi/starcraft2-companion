@@ -37,6 +37,7 @@
 !/tools/bundle.py
 !/tools/check_map_depot.py
 !/tools/check_version.ps1
+!/tools/check_ci.ps1
 !/tools/codebase_index.py
 !/tools/drop_benchmark.py
 !/tools/export_counts.py
@@ -92,7 +93,12 @@
 !/.gitattributes
 !/.gitignore
 !/.github/
-# Only the shared coordinator skill belongs in .agents.
+# Allow only reviewed project skill files.
+!/.agents/skills/sc2-product-owner/
+!/.agents/skills/sc2-product-owner/SKILL.md
+!/.agents/skills/sc2-product-owner/board.ps1
+!/.agents/skills/sc2-product-owner/agents/
+!/.agents/skills/sc2-product-owner/agents/openai.yaml
 !/.agents/
 !/.agents/skills/
 !/.agents/skills/sc2-coordinator/

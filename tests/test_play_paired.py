@@ -1,18 +1,50 @@
 """Paired, paced practice through the real relay and two in-memory SC2 sockets."""
 
 import json
+import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from io import BytesIO
 from threading import Barrier, Event
 from types import SimpleNamespace
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 
-from companion.play import bot_pipe, client, queenbot, replay_match
+from companion.play import bot_pipe, client, ownership, queenbot, replay_match
 from companion.play.client import RACES, sc
 from companion.play.paired import PairedSteps
+
+
+def test_paired_trial_excludes_other_worker_profiles(monkeypatch, tmp_path):
+    monkeypatch.setattr(ownership, "NAME", rf"Local\SC2Companion.test-{uuid4().hex}")
+    probe = """
+import sys
+from companion.play import ownership
+ownership.NAME = sys.argv[1]
+try:
+    with ownership.claim():
+        print("available")
+except RuntimeError as error:
+    if "already starting" not in str(error):
+        raise
+    print("busy")
+"""
+
+    def other_worker():
+        return subprocess.check_output(
+            [sys.executable, "-c", probe, ownership.NAME],
+            env={**os.environ, "SC2_COMPANION_HOME": str(tmp_path / "other")},
+            text=True,
+            timeout=30,
+        ).strip()
+
+    with ownership.claim():
+        assert other_worker() == "busy"
+    assert other_worker() == "available"
 
 
 def observation(player, loop):

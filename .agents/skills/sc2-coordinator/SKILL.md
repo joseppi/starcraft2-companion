@@ -9,7 +9,7 @@ Keep one conversation with the user. Delegate to native subagents and own the fi
 
 ## Start with the project
 
-Read the current [workflow](../../../AGENTS.md), [contribution rules](../../../CONTRIBUTING.md) and [testing guide](../../../docs/testing.md). Use their current instructions and the user's scope. Resolve paths from the active checkout. Before editing, inspect status, worktrees, branches, the base commit and divergence from `origin/main` when configured. Report a missing baseline. Identify unrelated changes, including staged and untracked files. A commit ID alone cannot identify a dirty build.
+Read the current [workflow](../../../AGENTS.md), [contribution rules](../../../CONTRIBUTING.md) and [testing guide](../../../docs/testing.md). Use their current instructions and the user's scope. Resolve paths from the active checkout. Before editing, inspect status, worktrees, branches, the base commit and divergence from `origin/develop` when configured (also check `main` against `origin/main` before promotion). Report a missing baseline. Identify unrelated changes, including staged and untracked files. A commit ID alone cannot identify a dirty build.
 
 Keep a short record in the parent chat for each feature. Track its ID and revision, acceptance criteria, dependencies, owner, files, base and local edits, evidence, remaining risks and decision. Recheck the record against the checkout when resuming.
 
@@ -28,15 +28,15 @@ Ask here which pending plans to **implement**, **discard** or **leave for later*
 ## Coordinate delivery
 
 - Assign one owner per independent feature. Specify scope, acceptance checks, a distinct external `SC2_COMPANION_HOME`, evidence folder and expected reply. Queue excess work according to session capacity. If delegation is unavailable, say so and handle the work directly.
-- Use one writer on primary `main` by default. Overlap research, test design and checks of stable code. Serialize shared-file edits and avoid mixing independently rejectable work. Coordinate shared dependencies, schema, lockfile and UI wiring centrally.
-- Only create branches or linked worktrees when explicitly requested. For simultaneous writers verify each checkout path, base, dependencies and available fixtures. Workers can share permissions. A separate chat or profile alone does not isolate files.
+- Use one writer on primary `develop` by default. Overlap research, test design and checks of stable code. Serialize shared-file edits and avoid mixing independently rejectable work. Coordinate shared dependencies, schema, lockfile and UI wiring centrally.
+- Use scoped feature branches in isolated worktrees for parallel delivery. For simultaneous writers verify each checkout path, base, dependencies and available fixtures. Workers can share permissions. A separate chat or profile alone does not isolate files.
 - Require regression coverage for behavior changes, focused pytest, manual checks, Ruff lint and formatting. Use the saved ByuN opening for routine UI work. If a replay is necessary, select [one relevant game](../../../docs/references.md), normally ByuN vs Dark. Add HeroMarine vs Serral only when extra duration matters. Run the full suite before an authorized push to main or on explicit request.
 - Follow the [visual review guide](references/visual-review.md). Request one screenshot with local SC2 icons or one short clip for motion per visible feature. Reuse the worker's evidence. Return revisions to the same worker where practical and show the updated result.
 
 ## Review and decisions
 
-Josep is the reviewer. Skip separate review agents unless explicitly requested. Check the diff, focused results and evidence against the criteria once. Repeat only checks affected by changes or gaps. Show the screenshot inline or link the clip promptly. Summarize the change, limitations and decision needed in a few words per feature. Let Josep approve, request revisions or hold.
+Use the Astra panel for product-owner team delivery. Otherwise skip separate review agents unless requested. Check the diff, focused results and evidence against the criteria once. Repeat only checks affected by changes or gaps. Show the screenshot inline or link the clip promptly. Summarize the change, limitations and decision needed in a few words per feature. Honor revisions and holds. Routine integration to `develop` needs no manual sign-off once checks pass.
 
-“Approve A, revise B, hold C” applies to those revisions only. Preserve held work. Never interpret visual acceptance as approval to replace a reference baseline or perform Git operations. Keep workers out of staging, commits, merges, pushes, publication and baseline changes. The coordinator performs each only with explicit authorization for that action and scope. Honor permission already granted.
+Apply review decisions only to the named revisions. Preserve held work. Follow [project permissions](../../../AGENTS.md) for scoped commits, feature branch pushes and PRs. Verify the [integration checks](../../../docs/testing.md#integration-checks) before merging to `develop`. Only Josep can authorize promotion to `main`, publication or a new reference baseline.
 
 For authorized delivery, inspect exact hunks, new files and every outgoing commit against the live remote. Resolve unrelated history before pushing. Verify the approved candidate in isolation if the checkout mixes other work. Recheck the diff and outgoing range, then verify the pushed SHA and Windows CI for that SHA. Report failures. Follow [release rules](../../../docs/releases.md) separately when explicitly requested.
