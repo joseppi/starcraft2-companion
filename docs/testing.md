@@ -6,7 +6,9 @@ For routine UI review, show Josep one screenshot or short clip with local SC2 ic
 
 Use the [first-session playtest](playtest.md) to observe a new player and record where the Getting Started checklist needs work.
 
-[Windows CI](../.github/workflows/windows.yml) runs Ruff, pytest, Blizzard map depot verification (`tools.check_map_depot`), packaged app smoke (`./package.ps1 -ZipOnly`), and relocatable BotWorker smoke (`tools.bot_worker --zip-only`) for pull requests targeting `develop` and every push to `main`. Direct pushes to `develop` skip CI. A PR run cannot satisfy the release requirement for a successful push run on the exact `main` commit. The commands below cover local checks, CI-parity checks, and the standalone fresh-user E2E pre-promotion check against real SC2.
+[Windows CI](../.github/workflows/windows.yml) checks Ruff, formatting and the codebase index on Linux first. For PRs to `develop`, it compares the proposed merge with its base. Documentation-only changes stop after static checks. Test-only changes run affected Windows tests. Application changes also run map depot verification and both ZIP smoke tests in parallel with pytest. Unknown impact runs everything. The final `verify` job requires each planned job to succeed.
+
+Every push to `main` runs full coverage and smoke checks. At 02:17 UTC daily, the same workflow resolves `develop` once and tests that commit in full, even if unchanged. GitHub activates the schedule when the workflow reaches the default branch (`main`). Direct pushes to `develop` skip CI. Only a successful push run on the exact `main` commit qualifies for release.
 
 Use Windows x64, Python 3.12 and [uv](https://docs.astral.sh/uv/). Run these commands in PowerShell at the repository root. Quit any local build first.
 
@@ -37,10 +39,12 @@ Run `uv run --locked python -m tools.planner_check` for the offline reconstructi
 
 ## Integration checks
 
-Run `.\tools\check_ci.ps1` for offline bot development. It isolates the profile, checks lint, formatting and the tracked codebase index, then runs synthetic bot and paired-client tests. Include focused tests for any other changed subsystem. Use `.\tools\check_ci.ps1 -Full` before pushing the review candidate. It runs the whole pytest suite instead of the bot subset. Neither command starts a match. Regenerate a stale index with `uv run --locked python tools/codebase_index.py build` after new modules and tests are tracked.
+Run `.\tools\check_ci.ps1` during development. It isolates the profile, checks lint, formatting and the index, then runs affected tests. Add `-PlanOnly` to see the decision without running checks. The default comparison includes commits since the merge base with `origin/develop`, staged and unstaged edits, and non-ignored new files. Fetch the base first or use `-Base HEAD` for working changes alone.
 
-- Batch local iterations into one reviewed push. Windows CI cancels obsolete runs for the same PR. Keep the final Windows checks including map and packaging smoke tests. Local pytest alone cannot prove the packaged app works.
-- Merge only a scoped PR to `develop` with a current base, passing local checks, green Windows CI for the current candidate, no unresolved feedback or holds, and the required manual evidence. Check actual run results. Missing, cancelled, skipped or stale runs do not count. In team delivery require the Astra panel's unanimous low-risk verdict. Recheck after changes to either branch. Keep PRs blocked if evidence is missing.
+The selector follows reverse Python imports, including sibling test helpers. An empty diff, missing base, broken graph, shared Service fixture dependency, tooling, deleted module or unmapped code triggers the full suite. Static imports cannot capture every runtime dependency. Use `.\tools\check_ci.ps1 -Full` for indirect behavior and before pushing a review candidate. Neither mode launches SC2 or packages the app. Regenerate a stale index with `uv run --locked python tools/codebase_index.py build`. The index includes new, non-ignored sources and tests.
+
+- Batch local iterations into one reviewed push. Windows CI cancels obsolete runs for the same PR. Check the selection in the plan log. Application changes require map and packaging smoke tests. Local pytest alone cannot prove the packaged app works.
+- Merge only a scoped PR to `develop` with a current base, passing local checks, green Windows CI for the current candidate, no unresolved feedback or holds, and the required manual evidence. Check actual run results. Missing, cancelled, unexpectedly skipped or stale checks do not count. In team delivery require the Astra panel's unanimous low-risk verdict. Recheck after changes to either branch. Keep PRs blocked if evidence is missing.
 - Before promotion to `main`, require Josep's approval, full local tests and the standalone verification above. Only a passing Windows push run on that exact commit qualifies for release.
 
 ### Offline bot experiments

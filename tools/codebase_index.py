@@ -165,7 +165,16 @@ def _filter_gitignored(root: Path, paths: list[Path]) -> list[Path]:
     if not paths or not (root / ".git").exists() or not shutil.which("git"):
         return paths
     proc = subprocess.run(
-        ["git", "ls-files", "--", *SOURCE_ROOTS, TEST_ROOT],
+        [
+            "git",
+            "ls-files",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            *SOURCE_ROOTS,
+            TEST_ROOT,
+        ],
         cwd=root,
         capture_output=True,
         text=True,

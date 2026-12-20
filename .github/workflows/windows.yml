@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     branches: [develop]
+  schedule:
+    - cron: '17 2 * * *'
   workflow_call:
     inputs:
       version:
@@ -21,7 +23,7 @@ on:
         default: ''
     outputs:
       previous:
-        value: ${{ jobs.verify.outputs.previous }}
+        value: ${{ jobs.package.outputs.previous }}
 
 permissions:
   contents: read
@@ -32,7 +34,70 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  verify:
+  plan:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.impact.outputs.sha }}
+      selection: ${{ steps.impact.outputs.selection }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'schedule' && 'develop' || github.sha }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.9'
+      - run: uv sync --locked --only-dev --python 3.12
+      - run: uv run --locked --only-dev ruff check
+      - run: uv run --locked --only-dev ruff format --check
+      - run: uv run --locked --only-dev python tools/codebase_index.py check
+      - id: impact
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          args=(--full)
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && -n "$BASE" ]]; then
+            args=(--base "$BASE")
+          fi
+          selection=$(uv run --locked --only-dev python -m tools.test_impact "${args[@]}")
+          echo "$selection"
+          echo "selection=$selection" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.selection || '{}').mode != 'docs'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: '0.11.9'
+      - run: uv sync --locked --python 3.12
+      - name: Run affected tests or full coverage
+        env:
+          SELECTION: ${{ needs.plan.outputs.selection }}
+        run: |
+          $plan = $env:SELECTION | ConvertFrom-Json
+          if ($plan.mode -eq 'selected' -and $plan.targets.Count) {
+            $targets = @($plan.targets)
+            uv run --locked pytest -q -- @targets
+          } else {
+            uv run --locked pytest -q --cov=companion --cov-report=term-missing
+          }
+
+  package:
+    needs: plan
+    if: >-
+      !cancelled() && (github.event_name == 'workflow_dispatch' ||
+      (needs.plan.result == 'success' && fromJSON(needs.plan.outputs.selection || '{}').smoke))
     runs-on: windows-latest
     timeout-minutes: 45
     outputs:
@@ -42,7 +107,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          ref: ${{ needs.plan.outputs.sha || github.sha }}
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
           persist-credentials: false
       - name: Validate release request
         id: version
@@ -79,16 +145,8 @@ jobs:
         with:
           version: '0.11.9'
       - run: uv sync --locked --python 3.12
-      - run: uv run --locked ruff check
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
-      - run: uv run --locked ruff format --check
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
-      - run: uv run --locked python tools/codebase_index.py check
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
-      - run: uv run --locked pytest -q --cov=companion --cov-report=term-missing
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
       - run: uv run --locked python -m tools.check_map_depot
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
+        if: github.event_name != 'workflow_dispatch'
       - name: Build, inspect and smoke-test extracted app and bot worker ZIPs
         run: |
           if ($env:RELEASE_VERSION) {
@@ -112,3 +170,32 @@ jobs:
             dist/SC2Companion-Windows-x64.zip.sha256
             dist/SC2Companion-BotWorker-Windows-x64.zip
             dist/SC2Companion-BotWorker-Windows-x64.zip.sha256
+
+  verify:
+    needs: [plan, tests, package]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every planned check
+        env:
+          PLAN: ${{ needs.plan.result }}
+          SELECTION: ${{ needs.plan.outputs.selection }}
+          TESTS: ${{ needs.tests.result }}
+          PACKAGE: ${{ needs.package.result }}
+        shell: python
+        run: |
+          import json, os, sys
+          event = os.environ["GITHUB_EVENT_NAME"]
+          expected = {"PLAN": "success", "TESTS": "success", "PACKAGE": "success"}
+          if event == "workflow_dispatch":
+              expected.update(PLAN="skipped", TESTS="skipped")
+          elif event == "pull_request":
+              selection = json.loads(os.environ["SELECTION"])
+              if selection["mode"] == "docs":
+                  expected.update(TESTS="skipped", PACKAGE="skipped")
+              elif selection["mode"] == "selected" and not selection["smoke"]:
+                  expected.update(PACKAGE="skipped")
+          for job, result in expected.items():
+              if os.environ[job] != result:
+                  sys.exit(f"{job} was {os.environ[job]}, expected {result}")

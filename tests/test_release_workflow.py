@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from textwrap import dedent
 
 import pytest
@@ -19,33 +20,70 @@ WINDOWS = (WORKFLOWS / "windows.yml").read_text(encoding="utf-8")
 COMMIT = "e8" * 20
 
 
-def test_main_push_and_develop_pr_run_all_windows_checks():
+def test_windows_plans_prs_and_pins_full_nightly_and_main_runs():
     assert "  push:\n    branches: [main]" in WINDOWS
     assert "  pull_request:\n    branches: [develop]" in WINDOWS
     assert "pull_request_target:" not in WINDOWS
     assert "group: windows-${{ github.event.pull_request.number || github.run_id }}" in WINDOWS
     assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in WINDOWS
-    steps = WINDOWS.split("\n      - ")[1:]
-    for setup in ("uses: astral-sh/setup-uv@", "run: uv sync --locked"):
-        step = next(s for s in steps if s.startswith(setup))
-        assert "\n        if:" not in step
+    assert "cron: '17 2 * * *'" in WINDOWS
+    plan, jobs = WINDOWS.split("\n  tests:\n")
+    tests, jobs = jobs.split("\n  package:\n")
+    package, gate = jobs.split("\n  verify:\n")
+    assert "github.event_name == 'schedule' && 'develop' || github.sha" in plan
+    assert "github.event.pull_request.base.sha" in plan
+    assert "args=(--full)" in plan and '== pull_request && -n "$BASE"' in plan
     for command in (
         "ruff check",
         "ruff format --check",
-        "python tools/codebase_index.py check",
-        "pytest -q",
-        "python -m tools.check_map_depot",
+        "codebase_index.py check",
+        "tools.test_impact",
     ):
-        step = next(s for s in steps if s.startswith(f"run: uv run --locked {command}"))
-        assert step.splitlines()[1].strip() == (
-            "if: github.event_name == 'push' || github.event_name == 'pull_request'"
-        )
+        assert command in plan
+    for job in (tests, package):
+        assert "needs: plan" in job and "ref: ${{ needs.plan.outputs.sha" in job
+        assert "uv sync --locked --python 3.12" in job
+    assert ".mode != 'docs'" in tests and "pytest -q --cov=companion" in tests
+    assert "pytest -q -- @targets" in tests
+    assert ".smoke" in package and "tools.check_map_depot" in package
+    assert "needs: [plan, tests, package]" in gate and "if: always()" in gate
+    assert "github.event_name == 'workflow_dispatch' ||" in package
+    steps = package.split("\n      - ")[1:]
     for action in ("Validate release request", "Pass verified files to the release job"):
         step = next(s for s in steps if s.startswith(f"name: {action}"))
         assert "if: github.event_name == 'workflow_dispatch'" in step
     pkg_step = next(s for s in steps if "./package.ps1" in s and "tools.bot_worker" in s)
     assert "\n        if:" not in pkg_step
     assert "pull-requests:" not in WINDOWS + RELEASE
+
+
+@pytest.mark.parametrize(
+    "event,mode,smoke,plan,tests,package,ok",
+    [
+        ("pull_request", "docs", False, "success", "skipped", "skipped", True),
+        ("pull_request", "selected", False, "success", "success", "skipped", True),
+        ("pull_request", "selected", True, "success", "success", "skipped", False),
+        ("pull_request", "selected", True, "success", "failure", "success", False),
+        ("pull_request", "full", True, "failure", "skipped", "skipped", False),
+        ("schedule", "docs", False, "success", "skipped", "skipped", False),
+        ("schedule", "full", True, "success", "success", "success", True),
+        ("push", "full", True, "success", "success", "cancelled", False),
+        ("workflow_dispatch", "", False, "skipped", "skipped", "success", True),
+        ("workflow_dispatch", "", False, "skipped", "skipped", "failure", False),
+    ],
+)
+def test_required_gate(event, mode, smoke, plan, tests, package, ok):
+    script = dedent(WINDOWS.split("shell: python\n        run: |\n")[1])
+    env = os.environ.copy()
+    env.update(
+        GITHUB_EVENT_NAME=event,
+        PLAN=plan,
+        TESTS=tests,
+        PACKAGE=package,
+        SELECTION=json.dumps({"mode": mode, "smoke": smoke}),
+    )
+    result = subprocess.run([sys.executable, "-c", script], env=env, check=False)
+    assert (result.returncode == 0) == ok
 
 
 def test_only_successful_manual_main_builds_can_publish():
