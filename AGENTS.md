@@ -1,6 +1,6 @@
 # SC2 Companion workflow
 
-- Make day-to-day changes directly on `develop` in the primary checkout. Merge `develop` into `main` only when ready to run Windows CI or cut a release. Create a feature branch or linked worktree only if the user explicitly requests one.
+- Make day-to-day changes on `develop` in the primary checkout, or use linked worktrees branched from `develop` when running agents in parallel. Integrate completed worktree changes back into `develop` (with explicit user authorization to merge), and merge `develop` into `main` only when ready to run Windows CI or cut a release.
 - Before editing, inspect `git status --short --branch`, `git worktree list` and existing branches. Check `develop` against `origin/develop` when configured (and `main` against `origin/main` before promoting). If `main` has no commit, report the missing baseline.
 - Read [CONTEXT.md](CONTEXT.md) for canonical domain terms and [docs/codebase-map.md](docs/codebase-map.md) for subsystem checkpoints; use `uv run --locked python tools/codebase_index.py` (`find`, `outline`, `deps`, `build`, `check`) before scanning large files.
 - Keep each change focused. Preserve unrelated work and review the diff before sharing. Never switch another task's checkout, discard its changes or force-push. Remove only clean, merged worktrees after confirming integration.
