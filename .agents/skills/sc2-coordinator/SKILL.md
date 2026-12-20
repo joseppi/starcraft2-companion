@@ -35,7 +35,7 @@ Ask here which pending plans to **implement**, **discard** or **leave for later*
 
 ## Review and decisions
 
-Use the Astra panel for product-owner team delivery. Otherwise skip separate review agents unless requested. Check the diff, focused results and evidence against the criteria once. Repeat only checks affected by changes or gaps. Show the screenshot inline or link the clip promptly. Summarize the change, limitations and decision needed in a few words per feature. Honor revisions and holds. Routine integration to `develop` needs no manual sign-off once checks pass.
+For product-owner team delivery follow the [risk-based review rules](../../../docs/testing.md#product-owner-review). Otherwise skip separate review agents unless requested. Check the diff, focused results and evidence against the criteria once. Repeat only checks affected by changes or gaps. Show the screenshot inline or link the clip promptly. Summarize the change, limitations and decision needed in a few words per feature. Honor revisions and holds. Routine integration to `develop` needs no manual sign-off once checks pass.
 
 Apply review decisions only to the named revisions. Preserve held work. Follow [project permissions](../../../AGENTS.md) for scoped commits, feature branch pushes and PRs. Verify the [integration checks](../../../docs/testing.md#integration-checks) before merging to `develop`. Only Josep can authorize promotion to `main`, publication or a new reference baseline.
 

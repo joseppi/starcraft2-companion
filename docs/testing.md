@@ -46,8 +46,20 @@ Run `.\tools\check_ci.ps1` during development. It isolates the profile, checks l
 The selector follows reverse Python imports, including sibling test helpers. An empty diff, missing base, broken graph, shared Service fixture dependency, tooling, deleted module or unmapped code triggers the full suite. Static imports cannot capture every runtime dependency. Use `.\tools\check_ci.ps1 -Full` for indirect behavior and before pushing a review candidate. Neither mode launches SC2 or packages the app. Regenerate a stale index with `uv run --locked python tools/codebase_index.py build`. The index includes new, non-ignored sources and tests.
 
 - Batch local iterations into one reviewed push. Windows CI cancels obsolete runs for the same PR. Check the selection in the plan log. Application changes require map and packaging smoke tests. Local pytest alone cannot prove the packaged app works.
-- Merge only a scoped PR to `develop` with a current base, passing local checks, green Windows CI for the current candidate, no unresolved feedback or holds, and the required manual evidence. Check actual run results. Missing, cancelled, unexpectedly skipped or stale checks do not count. In team delivery require the Astra panel's unanimous low-risk verdict. Recheck after changes to either branch. Keep PRs blocked if evidence is missing.
+- Merge only a scoped PR to `develop` with a current base, passing local checks, green Windows CI for the current candidate, no unresolved feedback or holds, and the required manual evidence. Check actual run results. Missing, cancelled, unexpectedly skipped or stale checks do not count. For team delivery apply [product-owner review](#product-owner-review). Recheck after changes to either branch. Keep PRs blocked if evidence is missing.
 - Before promotion to `main`, require Josep's approval, full local tests and the standalone verification above. Only a passing Windows push run on that exact commit qualifies for release.
+
+### Product-owner review
+
+For team delivery the director inspects the exact diff, new files and proof against the agreed outcome. Record the highest applicable risk and why. Escalate uncertainty. Additional independent Astra 6.3 High reviews depend on what could go wrong.
+
+- **Low** — No extra reviewer for isolated, easily reversible changes such as typo fixes with clear proof.
+- **Moderate** — One non-author checks the most likely regression for behavior changes such as replay parsing or timing.
+- **High** — Two independent non-authors examine correctness and recovery separately for saved-data migrations, broad architecture changes or hard-to-reverse effects. For migrations demonstrate upgrade, preservation and recovery on disposable copies.
+
+Require every assigned reviewer to find residual shipping risk low before automatic merge. Missing or stale verdicts block it. Reassess risk and renew required reviews against the current base and candidate after changes. All existing integration checks still apply.
+
+When success depends on taste, playability or learning, give Josep a runnable scenario and a specific question. Keep the outcome in Review until human feedback confirms it. Technical checks can establish a narrower milestone separately.
 
 ### Offline bot experiments
 

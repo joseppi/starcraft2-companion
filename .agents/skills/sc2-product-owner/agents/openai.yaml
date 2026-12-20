@@ -1,4 +1,4 @@
 interface:
   display_name: "SC2 Product Owner"
-  short_description: "Coordinate Astra swarms, feedback loops and PR reviews"
+  short_description: "Shape player goals, run playtests and coordinate delivery"
   default_prompt: "Use $sc2-product-owner to open the SC2 Companion board and report active work, blockers and decisions."
