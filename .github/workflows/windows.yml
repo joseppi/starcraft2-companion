@@ -39,22 +39,49 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      sha: ${{ steps.impact.outputs.sha }}
+      sha: ${{ steps.source.outputs.commit }}
+      unchanged: ${{ steps.nightly.outputs.unchanged }}
       selection: ${{ steps.impact.outputs.selection }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: source
         with:
           ref: ${{ github.event_name == 'schedule' && 'develop' || github.sha }}
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
+      # Scheduled runs' head_sha identifies main. The successful gate records develop.
+      - id: nightly
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEVELOP_SHA: ${{ steps.source.outputs.commit }}
+        shell: bash
+        run: |
+          api="repos/$GITHUB_REPOSITORY/actions"
+          runs="$api/workflows/windows.yml/runs?event=schedule&status=success&per_page=1"
+          if previous=$(gh api "$runs" --jq '.workflow_runs[0].id // empty') &&
+             [[ -n "$previous" && -n "$DEVELOP_SHA" ]] &&
+             gates=$(gh api "$api/runs/$previous/jobs" --jq '.jobs[] | select(.conclusion == "success") | .name') &&
+             grep -Fxq "verify develop $DEVELOP_SHA" <<< "$gates"; then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+            echo "Already verified develop $DEVELOP_SHA"
+          else
+            echo "No matching successful nightly found. Running full regression."
+          fi
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.nightly.outputs.unchanged != 'true'
         with:
           version: '0.11.9'
       - run: uv sync --locked --only-dev --python 3.12
+        if: steps.nightly.outputs.unchanged != 'true'
       - run: uv run --locked --only-dev ruff check
+        if: steps.nightly.outputs.unchanged != 'true'
       - run: uv run --locked --only-dev ruff format --check
+        if: steps.nightly.outputs.unchanged != 'true'
       - run: uv run --locked --only-dev python tools/codebase_index.py check
+        if: steps.nightly.outputs.unchanged != 'true'
       - id: impact
+        if: steps.nightly.outputs.unchanged != 'true'
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
         run: |
@@ -65,11 +92,10 @@ jobs:
           selection=$(uv run --locked --only-dev python -m tools.test_impact "${args[@]}")
           echo "$selection"
           echo "selection=$selection" >> "$GITHUB_OUTPUT"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   tests:
     needs: plan
-    if: fromJSON(needs.plan.outputs.selection || '{}').mode != 'docs'
+    if: needs.plan.outputs.unchanged != 'true' && fromJSON(needs.plan.outputs.selection || '{}').mode != 'docs'
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -97,7 +123,8 @@ jobs:
     needs: plan
     if: >-
       !cancelled() && (github.event_name == 'workflow_dispatch' ||
-      (needs.plan.result == 'success' && fromJSON(needs.plan.outputs.selection || '{}').smoke))
+      (needs.plan.result == 'success' && needs.plan.outputs.unchanged != 'true' &&
+      fromJSON(needs.plan.outputs.selection || '{}').smoke))
     runs-on: windows-latest
     timeout-minutes: 45
     outputs:
@@ -172,6 +199,7 @@ jobs:
             dist/SC2Companion-BotWorker-Windows-x64.zip.sha256
 
   verify:
+    name: ${{ github.event_name == 'schedule' && format('verify develop {0}', needs.plan.outputs.sha) || 'verify' }}
     needs: [plan, tests, package]
     if: always()
     runs-on: ubuntu-latest
@@ -180,6 +208,7 @@ jobs:
       - name: Require every planned check
         env:
           PLAN: ${{ needs.plan.result }}
+          UNCHANGED: ${{ needs.plan.outputs.unchanged }}
           SELECTION: ${{ needs.plan.outputs.selection }}
           TESTS: ${{ needs.tests.result }}
           PACKAGE: ${{ needs.package.result }}
@@ -190,6 +219,8 @@ jobs:
           expected = {"PLAN": "success", "TESTS": "success", "PACKAGE": "success"}
           if event == "workflow_dispatch":
               expected.update(PLAN="skipped", TESTS="skipped")
+          elif event == "schedule" and os.environ.get("UNCHANGED") == "true":
+              expected.update(TESTS="skipped", PACKAGE="skipped")
           elif event == "pull_request":
               selection = json.loads(os.environ["SELECTION"])
               if selection["mode"] == "docs":

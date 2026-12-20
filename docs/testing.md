@@ -8,7 +8,9 @@ Use the [first-session playtest](playtest.md) to observe a new player and record
 
 [Windows CI](../.github/workflows/windows.yml) checks Ruff, formatting and the codebase index on Linux first. For PRs to `develop`, it compares the proposed merge with its base. Documentation-only changes stop after static checks. Test-only changes run affected Windows tests. Application changes also run map depot verification and both ZIP smoke tests in parallel with pytest. Unknown impact runs everything. The final `verify` job requires each planned job to succeed.
 
-Every push to `main` runs full coverage and smoke checks. At 02:17 UTC daily, the same workflow resolves `develop` once and tests that commit in full, even if unchanged. GitHub activates the schedule when the workflow reaches the default branch (`main`). Direct pushes to `develop` skip CI. Only a successful push run on the exact `main` commit qualifies for release.
+Every push to `main` runs full coverage and smoke checks. Direct pushes to `develop` skip CI. Only a successful push run on the exact `main` commit qualifies for release.
+
+At 02:17 UTC daily, Linux checks the current `develop` commit against the verification job of the last successful scheduled run. A match skips setup, static checks and both Windows jobs. The gate carries the verified commit forward. A new commit, missing history or API error triggers full regression. Failed regressions retry the next night. The schedule activates when the workflow reaches the default branch (`main`).
 
 Use Windows x64, Python 3.12 and [uv](https://docs.astral.sh/uv/). Run these commands in PowerShell at the repository root. Quit any local build first.
 

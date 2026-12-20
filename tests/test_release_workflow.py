@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from textwrap import dedent
 
 import pytest
@@ -31,6 +32,10 @@ def test_windows_plans_prs_and_pins_full_nightly_and_main_runs():
     tests, jobs = jobs.split("\n  package:\n")
     package, gate = jobs.split("\n  verify:\n")
     assert "github.event_name == 'schedule' && 'develop' || github.sha" in plan
+    assert "sha: ${{ steps.source.outputs.commit }}" in plan
+    assert "format('verify develop {0}', needs.plan.outputs.sha)" in gate
+    assert "needs.plan.outputs.unchanged != 'true'" in tests
+    assert "needs.plan.outputs.unchanged != 'true'" in package
     assert "github.event.pull_request.base.sha" in plan
     assert "args=(--full)" in plan and '== pull_request && -n "$BASE"' in plan
     for command in (
@@ -58,6 +63,52 @@ def test_windows_plans_prs_and_pins_full_nightly_and_main_runs():
 
 
 @pytest.mark.parametrize(
+    "previous,verified,skip",
+    [
+        ("123", COMMIT, True),
+        ("123", "ab" * 20, False),
+        ("", COMMIT, False),
+        ("error", COMMIT, False),
+        ("123", "error", False),
+    ],
+)
+def test_nightly_requires_matching_successful_develop_commit(tmp_path, previous, verified, skip):
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        git = shutil.which("git")
+        bash = shutil.which("bash.exe", path=str(Path(git).parents[1] / "bin")) if git else None
+    if not bash:
+        pytest.skip("Bash unavailable")
+    script = dedent(WINDOWS.split("shell: bash\n        run: |\n")[1].split("\n      - uses:")[0])
+    stub = r"""
+    gh() {
+      case "$2" in
+        */windows.yml/runs?event=schedule\&status=success\&per_page=1)
+          [[ "$PREVIOUS" != error ]] || return 1
+          echo "$PREVIOUS" ;;
+        */runs/123/jobs)
+          [[ "$VERIFIED" != error ]] || return 1
+          echo "verify develop $VERIFIED" ;;
+        *) return 1 ;;
+      esac
+    }
+    """
+    env = os.environ.copy()
+    env.update(
+        PREVIOUS=previous,
+        VERIFIED=verified,
+        DEVELOP_SHA=COMMIT,
+        GITHUB_OUTPUT="out",
+        GITHUB_REPOSITORY=REPOSITORY,
+    )
+    subprocess.run(
+        [bash, "-eo", "pipefail", "-c", stub + script], cwd=tmp_path, env=env, check=True
+    )
+    out = tmp_path / "out"
+    assert (out.exists() and out.read_text().strip() == "unchanged=true") == skip
+
+
+@pytest.mark.parametrize(
     "event,mode,smoke,plan,tests,package,ok",
     [
         ("pull_request", "docs", False, "success", "skipped", "skipped", True),
@@ -67,6 +118,9 @@ def test_windows_plans_prs_and_pins_full_nightly_and_main_runs():
         ("pull_request", "full", True, "failure", "skipped", "skipped", False),
         ("schedule", "docs", False, "success", "skipped", "skipped", False),
         ("schedule", "full", True, "success", "success", "success", True),
+        ("schedule", "unchanged", False, "success", "skipped", "skipped", True),
+        ("schedule", "unchanged", False, "failure", "skipped", "skipped", False),
+        ("push", "unchanged", False, "success", "skipped", "skipped", False),
         ("push", "full", True, "success", "success", "cancelled", False),
         ("workflow_dispatch", "", False, "skipped", "skipped", "success", True),
         ("workflow_dispatch", "", False, "skipped", "skipped", "failure", False),
@@ -78,6 +132,7 @@ def test_required_gate(event, mode, smoke, plan, tests, package, ok):
     env.update(
         GITHUB_EVENT_NAME=event,
         PLAN=plan,
+        UNCHANGED="true" if mode == "unchanged" else "",
         TESTS=tests,
         PACKAGE=package,
         SELECTION=json.dumps({"mode": mode, "smoke": smoke}),
