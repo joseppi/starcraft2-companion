@@ -125,25 +125,25 @@ def test_single_click_opens_directly_and_multiple_casts_offer_one_menu(app, monk
         app.processEvents()
         pos = click_location(cards, 1, "YouTube")
         QTest.mouseMove(cards.viewport(), pos)
-        assert cards.viewport().cursor().shape() == Qt.PointingHandCursor
-        QTest.mousePress(cards.viewport(), Qt.LeftButton, pos=pos)
-        QTest.mouseRelease(cards.viewport(), Qt.LeftButton, pos=pos + QPoint(40, 0))
+        assert cards.viewport().cursor().shape() == Qt.CursorShape.PointingHandCursor
+        QTest.mousePress(cards.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        QTest.mouseRelease(cards.viewport(), Qt.MouseButton.LeftButton, pos=pos + QPoint(40, 0))
         assert not opened
-        QTest.mouseClick(cards.viewport(), Qt.LeftButton, pos=pos)
+        QTest.mouseClick(cards.viewport(), Qt.MouseButton.LeftButton, pos=pos)
         assert opened == ["https://www.youtube.com/watch?v=57PogIt1GMQ&t=1696s"]
         assert not app.activePopupWidget() and cards.currentRow() == 0
         pos = click_location(cards, 2, "YouTube")
-        QTest.mouseClick(cards.viewport(), Qt.LeftButton, pos=pos)
+        QTest.mouseClick(cards.viewport(), Qt.MouseButton.LeftButton, pos=pos)
         menu = app.activePopupWidget()
         assert isinstance(menu, QMenu)
         assert len(opened) == 1
         cast, stream = menu.actions()
         assert "EWC Extra" in cast.text() and "23:50" in cast.text()
         assert "Stream A" in stream.text() and "5:38:15" in stream.text()
-        QTest.mouseClick(menu, Qt.LeftButton, pos=menu.actionGeometry(stream).center())
+        QTest.mouseClick(menu, Qt.MouseButton.LeftButton, pos=menu.actionGeometry(stream).center())
         assert len(opened) == 2 and opened[1].endswith("8VfAcNgAXY4&t=20295s")
         assert cards.currentRow() == 0
-        QTest.mouseClick(cards.viewport(), Qt.LeftButton, pos=QPoint(18, pos.y()))
+        QTest.mouseClick(cards.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(18, pos.y()))
         assert cards.currentRow() == 2 and len(opened) == 2
     finally:
         cards.close()
@@ -178,7 +178,7 @@ def test_compact_card_reserves_army_space_with_four_platforms(app, monkeypatch, 
             map_card=MapCard("10000 Feet", ""),
         )
         assert "10000 Feet" not in item.data(OpeningCard.details)[0]
-        assert "10000 Feet" in item.data(Qt.AccessibleTextRole)
+        assert "10000 Feet" in item.data(Qt.ItemDataRole.AccessibleTextRole)
     try:
         cards.show()
         app.processEvents()

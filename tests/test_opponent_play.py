@@ -172,7 +172,7 @@ def test_slots_support_only_matching_internal_drag_source(page, service, app):
     drop(page.enemy, page.enemies.list, "unlisted").ignore.assert_called_once()
     event = drop(page.enemy, page.enemies.list, keys[0])
     event.accept.assert_called_once()
-    event.setDropAction.assert_called_once_with(Qt.CopyAction)
+    event.setDropAction.assert_called_once_with(Qt.DropAction.CopyAction)
     assert (
         page.ready and page.ticket.race == "Terran" and page.map_mode.currentText() == "Edition 1"
     )
@@ -254,9 +254,9 @@ def test_search_prioritizes_the_player_whose_opening_will_be_played(page):
     page.bind_lists()
     page.enemies.search.setText("example")
     assert page.enemies.list.rows.rowCount() == 2
-    assert page.enemies.list.rows.index(0).data(Qt.UserRole) == b.key
+    assert page.enemies.list.rows.index(0).data(Qt.ItemDataRole.UserRole) == b.key
     page.enemies.search.setText("edition")
-    assert page.enemies.list.rows.index(0).data(Qt.UserRole) == a.key
+    assert page.enemies.list.rows.index(0).data(Qt.ItemDataRole.UserRole) == a.key
 
 
 def test_warning_names_the_landing_and_lists_later_production_separately(page):
@@ -295,10 +295,10 @@ def test_prior_evidence_and_step_outliers_are_visible_without_disabling_launch(p
     page.enemies.search.setText("needs retest")
     assert page.enemies.list.rows.rowCount() == 1
     item = page.enemies.list.rows.index(0)
-    assert "108.8s late" in item.data(Qt.ToolTipRole) and "Experimental" in item.data(
-        Qt.ToolTipRole
+    assert "108.8s late" in item.data(Qt.ItemDataRole.ToolTipRole) and "Experimental" in item.data(
+        Qt.ItemDataRole.ToolTipRole
     )
-    assert "Needs retest" in item.data(Qt.ToolTipRole)
+    assert "Needs retest" in item.data(Qt.ItemDataRole.ToolTipRole)
     page.enemies.list.clicked.emit(item)
     assert page.panel.verification.text() == "Experimental"
     assert "Needs retest" in page.enemy.summary.text()
@@ -322,7 +322,7 @@ def test_copy_drag_round_trip_keeps_cards_and_game_plan(page, service, app, monk
         def exec(self, action):
             source = self.source()
             slot = page.enemy if source is page.enemies.list else page.you
-            assert action == Qt.CopyAction and not self.pixmap().isNull()
+            assert action == Qt.DropAction.CopyAction and not self.pixmap().isNull()
 
             class Enter(QDragEnterEvent):
                 def source(self):
@@ -333,13 +333,18 @@ def test_copy_drag_round_trip_keeps_cards_and_game_plan(page, service, app, monk
                     return source
 
             point = slot.rect().center()
-            args = action, self.mimeData(), Qt.LeftButton, Qt.NoModifier
+            args = (
+                action,
+                self.mimeData(),
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
             enter = Enter(point, *args)
             slot.dragEnterEvent(enter)
-            assert enter.isAccepted() and enter.dropAction() == Qt.CopyAction
+            assert enter.isAccepted() and enter.dropAction() == Qt.DropAction.CopyAction
             drop = Drop(QPointF(point), *args)
             slot.dropEvent(drop)
-            assert drop.isAccepted() and drop.dropAction() == Qt.CopyAction
+            assert drop.isAccepted() and drop.dropAction() == Qt.DropAction.CopyAction
             copied.append(bytes(self.mimeData().data(source.mime)).decode("ascii"))
             return drop.dropAction()
 
@@ -351,9 +356,9 @@ def test_copy_drag_round_trip_keeps_cards_and_game_plan(page, service, app, monk
         count = cards.rows.rowCount()
         cards.setCurrentIndex(cards.rows.index(index))
         cards.scrollTo(cards.currentIndex())
-        key = cards.currentIndex().data(Qt.UserRole)
+        key = cards.currentIndex().data(Qt.ItemDataRole.UserRole)
         app.processEvents()
-        cards.startDrag(Qt.CopyAction)
+        cards.startDrag(Qt.DropAction.CopyAction)
         assert copied[-1] == str(key) and key in cards.entries
         assert cards.rows.rowCount() in (count, count - 1)
         assert (page.ticket.key if tray is page.enemies else page.player_key) == key
@@ -377,7 +382,7 @@ def test_live_filtering_keyboard_and_mode_switches_keep_both_choices(page):
     page.enemies.list.setCurrentIndex(page.enemies.list.rows.index(0))
     from PySide6.QtTest import QTest
 
-    QTest.keyClick(page.enemies.list, Qt.Key_Return)
+    QTest.keyClick(page.enemies.list, Qt.Key.Key_Return)
     assert page.replays.isChecked() and page.ticket.race == "Protoss"
     page.enemies.style_filter.setCurrentText("Pressure")
     assert page.enemies.list.rows.rowCount() == 0 and page.ready
@@ -514,7 +519,7 @@ def test_selecting_a_different_map_uses_new_bytes_and_never_inherits_a_pass(
     assert page.ticket.status == "Verified" and page.panel.verification.text() == "Experimental"
     assert (
         "Verified" not in page.enemy.toolTip()
-        and "Verified" not in page.enemies.list.rows.index(0).data(Qt.ToolTipRole)
+        and "Verified" not in page.enemies.list.rows.index(0).data(Qt.ItemDataRole.ToolTipRole)
     )
     modes.setCurrentText("Second")
     assert not page.ready and modes.adaptation is None

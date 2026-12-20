@@ -69,7 +69,7 @@ def test_unreadable_optional_layers_preserve_preview_and_project_landmarks_at_zo
     assert replay.image.size() == standard.image.size()
     tile = replay.image.copy()
     with QPainter(tile) as p:
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         replay.landmarks.paint(p, QRectF(tile.rect()))
     assert tile == standard.image
     with QPainter(tile) as p:

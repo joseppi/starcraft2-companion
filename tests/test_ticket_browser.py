@@ -99,9 +99,9 @@ def test_map_upgrade_ticks_identify_player_and_seek_without_snapping_the_middle(
                 QTest.mouseMove(track, pos)
                 assert text in track.toolTip()
                 assert ("Combat Shield" in track.toolTip()) == (y == 4)
-                QTest.mouseClick(track, Qt.LeftButton, pos=pos)
+                QTest.mouseClick(track, Qt.MouseButton.LeftButton, pos=pos)
                 assert track.value() == frame
-            QTest.mouseClick(track, Qt.LeftButton, pos=QPoint(x, 19))
+            QTest.mouseClick(track, Qt.MouseButton.LeftButton, pos=QPoint(x, 19))
             assert track.value() == track.frame_at(x)
     finally:
         track.close()
@@ -148,7 +148,7 @@ def test_upgrade_icons_seek_exact_completions_in_crowded_and_zoomed_lanes(
                 assert ("Upgrade ready" in tip) == (frame != 6719)
                 QTest.mouseMove(axis, rect.center())
                 assert axis.toolTip() == tip
-                QTest.mouseClick(axis, Qt.LeftButton, pos=rect.center())
+                QTest.mouseClick(axis, Qt.MouseButton.LeftButton, pos=rect.center())
                 assert axis.value() == frame and all(p.frame == frame for p in panel.live)
             assert any(
                 "Stimpack" in tip and "Ordered 3:00" in tip and "Upgrade ready 5:00" in tip
@@ -160,9 +160,9 @@ def test_upgrade_icons_seek_exact_completions_in_crowded_and_zoomed_lanes(
         # A drag starting on an icon must still scrub freely.
         start = next(r.center() for r, tip, _ in icons if "Stimpack" in tip)
         end = axis.tracks()[0].topRight()
-        QTest.mousePress(axis, Qt.LeftButton, pos=start)
+        QTest.mousePress(axis, Qt.MouseButton.LeftButton, pos=start)
         QTest.mouseMove(axis, end)
-        QTest.mouseRelease(axis, Qt.LeftButton, pos=end)
+        QTest.mouseRelease(axis, Qt.MouseButton.LeftButton, pos=end)
         assert axis.value() == axis.start + axis.span
     finally:
         panel.close()
@@ -308,7 +308,7 @@ def test_open_save_archive_reopen_and_remove_are_independent(app, service, local
         d.comparison.set_zoom(2)
         d.comparison.forward.click()
         axis = d.comparison.axis
-        QTest.keyClick(axis, Qt.Key_Left)
+        QTest.keyClick(axis, Qt.Key.Key_Left)
         pos = axis.position()
         assert pos.minutes == 2 and pos.cursor < 5200
         assert [panel.frame for panel in d.comparison.live] == [pos.cursor] * 2
@@ -360,7 +360,7 @@ def test_open_save_archive_reopen_and_remove_are_independent(app, service, local
         lib = selected(app, w, True, origin)
         assert lib.details.data.match.end == 12000
         assert len(lib.members) == 3
-        monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
+        monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
         lib.remove()
         until(app, lambda: lib.selected is None and not lib.jobs.tasks)
         assert not service.replays.contains(origin)

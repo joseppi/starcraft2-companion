@@ -164,10 +164,10 @@ class SavedPanel(QWidget):
                 self,
                 "Remove opening",
                 "Remove this saved reference from your library?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )
-            == QMessageBox.Yes
+            == QMessageBox.StandardButton.Yes
         ):
             self.browser.edit(item.id, remove=True)
 
@@ -196,10 +196,12 @@ class Browser(QObject):
         blank = box(self.empty)
         blank.addStretch()
         self.message = label("", "head", True)
-        self.message.setAlignment(Qt.AlignCenter)
+        self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         blank.addWidget(self.message)
         blank.addWidget(
-            button("Discover openings", window.show_discover, "primary"), 0, Qt.AlignCenter
+            button("Discover openings", window.show_discover, "primary"),
+            0,
+            Qt.AlignmentFlag.AlignCenter,
         )
         blank.addStretch()
         window.library.widget(1).layout().addWidget(self.empty)

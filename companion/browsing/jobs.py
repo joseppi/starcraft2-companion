@@ -17,7 +17,7 @@ class Jobs(QObject):
         )
         self.tasks = {}
         self.closed = Event()
-        self.finished.connect(self.receive, Qt.QueuedConnection)
+        self.finished.connect(self.receive, Qt.ConnectionType.QueuedConnection)
 
     def submit(self, name, operation, done, failed):
         if self.closed.is_set():

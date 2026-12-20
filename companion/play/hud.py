@@ -63,16 +63,16 @@ class Readout(QWidget):
     def __init__(self):
         super().__init__(
             None,
-            Qt.Tool
-            | Qt.FramelessWindowHint
-            | Qt.WindowStaysOnTopHint
-            | Qt.WindowTransparentForInput
-            | Qt.WindowDoesNotAcceptFocus,
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowTransparentForInput
+            | Qt.WindowType.WindowDoesNotAcceptFocus,
         )
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.parts = ()
         self.hint = ""
         self.shortcut = ""
@@ -106,15 +106,15 @@ class Readout(QWidget):
 
     def paintEvent(self, event):
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             height = 58 if self.hint else 32
             p.scale(self.width() / 408, self.height() / height)
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(6, 18, 31, 229))
             p.drawRoundedRect(0, 0, 408, height, 5, 5)
             f = QFont("Segoe UI")
             f.setPixelSize(13)
-            f.setWeight(QFont.DemiBold)
+            f.setWeight(QFont.Weight.DemiBold)
             p.setFont(f)
             for x, width, color, value in zip(
                 (0, 68, 133),
@@ -124,21 +124,27 @@ class Readout(QWidget):
                 strict=True,
             ):
                 p.setPen(QColor(color))
-                p.drawText(QRect(x, 0, width, 32), Qt.AlignCenter, value)
+                p.drawText(QRect(x, 0, width, 32), Qt.AlignmentFlag.AlignCenter, value)
             p.fillRect(198, 7, 1, 18, QColor("#344658"))
             area = QRect(205, 0, 198, 32)
             p.setPen(QColor("#c6d9e7"))
-            text = p.fontMetrics().elidedText(self.parts[3], Qt.ElideRight, area.width())
-            p.drawText(area, Qt.AlignCenter, text)
+            text = p.fontMetrics().elidedText(
+                self.parts[3], Qt.TextElideMode.ElideRight, area.width()
+            )
+            p.drawText(area, Qt.AlignmentFlag.AlignCenter, text)
             if self.hint:
                 p.fillRect(10, 31, 388, 1, QColor("#344658"))
                 width = p.fontMetrics().horizontalAdvance(self.shortcut)
                 area = QRect(11, 32, 380 - width, 25)
                 p.setPen(QColor("#93efcb"))
-                text = p.fontMetrics().elidedText(self.hint, Qt.ElideRight, area.width())
-                p.drawText(area, Qt.AlignLeft | Qt.AlignVCenter, text)
+                text = p.fontMetrics().elidedText(
+                    self.hint, Qt.TextElideMode.ElideRight, area.width()
+                )
+                p.drawText(area, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
                 p.setPen(QColor("#b7cde0"))
-                p.drawText(QRect(397 - width, 32, width, 25), Qt.AlignCenter, self.shortcut)
+                p.drawText(
+                    QRect(397 - width, 32, width, 25), Qt.AlignmentFlag.AlignCenter, self.shortcut
+                )
 
 
 class PracticeHud:

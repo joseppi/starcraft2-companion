@@ -36,7 +36,7 @@ class MapButton(QAbstractButton):
 
     def mouseMoveEvent(self, event):
         active = self.hitButton(event.position().toPoint())
-        self.setCursor(Qt.PointingHandCursor if active else Qt.ArrowCursor)
+        self.setCursor(Qt.CursorShape.PointingHandCursor if active else Qt.CursorShape.ArrowCursor)
         super().mouseMoveEvent(event)
 
 
@@ -45,16 +45,20 @@ class MapHover(MapButton):
 
     def __init__(self, parent, folder):
         super().__init__(parent)
-        self.setWindowFlags(Qt.ToolTip | Qt.WindowDoesNotAcceptFocus | Qt.FramelessWindowHint)
-        self.setFocusPolicy(Qt.NoFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TranslucentBackground)
+        self.setWindowFlags(
+            Qt.WindowType.ToolTip
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+            | Qt.WindowType.FramelessWindowHint
+        )
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAccessibleName("Map preview")
         self.folder = folder
         self.card = None
         self.busy = False
         self.last = None
-        self.loaded.connect(self.finish, Qt.QueuedConnection)
+        self.loaded.connect(self.finish, Qt.ConnectionType.QueuedConnection)
         self.delay = QTimer(self)
         self.delay.setSingleShot(True)
         self.delay.timeout.connect(self.present)
@@ -161,7 +165,7 @@ class MapHover(MapButton):
             has_routes = bool(self.result.ground or self.result.natural or self.result.third)
             footer = 68 if has_routes else 20
             edge = max(1, min(width - 28, bounds.height() - 65 - footer))
-            size = self.result.image.size().scaled(edge, edge, Qt.KeepAspectRatio)
+            size = self.result.image.size().scaled(edge, edge, Qt.AspectRatioMode.KeepAspectRatio)
             self.picture = QRect(QPoint((width - size.width()) // 2, 65), size)
             height = self.picture.bottom() + footer
         x = self.anchor.right() + 10
@@ -183,7 +187,9 @@ class MapHover(MapButton):
         data = self.result
         w = self.width()
         with QPainter(self) as p:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            p.setRenderHints(
+                QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+            )
             p.setPen(QPen(QColor("#40576e")))
             p.setBrush(QColor("#101c2a"))
             p.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 11, 11)
@@ -191,19 +197,23 @@ class MapHover(MapButton):
 
             def text(rect, value, size=12, color="#b4cbe0", *, bold=False, center=False):
                 font.setPixelSize(size)
-                font.setWeight(QFont.DemiBold if bold else QFont.Normal)
+                font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
                 p.setFont(font)
                 p.setPen(QColor(color))
-                value = p.fontMetrics().elidedText(value, Qt.ElideRight, rect.width())
+                value = p.fontMetrics().elidedText(value, Qt.TextElideMode.ElideRight, rect.width())
                 p.drawText(
-                    rect, Qt.AlignCenter if center else Qt.AlignLeft | Qt.AlignVCenter, value
+                    rect,
+                    Qt.AlignmentFlag.AlignCenter
+                    if center
+                    else Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                    value,
                 )
 
             name = self.card.title
             text(QRect(15, 11, w - 134, 24), name, 17, "#f2f7ff", bold=True)
             active = self.card.in_pool
             pill = QRect(w - 111, 12, 96, 23)
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#17443f" if active else "#29384c"))
             p.drawRoundedRect(pill, 6, 6)
             text(
@@ -242,13 +252,13 @@ class MapHover(MapButton):
                     x1 = w - 15 if col_i else mid - 12
                     ry = y + row_i * 23
                     font.setPixelSize(12)
-                    font.setWeight(QFont.DemiBold)
+                    font.setWeight(QFont.Weight.DemiBold)
                     p.setFont(font)
                     val_w = p.fontMetrics().horizontalAdvance(value)
                     p.setPen(QColor(COLORS_BY_LENGTH.get(value, "#ecf4ff")))
                     p.drawText(
                         QRect(x1 - val_w, ry, val_w, 22),
-                        Qt.AlignRight | Qt.AlignVCenter,
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                         value,
                     )
                     text(QRect(x0, ry, max(1, x1 - x0 - val_w - 8), 22), label, 12, "#b4cbe0")

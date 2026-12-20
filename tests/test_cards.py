@@ -140,7 +140,7 @@ def test_replay_card_composes_two_build_cards_and_draws(app):
     assert all(isinstance(p, BuildCard) for p in rc.players)
     assert rc.map_name == "White Rabbit LE"
 
-    image = QImage(380, 260, QImage.Format_ARGB32)
+    image = QImage(380, 260, QImage.Format.Format_ARGB32)
     image.fill(0)
     painter = QPainter(image)
     rc.draw(painter, QRect(0, 0, 380, 260), {"Terran": _dummy_art}, 1.0, CardChrome(selected=True))

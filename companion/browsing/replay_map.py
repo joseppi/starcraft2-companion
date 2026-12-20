@@ -49,7 +49,7 @@ class ReplayMap(QWidget):
         self._caps = {}
         self._econ = {}
         self.controls = c = Transport(self.stage, self.camera)
-        self.timer = QTimer(self, interval=33, timerType=Qt.PreciseTimer)
+        self.timer = QTimer(self, interval=33, timerType=Qt.TimerType.PreciseTimer)
         self.timer.timeout.connect(self.tick)
         self.idle = QTimer(self, singleShot=True, interval=2300)
         self.idle.timeout.connect(self.fade_controls)
@@ -73,8 +73,8 @@ class ReplayMap(QWidget):
         for child in (self.stage, *self.stage.findChildren(QWidget)):
             child.setMouseTracking(True)
             child.installEventFilter(self)
-        shortcut = QShortcut(QKeySequence(Qt.Key_F11), self.stage)
-        shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+        shortcut = QShortcut(QKeySequence(Qt.Key.Key_F11), self.stage)
+        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         shortcut.activated.connect(self.fullscreen)
 
     def bind(self, match, art):
@@ -249,7 +249,7 @@ class ReplayMap(QWidget):
         self.reveal()
 
     def activation(self, state):
-        if state != Qt.ApplicationActive and self.timer.isActive():
+        if state != Qt.ApplicationState.ApplicationActive and self.timer.isActive():
             self.pause()
 
     def hideEvent(self, event):
@@ -263,8 +263,8 @@ class ReplayMap(QWidget):
         if self.full:
             self.full.reject()
             return
-        self.full = QDialog(self, Qt.Dialog | Qt.FramelessWindowHint)
-        self.full.setWindowModality(Qt.WindowModal)
+        self.full = QDialog(self, Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.full.setWindowModality(Qt.WindowModality.WindowModal)
         self.full.setWindowTitle("Replay map")
         box(self.full).addWidget(self.stage)
         self.full.finished.connect(self.restore)
@@ -311,17 +311,17 @@ class ReplayMap(QWidget):
 
     def eventFilter(self, obj, event):
         kind = event.type()
-        if obj is self.stage and kind == QEvent.Resize:
+        if obj is self.stage and kind == QEvent.Type.Resize:
             c = self.controls
             c.setGeometry(0, self.stage.height() - c.height(), self.stage.width(), c.height())
             c.raise_()
             self.reveal()
         elif kind in (
-            QEvent.MouseMove,
-            QEvent.MouseButtonPress,
-            QEvent.Wheel,
-            QEvent.KeyPress,
-            QEvent.FocusIn,
+            QEvent.Type.MouseMove,
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.Wheel,
+            QEvent.Type.KeyPress,
+            QEvent.Type.FocusIn,
         ):
             self.reveal()
         return False

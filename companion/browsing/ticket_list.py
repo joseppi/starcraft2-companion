@@ -29,7 +29,7 @@ from .tickets import Filters
 def selector(items, name):
     control = combo(items)
     control.setAccessibleName(name)
-    control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+    control.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
     control.setMinimumWidth(54)
     control.setStyleSheet("padding:5px 8px;")
     return control
@@ -63,7 +63,7 @@ class TicketResults(OpeningList):
             and not QApplication.mouseButtons()
         ):
             target = self.link_at(self.viewport().mapFromGlobal(pos))
-            ticket = item.data(Qt.UserRole)
+            ticket = item.data(Qt.ItemDataRole.UserRole)
             if not target and ticket is not None and not ticket.replay:
                 if self.timeline_hover is None:
                     self.timeline_hover = OpeningTimelineHover(self)
@@ -113,12 +113,12 @@ class TicketList(QWidget):
         for control in self.matches, self.openings, self.history:
             self.tabs.addButton(control)
             control.setCheckable(True)
-            control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            control.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             control.setStyleSheet("padding:7px 3px;")
             self.heading.addWidget(control, 5 if control is self.history else 4)
         self.query = QLineEdit()
         self.query.setAccessibleName("Search players, maps, events or builds")
-        self.query.addAction(symbol("search"), QLineEdit.LeadingPosition)
+        self.query.addAction(symbol("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.query.setPlaceholderText("Players, map or opening")
         self.query.setMaxLength(400)
         self.query.setClearButtonEnabled(True)
@@ -147,16 +147,16 @@ class TicketList(QWidget):
             control.setCheckable(True)
         self.sort = selector(["Date", "Duration", "Map", "Player", "Patch", "Strategy"], "Sort by")
         self.sort.setFixedWidth(105)
-        self.sort.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.sort.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.reverse = button("↓", self.direction, tip="Reverse sort direction")
         self.count = OpeningTitle("")
         self.count.setStyleSheet("font-weight:600;")
         self.list = TicketResults(view, view.service.folder if view.host.native else None)
         self.list.setAccessibleName("Results")
         self.list.setItemDelegate(TicketDelegate(view))
-        self.list.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.list.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.list.setUniformItemSizes(False)
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setMouseTracking(True)
         self.list.setMinimumHeight(60)
         self.list.setStyleSheet("QListWidget::item {border:0; padding:0; margin:0;}")
@@ -166,7 +166,7 @@ class TicketList(QWidget):
         self.prev = button("‹", lambda: self.turn(-1), tip="Previous page")
         self.next = button("›", lambda: self.turn(1), tip="Next page")
         self.range = label("", "hint")
-        self.range.setAlignment(Qt.AlignCenter)
+        self.range.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pager.addWidget(self.prev)
         pager.addWidget(self.range, 1)
         pager.addWidget(self.next)
@@ -182,12 +182,12 @@ class TicketList(QWidget):
         self.note.hide()
         self.plan, layout = card(11, 5)
         self.plan_group = OpeningTitle("hint")
-        self.plan_group.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.plan_group.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(row(label("Game Plan", "head"), self.plan_group))
         self.current = OpeningTitle("hint")
         layout.addWidget(self.current)
         self.use = button("", view.use_for_matchup, "primary")
-        self.use.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.use.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.use)
         self.plan.hide()
         self.timer = QTimer(self, singleShot=True, interval=125)
@@ -352,15 +352,15 @@ class TicketList(QWidget):
 
     def pick(self, current, previous):
         if current:
-            item = current.data(Qt.UserRole)
+            item = current.data(Qt.ItemDataRole.UserRole)
             self.state.selected = item.key
             self.view.select(item)
 
     @staticmethod
     def fill(row, item):
         description = item.description
-        row.setData(Qt.UserRole, item)
-        row.setData(Qt.AccessibleTextRole, description)
+        row.setData(Qt.ItemDataRole.UserRole, item)
+        row.setData(Qt.ItemDataRole.AccessibleTextRole, description)
         row.setData(OpeningCard.links, item.links)
         c = item.card
         row.setData(
@@ -394,7 +394,7 @@ class TicketList(QWidget):
         with QSignalBlocker(self.list):
             for i in range(self.list.count()):
                 row = self.list.item(i)
-                key = row.data(Qt.UserRole).key
+                key = row.data(Qt.ItemDataRole.UserRole).key
                 if item := changed.get(key):
                     self.fill(row, item)
 
@@ -427,7 +427,7 @@ class TicketList(QWidget):
                 self.list.verticalScrollBar().setValue(f.scroll)
                 if focus:
                     self.list.scrollToItem(selected)
-                chosen = selected.data(Qt.UserRole)
+                chosen = selected.data(Qt.ItemDataRole.UserRole)
                 f.selected = chosen.key
                 return chosen
         return None

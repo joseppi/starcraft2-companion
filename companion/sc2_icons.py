@@ -256,7 +256,7 @@ def dxt5(pixels):
             rgba[offset : offset + 4] = bytes((*palette[colors & 3], alpha[bits & 7]))
             colors >>= 2
             bits >>= 3
-    return QImage(rgba, 76, 76, QImage.Format_RGBA8888).copy()
+    return QImage(rgba, 76, 76, QImage.Format.Format_RGBA8888).copy()
 
 
 def decode(data):
@@ -275,7 +275,7 @@ def decode(data):
     height, width = struct.unpack_from("<II", dds, 12)
     if height != width or width not in (76, 256) or len(dds) < 128 + width * height * 4:
         return QImage()
-    return QImage(dds[128:], width, height, QImage.Format_ARGB32).copy()
+    return QImage(dds[128:], width, height, QImage.Format.Format_ARGB32).copy()
 
 
 def fetch(client, archive, offset, length, digest):
@@ -317,10 +317,10 @@ def download(folder, progress, cancelled, refresh=False):
                 data = verified
             # PNG readers normally use ARGB32, while the DXT decoder returns RGBA8888.
             # QImage equality also compares format, so normalize before deciding to rewrite.
-            image = decode(data).convertToFormat(QImage.Format_ARGB32)
+            image = decode(data).convertToFormat(QImage.Format.Format_ARGB32)
             if (
                 not target.is_file()
-                or QImage(str(target)).convertToFormat(QImage.Format_ARGB32) != image
+                or QImage(str(target)).convertToFormat(QImage.Format.Format_ARGB32) != image
             ):
                 with NamedTemporaryFile(dir=folder, delete=False) as temp:
                     path = Path(temp.name)
@@ -345,7 +345,7 @@ class GameIcons(QObject):
         self.window = window
         profile = window.service.folder
         self.folder = profile / "SC2-icons-98745"
-        self.settings = QSettings(str(profile / "icons.ini"), QSettings.IniFormat)
+        self.settings = QSettings(str(profile / "icons.ini"), QSettings.Format.IniFormat)
         self.cancelled = Event()
         self.busy = False
         self.manual = False

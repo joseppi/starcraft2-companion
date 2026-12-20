@@ -94,13 +94,13 @@ def draw_dense_group(p, rect, card, art, scale):
     left = QRect(rect.x(), center.y(), center.left() - rect.left() - 2, center.height())
     right = left.translated(center.width() + left.width() + 4, 0)
     line(p, left, short_title(card), round(11 * scale), tint)
-    line(p, center, when, time_size, GOLD, True, Qt.AlignCenter)
+    line(p, center, when, time_size, GOLD, True, Qt.AlignmentFlag.AlignCenter)
     label, color = replay_label(card)
     role = f"{label} · {e.order.total} selected"
     if opening_ticket.measure(role, round(11 * scale)) > right.width():
         role = label
     role_size = opening_ticket.fit(role, round(11 * scale), right.width())
-    line(p, right, role, role_size, color, True, Qt.AlignRight)
+    line(p, right, role, role_size, color, True, Qt.AlignmentFlag.AlignRight)
     area = rect.adjusted(0, center.bottom() + 1 - rect.top(), 0, 0)
     opening_ticket.group(p, art, area, e.order.counts, round(48 * scale), 2)
 
@@ -160,7 +160,7 @@ def draw_group(p, rect, card, art, scale, *, button=False):
         text = when
     elif needed > width:
         top.adjust(width - needed, 0, 0, 0)
-    line(p, top, text, size, GOLD, True, Qt.AlignCenter)
+    line(p, top, text, size, GOLD, True, Qt.AlignmentFlag.AlignCenter)
     area = right.adjusted(0, top.height(), 0, 0)
     if button and not card.practice_match and rect.height() > 99:
         area.adjust(0, 0, 0, -round(19 * scale))
@@ -171,7 +171,7 @@ def draw_group(p, rect, card, art, scale, *, button=False):
             round(12 * scale),
             INK,
             True,
-            Qt.AlignCenter,
+            Qt.AlignmentFlag.AlignCenter,
         )
     opening_ticket.group(p, art, area, counts, round(65 * scale), 2)
 
@@ -180,7 +180,7 @@ def draw_side(p, rect, side, art, scale):
     color = COLORS[side.race][2]
     point = benchmark(side, replay=True)
     p.setBrush(QColor(DARK[side.race]))
-    p.setPen(Qt.NoPen)
+    p.setPen(Qt.PenStyle.NoPen)
     p.drawRoundedRect(rect, 6, 6)
     p.fillRect(rect.x(), rect.y() + 4, 3, rect.height() - 8, QColor(color))
     if side.engagement:
@@ -256,7 +256,7 @@ class TicketDelegate(QStyledItemDelegate):
         self.hovered = None
 
     def link_at(self, index, rect, pos):
-        item = index.data(Qt.UserRole)
+        item = index.data(Qt.ItemDataRole.UserRole)
         if item:
             for link, box in video_boxes(rect.adjusted(0, 0, -4, -9), item, self.view.scale):
                 if box.adjusted(-2, -2, 2, 2).contains(pos):
@@ -267,21 +267,21 @@ class TicketDelegate(QStyledItemDelegate):
         h = 232
         if not self.view.replays:
             if card is None:
-                card = index.data(Qt.UserRole).card
+                card = index.data(Qt.ItemDataRole.UserRole).card
             width = option.widget.viewport().width() - 4 if option.widget else option.rect.width()
             h = opening_ticket.layout(card, width, scale).height
         return QSize(1, round(h * scale) + 9)
 
     def paint(self, painter, option, index):
-        item = index.data(Qt.UserRole)
+        item = index.data(Qt.ItemDataRole.UserRole)
         if item:
             draw_ticket(
                 painter,
                 option.rect.adjusted(0, 0, -4, -9),
                 item,
                 self.view.art,
-                bool(option.state & QStyle.State_Selected),
-                bool(option.state & QStyle.State_MouseOver),
+                bool(option.state & QStyle.StateFlag.State_Selected),
+                bool(option.state & QStyle.StateFlag.State_MouseOver),
                 self.view.scale,
             )
 
@@ -292,8 +292,8 @@ class OpeningButton(QPushButton):
     def __init__(self):
         super().__init__()
         self.setMinimumSize(0, 88)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.recording = None
 
     def sizeHint(self):
@@ -305,7 +305,9 @@ class OpeningButton(QPushButton):
         side = recording.card
         point = benchmark(side)
         self.setEnabled(not side.practice_match)
-        self.setCursor(Qt.ArrowCursor if side.practice_match else Qt.PointingHandCursor)
+        self.setCursor(
+            Qt.CursorShape.ArrowCursor if side.practice_match else Qt.CursorShape.PointingHandCursor
+        )
         self.setAccessibleName(
             f"{side.player} · {short_title(side)} · {point.caption}"
             if side.practice_match
@@ -326,7 +328,7 @@ class OpeningButton(QPushButton):
         scale = max(1, min(2, self.height() / 134, self.width() / 470))
         color = COLORS[c.race][2]
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             panel(p, self.rect(), c.race, self.hasFocus(), self.isEnabled() and self.underMouse())
             if c.engagement:
                 draw_group(p, self.rect().adjusted(12, 6, -12, -6), c, self.art, scale, button=True)
@@ -350,7 +352,7 @@ class OpeningButton(QPushButton):
                 13 if compact else round(15 * scale),
                 INK,
                 True,
-                Qt.AlignRight,
+                Qt.AlignmentFlag.AlignRight,
             )
             width = min(
                 round(body.width() * (0.44 if not compact else 0.41)),

@@ -50,14 +50,14 @@ class IconSettings(QWidget):
         controls.addWidget(self.status)
         self.sample = label()
         self.sample.setFixedSize(120, 120)
-        self.sample.setAlignment(Qt.AlignCenter)
+        self.sample.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.sample_name = "Barracks"
         self.pack = None
         body.addLayout(row(controls, None, self.sample))
         self.game.changed.connect(self.update_status)
         self.game.ready.connect(self.select_game)
         self.update_status()
-        shortcut = QShortcut(QKeySequence.Paste, self)
+        shortcut = QShortcut(QKeySequence.StandardKey.Paste, self)
         shortcut.activated.connect(self.paste)
         self.error = label("", "warn", True)
         self.error.hide()
@@ -141,13 +141,13 @@ class IconSettings(QWidget):
     def tile(self, name):
         tile = self.tiles[name] = label()
         tile.setFixedSize(27, 27)
-        tile.setAlignment(Qt.AlignCenter)
+        tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
         tile.setAccessibleName(name)
         tile.installEventFilter(self)
         return tile
 
     def eventFilter(self, watched, event):
-        if event.type() == QEvent.Enter and self.pack:
+        if event.type() == QEvent.Type.Enter and self.pack:
             self.sample_name = watched.accessibleName()
             self.update_sample()
         return super().eventFilter(watched, event)
@@ -155,7 +155,9 @@ class IconSettings(QWidget):
     def update_sample(self):
         pixels = self.sample.size() * self.sample.devicePixelRatioF()
         image = self.pack.display_image(self.sample_name, pixels.width())
-        preview = image.scaled(pixels, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        preview = image.scaled(
+            pixels, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+        )
         preview.setDevicePixelRatio(self.sample.devicePixelRatioF())
         self.sample.setPixmap(QPixmap.fromImage(preview))
         self.sample.setAccessibleName(self.sample_name)
@@ -172,7 +174,9 @@ class IconSettings(QWidget):
         self.summary.setText(f"{source} icons" if pack.custom else "Built-in icons")
         for name, tile in self.tiles.items():
             image = pack.images[name].scaled(
-                tile.size() * tile.devicePixelRatioF(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+                tile.size() * tile.devicePixelRatioF(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
             )
             image.setDevicePixelRatio(tile.devicePixelRatioF())
             tile.setPixmap(QPixmap.fromImage(image))
@@ -202,7 +206,9 @@ class IconSettings(QWidget):
     def choose_image(self):
         start = self.profile / "Terran-Hotkeys.jpg"
         if not start.is_file():
-            docs = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
+            docs = QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.DocumentsLocation
+            )
             start = Path(docs) / "StarCraft II" / "Screenshots"
         path, _ = QFileDialog.getOpenFileName(
             self,

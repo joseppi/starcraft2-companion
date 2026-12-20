@@ -215,7 +215,7 @@ def pixel_digest(file):
     """Compare rendered pixels, independent of PNG compression and metadata."""
     from PySide6.QtGui import QImage
 
-    image = QImage(str(file)).convertToFormat(QImage.Format_RGBA8888)
+    image = QImage(str(file)).convertToFormat(QImage.Format.Format_RGBA8888)
     if image.isNull():
         raise ValueError(f"Missing or invalid image: {file}")
     digest = hashlib.sha256(f"{image.width()}x{image.height()}:".encode())

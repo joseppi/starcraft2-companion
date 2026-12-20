@@ -157,7 +157,7 @@ def preferred_lane(step, rows=3):
 
 def _number(p, rect, text, size, loss=False):
     """Keep double digits legible over light and dark sprites."""
-    font = QFont("Segoe UI", -1, QFont.Bold)
+    font = QFont("Segoe UI", -1, QFont.Weight.Bold)
     font.setPixelSize(size)
     path = QPainterPath()
     path.addText(0, 0, font, text)
@@ -168,7 +168,7 @@ def _number(p, rect, text, size, loss=False):
     p.scale(scale, scale)
     path.translate(-bounds.center().x(), -(bounds.top() if loss else bounds.bottom()))
     pen = QPen(QColor("#07101e"), max(2, size * 0.16))
-    pen.setJoinStyle(Qt.RoundJoin)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     p.strokePath(path, pen)
     p.fillPath(path, QColor("#ff9991" if loss else "#f9fcff"))
     p.restore()
@@ -185,7 +185,9 @@ def _scaled_icon(image, pw, ph):
     if scaled is None:
         if len(_SCALED_ICONS) >= 512:
             _SCALED_ICONS.clear()
-        scaled = image.scaled(pw, ph, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        scaled = image.scaled(
+            pw, ph, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+        )
         _SCALED_ICONS[key] = scaled
     return scaled
 
@@ -199,7 +201,7 @@ def paint_icon(painter, art, rect, name, count=None, lost=0):
     if lost:
         image = loss_tint(image)
     target = QRect(rect)
-    target.setSize(image.size().scaled(rect.size(), Qt.KeepAspectRatio))
+    target.setSize(image.size().scaled(rect.size(), Qt.AspectRatioMode.KeepAspectRatio))
     target.moveCenter(rect.center())
     device = painter.device()
     dpr = device.devicePixelRatioF() if device is not None else 1.0
@@ -207,10 +209,10 @@ def paint_icon(painter, art, rect, name, count=None, lost=0):
         image, max(1, round(target.width() * dpr)), max(1, round(target.height() * dpr))
     )
     painter.save()
-    painter.setRenderHint(QPainter.SmoothPixmapTransform)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     painter.drawImage(target, drawn)
     if count is not None:
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         size = min(60, max(12, round(min(rect.width(), rect.height()) * 0.40)))
         _number(painter, rect, str(count), size)
         if lost:
@@ -221,9 +223,9 @@ def paint_icon(painter, art, rect, name, count=None, lost=0):
 def paint_upgrade(p, art, rect, name):
     side = min(rect.width(), rect.height())
     p.save()
-    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
     radius = max(3, side // 7)
-    p.setPen(Qt.NoPen)
+    p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor("#211e19"))
     p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), radius, radius)
     inset = max(2, side // 16)
@@ -308,19 +310,19 @@ class Track(QSlider):
     """Seek in game loops. A group is a visual aid, never a change to the clock."""
 
     def __init__(self, *, interactive=True):
-        super().__init__(Qt.Horizontal)
+        super().__init__(Qt.Orientation.Horizontal)
         self.interactive = interactive
         self.setAccessibleName("Opening timeline in game loops")
         self.setAccessibleDescription("Drag or use arrow keys to seek. Hover for exact times.")
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumHeight(116)
         if interactive:
-            self.setCursor(Qt.PointingHandCursor)
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.setMouseTracking(True)
         else:
-            self.setCursor(Qt.ArrowCursor)
+            self.setCursor(Qt.CursorShape.ArrowCursor)
             self.setMouseTracking(False)
-            self.setFocusPolicy(Qt.NoFocus)
+            self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setSingleStep(round(FPS))
         self.setPageStep(round(15 * FPS))
         self.setRange(0, 0)
@@ -360,7 +362,7 @@ class Track(QSlider):
         self.reflow()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.setFocus()
             point = event.position().toPoint()
             frame = self.frame(point.x())
@@ -373,7 +375,7 @@ class Track(QSlider):
 
     def mouseMoveEvent(self, event):
         pos = event.position().toPoint()
-        if event.buttons() & Qt.LeftButton:
+        if event.buttons() & Qt.MouseButton.LeftButton:
             self.setValue(self.frame(pos.x()))
             return
         for rect, group in self.hits:
@@ -393,7 +395,7 @@ class Track(QSlider):
         with QPainter(self) as p:
             if not self.maximum():
                 p.setPen(QColor("#b4c8dd"))
-                p.drawText(self.rect(), Qt.AlignCenter, "No opening events recorded")
+                p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No opening events recorded")
                 return
             start, end = self.start, self.x_at(self.maximum())
             bottom = self.floor
@@ -414,7 +416,7 @@ class Track(QSlider):
                 p.setPen(QColor("#b4c8dd"))
                 p.drawText(
                     QRect(x - self.start, bottom, 2 * self.start, self.ruler_height),
-                    Qt.AlignCenter,
+                    Qt.AlignmentFlag.AlignCenter,
                     clock(at),
                 )
             for i in range(1, self.lanes):
@@ -424,7 +426,12 @@ class Track(QSlider):
             if not self.groups:
                 p.setPen(QColor("#b4c8dd"))
                 p.drawText(
-                    0, 0, self.width(), bottom, Qt.AlignCenter, "No opening landmarks recorded"
+                    0,
+                    0,
+                    self.width(),
+                    bottom,
+                    Qt.AlignmentFlag.AlignCenter,
+                    "No opening landmarks recorded",
                 )
             for at in self.losses:
                 p.fillRect(self.x_at(at) - 1, bottom - 7, 3, 7, QColor("#ff807e"))
@@ -450,8 +457,8 @@ class Track(QSlider):
             if not self.interactive:
                 return
             y = self.height() - 8
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(Qt.NoPen)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#415672"))
             p.drawRoundedRect(start, y - 2, end - start, 5, 2, 2)
             p.setBrush(QColor("#68e5ce"))

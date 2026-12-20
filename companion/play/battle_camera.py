@@ -25,7 +25,7 @@ class BattleCamera(MapCamera):
         self.hits = []
 
     def mouseMoveEvent(self, event):
-        if self.drag is not None and event.buttons() & Qt.LeftButton:
+        if self.drag is not None and event.buttons() & Qt.MouseButton.LeftButton:
             return super().mouseMoveEvent(event)
         self.setToolTip(
             next(
@@ -43,7 +43,15 @@ class BattleCamera(MapCamera):
         with QPainter(self) as p:
             area = self.paint_terrain(p)
             if not area.isValid():
-                line(p, self.rect(), self.empty_message, 16, MUTED, True, Qt.AlignCenter)
+                line(
+                    p,
+                    self.rect(),
+                    self.empty_message,
+                    16,
+                    MUTED,
+                    True,
+                    Qt.AlignmentFlag.AlignCenter,
+                )
                 return
             x0, _y0, x1, y1 = self.bounds
             scale = area.width() / (x1 - x0)
@@ -67,7 +75,7 @@ class BattleCamera(MapCamera):
         if structure:
             pen = QPen(color, 2.0 if u.role == "base" else 1.4)
             if not ready:
-                pen.setStyle(Qt.DashLine)
+                pen.setStyle(Qt.PenStyle.DashLine)
             p.setPen(pen)
             p.setBrush(QColor("#101b2c"))
             p.drawRoundedRect(square, 3, 3)

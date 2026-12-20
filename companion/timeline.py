@@ -27,10 +27,10 @@ def expansion_numbers(cues):
 
 def emblem():
     pix = QPixmap(128, 128)
-    pix.fill(Qt.transparent)
+    pix.fill(Qt.GlobalColor.transparent)
     p = QPainter(pix)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(Qt.NoPen)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor("#102436"))
     p.drawRoundedRect(2, 2, 124, 124, 29, 29)
     for x, y, h, color in [
@@ -48,7 +48,7 @@ def emblem():
 def trim(image):
     if image.isNull():
         return image
-    alpha = image.convertToFormat(QImage.Format_RGBA8888)
+    alpha = image.convertToFormat(QImage.Format.Format_RGBA8888)
     data = bytes(alpha.constBits())[3::4]
     width = alpha.width()
     top, left = alpha.height(), width
@@ -64,7 +64,7 @@ def trim(image):
     if bottom < 0:
         return QImage()
     return image.copy(left, top, right - left, bottom - top + 1).convertToFormat(
-        QImage.Format_ARGB32_Premultiplied
+        QImage.Format.Format_ARGB32_Premultiplied
     )
 
 
@@ -74,8 +74,8 @@ def enlarged_icon(width, height, rgba):
     source = Image.frombytes("RGBA", (width, height), rgba)
     # Pillow resamples RGBA in premultiplied space, keeping invisible colors out of the edges.
     large = source.resize((width * 4, height * 4), Image.Resampling.LANCZOS)
-    image = QImage(large.tobytes(), *large.size, QImage.Format_RGBA8888)
-    return image.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+    image = QImage(large.tobytes(), *large.size, QImage.Format.Format_RGBA8888)
+    return image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
 
 
 class Pack:
@@ -121,7 +121,7 @@ class Pack:
             if not image.isNull():
                 self.custom.add(name)
                 if upscale and max(image.width(), image.height()) <= 76:
-                    rgba = image.convertToFormat(QImage.Format_RGBA8888)
+                    rgba = image.convertToFormat(QImage.Format.Format_RGBA8888)
                     self.large[name] = enlarged_icon(
                         rgba.width(), rgba.height(), bytes(rgba.constBits())
                     )
@@ -150,11 +150,14 @@ class Pack:
     def army_strip(self, units):
         if units not in self.armies:
             strip = QPixmap(ARMY_SLOT * len(units), ARMY_SLOT)
-            strip.fill(Qt.transparent)
+            strip.fill(Qt.GlobalColor.transparent)
             with QPainter(strip) as painter:
                 for index, kind in enumerate(units):
                     image = self.images[kind].scaled(
-                        ARMY_SLOT - 4, ARMY_SLOT - 4, Qt.KeepAspectRatio, Qt.SmoothTransformation
+                        ARMY_SLOT - 4,
+                        ARMY_SLOT - 4,
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
                     )
                     painter.drawImage(
                         index * ARMY_SLOT + (ARMY_SLOT - image.width()) // 2,
@@ -204,21 +207,21 @@ class Timeline(QWidget):
         self.hovered_time = None
         if overlay:
             self.setWindowFlags(
-                Qt.Tool
-                | Qt.FramelessWindowHint
-                | Qt.WindowStaysOnTopHint
-                | Qt.WindowTransparentForInput
-                | Qt.WindowDoesNotAcceptFocus
+                Qt.WindowType.Tool
+                | Qt.WindowType.FramelessWindowHint
+                | Qt.WindowType.WindowStaysOnTopHint
+                | Qt.WindowType.WindowTransparentForInput
+                | Qt.WindowType.WindowDoesNotAcceptFocus
             )
-            self.setAttribute(Qt.WA_TranslucentBackground)
-            self.setAttribute(Qt.WA_ShowWithoutActivating)
-            self.setAttribute(Qt.WA_TransparentForMouseEvents)
-            self.setFocusPolicy(Qt.NoFocus)
+            self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+            self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+            self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         else:
             self.setMinimumSize(340, 90 if fit else 125)
             self.setAccessibleName("Timing preview")
             self.setMouseTracking(True)
-            self.setCursor(Qt.SizeHorCursor)
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
 
     def load(self, build, pack, settings, *, practice=False, schedule=None):
         self.highlights = CueHighlights()
@@ -398,7 +401,7 @@ class Timeline(QWidget):
                 break
             p.fillRect(x, 0, 1, label_y, QColor(152, 187, 225, 58 if sec % 60 == 0 else 24))
             p.setPen(QColor("#c5d9ec" if sec % 60 == 0 else "#93acc6"))
-            p.drawText(QRect(x - 25, label_y, 50, 18), Qt.AlignCenter, stamp(sec))
+            p.drawText(QRect(x - 25, label_y, 50, 18), Qt.AlignmentFlag.AlignCenter, stamp(sec))
 
     def transform(self):
         if not self.overlay:
@@ -472,7 +475,11 @@ class Timeline(QWidget):
             self.hovered = cue
             self.hovered_time = time
             self.setToolTip(precise(time) if time is not None else self.group_description(cue))
-            self.setCursor(Qt.PointingHandCursor if cue or time is not None else Qt.SizeHorCursor)
+            self.setCursor(
+                Qt.CursorShape.PointingHandCursor
+                if cue or time is not None
+                else Qt.CursorShape.SizeHorCursor
+            )
             self.inspected.emit(cue)
             self.update()
 
@@ -480,7 +487,7 @@ class Timeline(QWidget):
         self.inspect(None)
 
     def mouseMoveEvent(self, event):
-        if self.drag_axis is not None and event.buttons() & Qt.LeftButton:
+        if self.drag_axis is not None and event.buttons() & Qt.MouseButton.LeftButton:
             self.scrub(event.position().x())
             event.accept()
         elif not self.overlay:
@@ -494,7 +501,7 @@ class Timeline(QWidget):
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
-        if self.overlay or not self.plan or event.button() != Qt.LeftButton:
+        if self.overlay or not self.plan or event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
             return
         self.clear_hover()
@@ -514,7 +521,7 @@ class Timeline(QWidget):
         self.scrubbed.emit(max(0.0, min(self.cutoff, (x - origin) / speed)))
 
     def mouseReleaseEvent(self, event):
-        if self.drag_axis is not None and event.button() == Qt.LeftButton:
+        if self.drag_axis is not None and event.button() == Qt.MouseButton.LeftButton:
             self.drag_axis = None
             self.axis_changed.emit()
             self.update()
@@ -524,7 +531,7 @@ class Timeline(QWidget):
 
     def draw_expansion(self, p, rect, image, number, hovered):
         p.save()
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         accent = QColor("#f0deff" if hovered else CC_ACCENT)
         p.setPen(QPen(accent, 2 if hovered else 1.5))
         p.setBrush(QColor("#30234b"))
@@ -540,11 +547,11 @@ class Timeline(QWidget):
         w = min(rect.width(), p.fontMetrics().horizontalAdvance(text) + 9)
         h = font.pixelSize() + 3
         badge = QRectF(rect.center().x() - w / 2, rect.bottom() + 4 - h, w, h)
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(accent)
         p.drawRoundedRect(badge, 3, 3)
         p.setPen(QColor("#211331"))
-        p.drawText(badge, Qt.AlignCenter, text)
+        p.drawText(badge, Qt.AlignmentFlag.AlignCenter, text)
         p.restore()
 
     def next_cue(self):
@@ -567,7 +574,7 @@ class Timeline(QWidget):
         try:
             if self.t >= self.cutoff and not self.show_end:
                 return
-            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.setWorldTransform(self.transform())
             width = self.track_width
             height = self.track_height
@@ -615,12 +622,12 @@ class Timeline(QWidget):
                     if upgrade:
                         draw_upgrade(p, rect.toRect(), upgrade)
                 if related or cue is self.hovered:
-                    p.setBrush(Qt.NoBrush)
+                    p.setBrush(Qt.BrushStyle.NoBrush)
                     p.setPen(QPen(QColor("#69e3cb"), 2 if related else 1.5))
                     p.drawRoundedRect(rect.adjusted(-1, -1, 1, 1), 5, 5)
                 if members := self.clusters.get(id(cue)):
                     p.save()
-                    p.setRenderHint(QPainter.Antialiasing)
+                    p.setRenderHint(QPainter.RenderHint.Antialiasing)
                     font = p.font()
                     font.setBold(True)
                     font.setPixelSize(13 if self.rows == 2 else 11)
@@ -633,10 +640,10 @@ class Timeline(QWidget):
                     else:
                         badge = QRectF(rect.right() - size, max(0, rect.top() - 5), size, 17)
                     p.setBrush(QColor("#69e3cb"))
-                    p.setPen(Qt.NoPen)
+                    p.setPen(Qt.PenStyle.NoPen)
                     p.drawRoundedRect(badge, 5, 5)
                     p.setPen(QColor("#06201e"))
-                    p.drawText(badge, Qt.AlignCenter, text)
+                    p.drawText(badge, Qt.AlignmentFlag.AlignCenter, text)
                     p.restore()
             if not self.overlay:
                 p.fillRect(QRectF(head - 1, 0, 2, height), QColor(255, 255, 255, 179))
@@ -645,9 +652,9 @@ class Timeline(QWidget):
             for x in ticks:
                 p.fillRect(QRectF(x - 3, 0, 6, 10), QColor("#69e3cb"))
             for goal, color in markers:
-                p.setRenderHint(QPainter.Antialiasing)
+                p.setRenderHint(QPainter.RenderHint.Antialiasing)
                 p.setBrush(color)
-                p.setPen(Qt.NoPen)
+                p.setPen(Qt.PenStyle.NoPen)
                 for y, h in ((0, 10), (height, -10)):
                     p.drawPolygon(
                         QPolygonF(

@@ -24,7 +24,7 @@ def test_one_pixel_change_fails_with_a_report_and_preserves_approval(tmp_path, m
     monkeypatch.setattr(visual, "OUTPUT", tmp_path)
     monkeypatch.setattr(visual, "DISPLAYS", {"1080p": (2, 1, 1)})
     monkeypatch.setattr(visual, "SCENES", ("library", "setup"))
-    image = QImage(2, 1, QImage.Format_RGBA8888)
+    image = QImage(2, 1, QImage.Format.Format_RGBA8888)
     image.fill(QColor(0, 0, 0))
 
     def example(name, change):

@@ -98,7 +98,7 @@ def test_grid_updates_replay_totals(replay_preview, studio, app):
     head, speed = c.axis()
     point = c.rect().bottomLeft()
     point.setX(round(head + (100 - c.t) * speed))
-    QTest.mouseClick(c, Qt.LeftButton, pos=point)
+    QTest.mouseClick(c, Qt.MouseButton.LeftButton, pos=point)
     assert abs(c.t - 100) < 0.15
     assert p.production.alive["Medivac"] == 0
     assert state_at(p.history.rows[1], p.history.frame) == "Under construction"
@@ -122,7 +122,7 @@ def test_first_drop_scrubbing(replay_preview, studio):
     assert p.production.alive["SCV"] == 46
     pos = p.slider.rect().center()
     pos.setX(p.slider.goal_x())
-    QTest.mouseClick(p.slider, Qt.LeftButton, pos=pos)
+    QTest.mouseClick(p.slider, Qt.MouseButton.LeftButton, pos=pos)
     assert p.slider.value() == 273527
     assert studio.overlay.benchmark is None
     assert studio.service.get(1).cutoff == 275
@@ -178,7 +178,7 @@ def test_base_group_is_expandable_and_excludes_starting_workers(replay_preview, 
     p.history.horizontalScrollBar().setValue(0)
     p.history.viewport().repaint()
     first = next(hit for hit in p.history.hits if hit[3].startswith("SCV · "))
-    QTest.mouseClick(p.history.viewport(), Qt.LeftButton, pos=first[0].center())
+    QTest.mouseClick(p.history.viewport(), Qt.MouseButton.LeftButton, pos=first[0].center())
     assert p.history.counts[:3] == [1, 0, 0]
     assert p.production.alive["SCV"] == 13
     p.bases.click()

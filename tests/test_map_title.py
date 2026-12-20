@@ -116,7 +116,7 @@ def test_foreground_must_be_the_real_game_process(monkeypatch):
 
 
 def test_windows_ocr_uses_hidden_process_and_in_memory_input(monkeypatch):
-    image = QImage(512, 100, QImage.Format_RGB32)
+    image = QImage(512, 100, QImage.Format.Format_RGB32)
     image.fill(0)
     run = Mock(return_value=SimpleNamespace(stdout=MAP.encode(), returncode=0))
     monkeypatch.setattr(subprocess, "run", run)

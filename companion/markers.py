@@ -46,7 +46,7 @@ class MarkerBar(QWidget):
             control = QPushButton(f"{prefix}{mark.title}   {precise(mark.at)}", self)
             control.setAutoDefault(False)
             control.setCheckable(True)
-            control.setCursor(Qt.PointingHandCursor)
+            control.setCursor(Qt.CursorShape.PointingHandCursor)
             control.setToolTip(mark.evidence)
             control.setAccessibleDescription(mark.evidence)
             control.setStyleSheet(f"""
@@ -113,7 +113,7 @@ class MarkerBar(QWidget):
 
     def paintEvent(self, event):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(QColor("#293d51"))
         p.drawLine(self.title.width() + 16, 13, self.width(), 13)
         for anchor, marker, color in self.leaders:

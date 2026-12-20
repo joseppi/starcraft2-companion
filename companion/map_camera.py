@@ -11,10 +11,10 @@ class MapCamera(QWidget):
     def __init__(self):
         super().__init__()
         self.setMinimumSize(200, 165)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setCursor(Qt.OpenHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.drag = None
         self.bounds = self.tile = self.landmarks = None
         self.reset()
@@ -74,16 +74,16 @@ class MapCamera(QWidget):
         event.accept()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.drag = event.position()
-            self.setCursor(Qt.ClosedHandCursor)
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
 
     def mouseReleaseEvent(self, event):
         self.drag = None
-        self.setCursor(Qt.OpenHandCursor)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
 
     def mouseMoveEvent(self, event):
-        if self.drag is not None and event.buttons() & Qt.LeftButton:
+        if self.drag is not None and event.buttons() & Qt.MouseButton.LeftButton:
             self.pan(event.position() - self.drag)
             self.drag = event.position()
 
@@ -92,23 +92,23 @@ class MapCamera(QWidget):
 
     def keyPressEvent(self, event):
         direction = {
-            Qt.Key_Left: (80, 0),
-            Qt.Key_Right: (-80, 0),
-            Qt.Key_Up: (0, 80),
-            Qt.Key_Down: (0, -80),
+            Qt.Key.Key_Left: (80, 0),
+            Qt.Key.Key_Right: (-80, 0),
+            Qt.Key.Key_Up: (0, 80),
+            Qt.Key.Key_Down: (0, -80),
         }
         if event.key() in direction:
             self.pan(QPointF(*direction[event.key()]))
-        elif event.key() in (Qt.Key_Plus, Qt.Key_Equal, Qt.Key_Minus):
-            self.magnify(0.8 if event.key() == Qt.Key_Minus else 1.25)
-        elif event.key() in (Qt.Key_Space, Qt.Key_Home):
+        elif event.key() in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus):
+            self.magnify(0.8 if event.key() == Qt.Key.Key_Minus else 1.25)
+        elif event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Home):
             self.reset()
         else:
             super().keyPressEvent(event)
 
     def paint_terrain(self, painter):
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         painter.fillRect(self.rect(), QColor("#0a121f"))
         area = self.viewport()
         if area.isValid():

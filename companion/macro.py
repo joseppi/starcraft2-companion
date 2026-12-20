@@ -15,16 +15,16 @@ class MacroPanel(QWidget):
     def __init__(self):
         super().__init__(
             None,
-            Qt.Tool
-            | Qt.FramelessWindowHint
-            | Qt.WindowStaysOnTopHint
-            | Qt.WindowTransparentForInput
-            | Qt.WindowDoesNotAcceptFocus,
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowTransparentForInput
+            | Qt.WindowType.WindowDoesNotAcceptFocus,
         )
-        self.setAttribute(Qt.WA_TranslucentBackground)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.pack = None
         self.pulse_until = 0
         self.brightness = 0
@@ -55,16 +55,16 @@ class MacroPanel(QWidget):
         if not self.pack:
             return
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.scale(self.width() / 280, self.height() / 68)
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(4, 16 + self.brightness, 29 + self.brightness, 210))
             p.drawRoundedRect(QRectF(0, 0, 280, 68), 7, 7)
             for index, name in enumerate(ACTIONS):
                 x = 35 + 70 * index
                 image = self.pack.images[name]
-                size = image.size().scaled(60, 60, Qt.KeepAspectRatio)
+                size = image.size().scaled(60, 60, Qt.AspectRatioMode.KeepAspectRatio)
                 target = QRectF(0, 0, size.width(), size.height())
                 target.moveCenter(QPointF(x, 34))
                 p.drawImage(target, image)

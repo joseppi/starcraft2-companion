@@ -90,15 +90,17 @@ class Table(QTableWidget):
         self.setHorizontalHeaderLabels(columns)
         self.verticalHeader().hide()
         self.verticalHeader().setDefaultSectionSize(38)
-        self.horizontalHeader().setSectionResizeMode(QHeaderView.Fixed)
-        self.horizontalHeader().setSectionResizeMode(stretch, QHeaderView.Stretch)
+        self.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        self.horizontalHeader().setSectionResizeMode(stretch, QHeaderView.ResizeMode.Stretch)
         self.horizontalHeader().setMinimumSectionSize(25)
-        self.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.horizontalHeader().setDefaultAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
         self.horizontalHeader().setHighlightSections(False)
-        self.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setIconSize(QSize(29, 29))
         self.setShowGrid(False)
         self.setAlternatingRowColors(True)
@@ -169,7 +171,7 @@ class ReplayPreview(QWidget):
             "Select this time to go to the last completion up to the cursor."
         )
         self.production.setColumnHidden(3, True)
-        self.split = PreviewSplit(folder, "race-" + view, (62, 38), Qt.Horizontal)
+        self.split = PreviewSplit(folder, "race-" + view, (62, 38), Qt.Orientation.Horizontal)
         self.split.addWidget(self.order)
         self.split.addWidget(self.production)
         self.production.hide()
@@ -199,7 +201,7 @@ class ReplayPreview(QWidget):
         for tab in (self.production_tab, self.order_tab):
             tab.setAutoExclusive(True)
             tab.setCheckable(True)
-            tab.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            tab.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             tab.setStyleSheet("""
                 QPushButton {padding:4px 3px; background:transparent; color:#b5cbe0; border-color:transparent;}
                 QPushButton:checked {color:#8bf1dc; background:#1b403f; border-color:#356262;}
@@ -421,7 +423,7 @@ class ReplayPreview(QWidget):
             if current >= 0 and scroll:
                 self.order.setCurrentCell(current, 0)
                 self.order.scrollToItem(
-                    self.order.item(current, 0), QAbstractItemView.PositionAtCenter
+                    self.order.item(current, 0), QAbstractItemView.ScrollHint.PositionAtCenter
                 )
             else:
                 self.order.clearSelection()

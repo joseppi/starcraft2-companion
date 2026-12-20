@@ -121,7 +121,7 @@ def test_reset_video_filter_and_late_art_in_terran_discovery(app, service, store
         view = d.browse.preview
         view.track.setValue(1290)
         old = view.art
-        image = QImage(32, 32, QImage.Format_ARGB32)
+        image = QImage(32, 32, QImage.Format.Format_ARGB32)
         w.browsing.update_icons({"Marine": image})
         assert view.art is not old and view.art.installed["Marine"] is image
         assert view.track.value() == 1290
@@ -176,7 +176,7 @@ def test_search_player_pairs_as_displayed_in_both_views(app, service, store):
         assert len(d.rows) == 2 and d.current.player == "Moon"
         d.add.click()
         w.search.setText("Moon VS. River Esports")
-        assert w.list.currentItem().data(Qt.UserRole) == d.current.id
+        assert w.list.currentItem().data(Qt.ItemDataRole.UserRole) == d.current.id
         w.search.setText("Moon vs Someone")
         assert w.list.currentRow() == -1
         click_race(w.sidebar, "Zerg")
@@ -362,7 +362,7 @@ def test_empty_profile_restart_and_guide_keep_their_own_scope(app, service):
 
 
 def test_local_pngs_are_preferred_without_modifying_gameplay_pack(app, tmp_path):
-    image = QImage(32, 32, QImage.Format_ARGB32)
+    image = QImage(32, 32, QImage.Format.Format_ARGB32)
     image.fill(QColor("#bb4855"))
     assert image.save(str(tmp_path / "btn-unit-protoss-adept.png"))
     base = Pack(str(tmp_path))
@@ -389,7 +389,7 @@ def test_installed_icons_require_both_index_and_record_checksum(tmp_path, app, m
 
     def decode(data):
         received.append(data)
-        icon = QImage(32, 32, QImage.Format_ARGB32)
+        icon = QImage(32, 32, QImage.Format.Format_ARGB32)
         icon.fill(QColor("#4890bb"))
         return icon
 
@@ -407,7 +407,7 @@ def test_installed_icons_require_both_index_and_record_checksum(tmp_path, app, m
     assert recovered["Adept"].pixelColor(0, 0).name() == "#4890bb"
     file.write_bytes(header + record[:-1])
     assert not art.read_icons(tmp_path, lambda: False)
-    user = QImage(24, 24, QImage.Format_ARGB32)
+    user = QImage(24, 24, QImage.Format.Format_ARGB32)
     user.fill(QColor("#12ccdd"))
     assert user.save(str(tmp_path / "adept.png"))
     selection = BrowseArt(Pack(str(tmp_path)), "Protoss", recovered)

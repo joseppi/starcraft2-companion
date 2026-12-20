@@ -319,12 +319,12 @@ def play(app, service, monkeypatch, tmp_path):
 def click_replay(page):
     view = page.replay.list.list
     rect = view.visualRect(view.rows.index(0))
-    QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=rect.center())
+    QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
 
 
 def test_custom_map_guide_tracks_side_switch_and_clears_on_failure(app, play, monkeypatch):
-    image = QImage(128, 128, QImage.Format_RGB32)
-    image.fill(Qt.black)
+    image = QImage(128, 128, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.black)
     info = MapPreview(image, 128, 128, 2, 0, "100")
     leg = (Leg(100, ((10.5, 10.5), (110.5, 10.5))),)
     routes = Routes((0, 0, 128, 128), leg, leg, leg, leg)
@@ -537,7 +537,7 @@ def test_saved_replay_roles_tooltip_customize_and_independent_setup(
     )
     show = Mock()
     monkeypatch.setattr(QToolTip, "showText", show)
-    info.setFocus(Qt.TabFocusReason)
+    info.setFocus(Qt.FocusReason.TabFocusReason)
     app.processEvents()
     assert show.call_args.args[1] == info.toolTip()
     right.play.click()
@@ -1108,8 +1108,8 @@ def test_openings_scroll_independently_while_both_slots_stay_fixed(play, app):
     # Choose the last opening without moving the other tray or disturbing its filters.
     current = second.value()
     row = left.rows.index(left.rows.rowCount() - 1)
-    key = row.data(Qt.UserRole)
-    QTest.mouseClick(left.viewport(), Qt.LeftButton, pos=left.visualRect(row).center())
+    key = row.data(Qt.ItemDataRole.UserRole)
+    QTest.mouseClick(left.viewport(), Qt.MouseButton.LeftButton, pos=left.visualRect(row).center())
     finished(app, play)
     assert play.state.match.human.key == key and play.match_spec().human == "Protoss"
     assert second.value() == current and play.state.match.bot.identity == game.sides[1].identity
@@ -1298,13 +1298,13 @@ def test_replay_search_and_scroll_keep_selection_on_the_correct_page(play, app):
     tray.select(next(reversed(pair)))
     app.processEvents()
     assert tray.page == 1 and tray.list.rows.rowCount() == 2
-    assert tray.list.currentIndex().data(Qt.UserRole) == next(reversed(pair))
+    assert tray.list.currentIndex().data(Qt.ItemDataRole.UserRole) == next(reversed(pair))
     assert tray.prev.isEnabled() and not tray.next.isEnabled()
     tray.prev.click()
     assert tray.page == 0 and tray.list.verticalScrollBar().value() == 0
     tray.search.setText("red002 vs blue002")
     assert tray.list.rows.rowCount() == 1
-    assert tray.list.rows.index(0).data(Qt.UserRole) == f"{2:064x}"
+    assert tray.list.rows.index(0).data(Qt.ItemDataRole.UserRole) == f"{2:064x}"
     assert not tray.prev.isVisible() and not tray.next.isVisible()
 
 

@@ -740,8 +740,8 @@ def test_foreground_cutoff_and_stale_clock(page, app, tracker, monkeypatch):
     display.update(tracker.read(frame(0)), 1)
     assert display.paint(1.7)
     assert page.host.overlay.t == 0
-    assert page.host.overlay.windowFlags() & Qt.WindowTransparentForInput
-    assert display.readout.windowFlags() & Qt.WindowDoesNotAcceptFocus
+    assert page.host.overlay.windowFlags() & Qt.WindowType.WindowTransparentForInput
+    assert display.readout.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
     display.update(tracker.read(frame(224)), 2)
     display.paint(2.6)
     assert page.host.overlay.t == 10  # waiting must not move beyond loop 224

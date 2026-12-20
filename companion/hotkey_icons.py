@@ -95,9 +95,9 @@ class _Screen:
         left = round(self.left + x * self.scale - size / 2)
         top = round(y * self.scale - size / 2)
         # Fresh pixels only. A copy of the source image could retain screenshot metadata.
-        tile = QImage(size, size, QImage.Format_ARGB32_Premultiplied)
+        tile = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
         with QPainter(tile) as painter:
-            painter.setCompositionMode(QPainter.CompositionMode_Source)
+            painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Source)
             painter.drawImage(tile.rect(), self.image, QRect(left, top, size, size))
         return tile
 

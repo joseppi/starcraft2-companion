@@ -52,7 +52,7 @@ def test_queenbot_switch_pins_map_and_keeps_builtin_choices(page, app):
     page.replays.click()
     page.enemies.search.setText("preset")
     item = page.enemies.list.rows.index(0)
-    assert item.data(Qt.UserRole) == PRESET
+    assert item.data(Qt.ItemDataRole.UserRole) == PRESET
     page.enemies.list.clicked.emit(item)
     app.processEvents()
     assert page.ready and page.custom.panel.fixed.text() == queenbot.ARENA

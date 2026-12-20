@@ -35,8 +35,8 @@ from .vod_ui import activate_link, show_choices, video_icon
 class Divider(QSplitterHandle):
     def __init__(self, splitter):
         super().__init__(splitter.orientation(), splitter)
-        self.setFocusPolicy(Qt.StrongFocus)
-        if self.orientation() == Qt.Vertical:
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        if self.orientation() == Qt.Orientation.Vertical:
             self.setAccessibleName("Resize preview sections")
             self.setToolTip("Drag to resize · Double-click to restore proportions")
         elif isinstance(splitter, PreviewSplit):
@@ -50,31 +50,33 @@ class Divider(QSplitterHandle):
         active = self.underMouse() or self.hasFocus()
         with QPainter(self) as p:
             width, height = self.width(), self.height()
-            if self.orientation() == Qt.Vertical:
+            if self.orientation() == Qt.Orientation.Vertical:
                 p.translate(width, 0)
                 p.rotate(90)
                 width, height = height, width
             x = width // 2
             p.fillRect(x, 0, 1, height, QColor("#27394d"))
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(Qt.NoPen)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#69e3cb" if active else "#546e88"))
             p.drawRoundedRect(x - 2, height // 2 - 25, 5, 50, 2.5, 2.5)
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.splitter().reset_sizes()
             event.accept()
         else:
             super().mouseDoubleClickEvent(event)
 
     def keyPressEvent(self, event):
-        vertical = self.orientation() == Qt.Vertical
-        back, forward = (Qt.Key_Up, Qt.Key_Down) if vertical else (Qt.Key_Left, Qt.Key_Right)
+        vertical = self.orientation() == Qt.Orientation.Vertical
+        back, forward = (
+            (Qt.Key.Key_Up, Qt.Key.Key_Down) if vertical else (Qt.Key.Key_Left, Qt.Key.Key_Right)
+        )
         if event.key() in (back, forward):
             pos = self.y() if vertical else self.x()
             self.moveSplitter(pos + (16 if event.key() == forward else -16))
-        elif event.key() == Qt.Key_Home:
+        elif event.key() == Qt.Key.Key_Home:
             self.splitter().reset_sizes()
         else:
             super().keyPressEvent(event)
@@ -82,8 +84,8 @@ class Divider(QSplitterHandle):
 
 class SidebarSplit(QSplitter):
     def __init__(self, folder, key, sidebar, detail, empty, heading):
-        super().__init__(Qt.Horizontal)
-        self.settings = QSettings(str(folder / "windows.ini"), QSettings.IniFormat)
+        super().__init__(Qt.Orientation.Horizontal)
+        self.settings = QSettings(str(folder / "windows.ini"), QSettings.Format.IniFormat)
         self.key = "sidebars/" + key
         self.collapsed_key = "sidebarsHidden/" + key
         self.preferred = self.settings.value(self.key, 0, type=int)
@@ -97,7 +99,7 @@ class SidebarSplit(QSplitter):
             control.setFixedSize(29, 28)
             control.setToolTip(title)
             control.setAccessibleName(title)
-            control.setCursor(Qt.PointingHandCursor)
+            control.setCursor(Qt.CursorShape.PointingHandCursor)
             control.setStyleSheet("padding:0; font:600 19px 'Segoe UI';")
             control.clicked.connect(lambda: self.set_collapsed(not self.sidebar.isHidden()))
         heading.addWidget(self.toggle)
@@ -178,12 +180,12 @@ class PreviewSplit(QSplitter):
 
     proportions_changed = Signal()
 
-    def __init__(self, folder, key, defaults=(45, 55), orientation=Qt.Vertical):
+    def __init__(self, folder, key, defaults=(45, 55), orientation=Qt.Orientation.Vertical):
         super().__init__(orientation)
         self.setChildrenCollapsible(False)
         self.setHandleWidth(12)
         self.settings = (
-            QSettings(str(folder / "windows.ini"), QSettings.IniFormat) if folder else None
+            QSettings(str(folder / "windows.ini"), QSettings.Format.IniFormat) if folder else None
         )
         self.key = "previewSplits/" + key
         self.collapse_key = "previewCollapsed/" + key
@@ -270,13 +272,13 @@ class PreviewSplit(QSplitter):
 class OpeningCard(QStyledItemDelegate):
     """Draw links in the subtitle without creating a child window per card."""
 
-    details = Qt.UserRole + 1
-    default_choice = Qt.UserRole + 2
-    arriving = Qt.UserRole + 3
-    links = Qt.UserRole + 4
-    map_card = Qt.UserRole + 5
-    replay_ticket = Qt.UserRole + 8
-    build_card = Qt.UserRole + 9
+    details = Qt.ItemDataRole.UserRole + 1
+    default_choice = Qt.ItemDataRole.UserRole + 2
+    arriving = Qt.ItemDataRole.UserRole + 3
+    links = Qt.ItemDataRole.UserRole + 4
+    map_card = Qt.ItemDataRole.UserRole + 5
+    replay_ticket = Qt.ItemDataRole.UserRole + 8
+    build_card = Qt.ItemDataRole.UserRole + 9
     height = 96
     link_step = 24
 
@@ -321,7 +323,9 @@ class OpeningCard(QStyledItemDelegate):
         x = area.left()
         if separator:
             painter.setPen(QColor("#9eb6ce"))
-            painter.drawText(QRect(x, area.top(), 14, area.height()), Qt.AlignCenter, "·")
+            painter.drawText(
+                QRect(x, area.top(), 14, area.height()), Qt.AlignmentFlag.AlignCenter, "·"
+            )
             x += 14
         boxes = []
         step = (area.right() - x + 1) // len(links)
@@ -399,8 +403,8 @@ class OpeningCard(QStyledItemDelegate):
                 art,
                 scale,
                 CardChrome(
-                    selected=bool(option.state & QStyle.State_Selected),
-                    hovered=bool(option.state & QStyle.State_MouseOver),
+                    selected=bool(option.state & QStyle.StateFlag.State_Selected),
+                    hovered=bool(option.state & QStyle.StateFlag.State_MouseOver),
                     status_badge=status,
                     status_accent=armed,
                     links=links,
@@ -423,8 +427,8 @@ class OpeningCard(QStyledItemDelegate):
                 rect,
                 item,
                 {item.card.race: self.parent().replay_art},
-                bool(option.state & QStyle.State_Selected),
-                bool(option.state & QStyle.State_MouseOver),
+                bool(option.state & QStyle.StateFlag.State_Selected),
+                bool(option.state & QStyle.StateFlag.State_MouseOver),
                 scale,
             )
             boxes = [
@@ -442,13 +446,15 @@ class OpeningCard(QStyledItemDelegate):
         separator = 14 if links and subtitle else 0
         reserve = self.link_step * len(links) + separator
         count = len(quantities)
-        selected = option.state & QStyle.State_Selected
-        hovered = option.state & QStyle.State_MouseOver
+        selected = option.state & QStyle.StateFlag.State_Selected
+        hovered = option.state & QStyle.StateFlag.State_MouseOver
         card = option.rect.adjusted(0, 1, -5, -6)
         bounds = card.adjusted(11, 7, -10, -7)
         painter.save()
         painter.setClipRect(option.rect)
-        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        painter.setRenderHints(
+            QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+        )
         painter.setPen(QPen(QColor("#418982" if selected else "#344e69" if hovered else "#223247")))
         painter.setBrush(QColor("#193538" if selected else "#19293b" if hovered else "#111c2a"))
         painter.drawRoundedRect(card, 9, 9)
@@ -458,15 +464,15 @@ class OpeningCard(QStyledItemDelegate):
 
         def style(size, bold=False):
             font.setPixelSize(round(size * scale))
-            font.setWeight(QFont.DemiBold if bold else QFont.Normal)
+            font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
             painter.setFont(font)
             return painter.fontMetrics()
 
         def line(text, area, color):
             painter.setPen(QColor(color))
             metrics = painter.fontMetrics()
-            text = metrics.elidedText(text, Qt.ElideRight, area.width())
-            painter.drawText(area, Qt.AlignVCenter | Qt.AlignLeft, text)
+            text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, area.width())
+            painter.drawText(area, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text)
 
         # This line has reserved space. Eliding a rounded font advance can cut
         # the last digits off TvT timings on fractional Windows display scales.
@@ -479,20 +485,20 @@ class OpeningCard(QStyledItemDelegate):
             bounds.left(), bounds.bottom() - 21, style(12).horizontalAdvance(meta) + 2, 22
         )
         painter.setPen(QColor(GOLD if clock.startswith("Ready ") else "#a8bed6"))
-        painter.drawText(footer, Qt.AlignVCenter | Qt.AlignLeft, meta)
+        painter.drawText(footer, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, meta)
         if tag and (
             not timed or footer.width() + style(12, True).horizontalAdvance(tag) + 22 <= room
         ):
-            palette = STYLES if isinstance(index.data(Qt.UserRole), str) else TAGS
+            palette = STYLES if isinstance(index.data(Qt.ItemDataRole.UserRole), str) else TAGS
             fg, bg, _ = palette[tag]
             badge = QRect(
                 footer.right() + 9, footer.top(), style(12, True).horizontalAdvance(tag) + 14, 22
             )
             painter.setBrush(QColor(bg))
-            painter.setPen(Qt.NoPen)
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(badge, 5, 5)
             painter.setPen(QColor(fg))
-            painter.drawText(badge, Qt.AlignCenter, tag)
+            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, tag)
             footer.setRight(badge.right())
         if armed:
             label = QRect(
@@ -503,7 +509,7 @@ class OpeningCard(QStyledItemDelegate):
                 footer.setRight(label.right())
             else:
                 dot = QRect(label.left(), label.top() + 8, 7, 7)
-                painter.setPen(Qt.NoPen)
+                painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor("#69e3cb"))
                 painter.drawEllipse(dot)
                 footer.setRight(dot.right())
@@ -515,17 +521,19 @@ class OpeningCard(QStyledItemDelegate):
             width = style(11, True).horizontalAdvance("Default") + 15
             flag = QRect(bounds.right() - width + 1, bounds.top(), width, 19)
             painter.setBrush(QColor("#f4f8ff"))
-            painter.setPen(Qt.NoPen)
+            painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(flag, 9, 9)
             painter.setPen(QColor("#102032"))
-            painter.drawText(flag, Qt.AlignCenter, "Default")
+            painter.drawText(flag, Qt.AlignmentFlag.AlignCenter, "Default")
             title.setRight(flag.left() - 6)
         color = "#a0fff0" if selected else "#edf4ff"
         metrics = style(14, True)
         if metrics.horizontalAdvance(name) > title.width():
             metrics = style(13, True)
         block = title.adjusted(0, 0, 0, 14 + extra)
-        flags = Qt.AlignLeft | Qt.AlignVCenter | Qt.TextWordWrap
+        flags = (
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap
+        )
         wrapped = metrics.horizontalAdvance(name) > title.width() and block.contains(
             metrics.boundingRect(block, flags, name)
         )
@@ -575,7 +583,9 @@ class OpeningCard(QStyledItemDelegate):
                     target, visible = self.icon_rect(bounds, count, footer.width(), title, lines[0])
                     summary.setRight(target.left() - 9)
         if count:
-            strip = index.data(Qt.DecorationRole).pixmap(QSize(ARMY_SLOT * count, ARMY_SLOT), 1.0)
+            strip = index.data(Qt.ItemDataRole.DecorationRole).pixmap(
+                QSize(ARMY_SLOT * count, ARMY_SLOT), 1.0
+            )
             painter.drawPixmap(target, strip, QRect(0, 0, visible * ARMY_SLOT, ARMY_SLOT))
             painter.save()
             side = target.height()
@@ -585,17 +595,19 @@ class OpeningCard(QStyledItemDelegate):
                 width = max(metrics.height(), metrics.horizontalAdvance(text) + 6)
                 badge = QRect(0, 0, width, metrics.height())
                 badge.moveBottomRight(target.bottomRight() - QPoint((visible - 1 - i) * side, 0))
-                painter.setPen(Qt.NoPen)
+                painter.setPen(Qt.PenStyle.NoPen)
                 painter.setBrush(QColor("#091522"))
                 painter.drawRoundedRect(badge, 5, 5)
                 painter.setPen(QColor("#f2f8ff"))
-                painter.drawText(badge, Qt.AlignCenter, text)
+                painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, text)
             painter.restore()
         if links:
             summary.setRight(summary.right() - reserve)
             metrics = style(12 if wrapped or subtitle_width > summary.width() else 13)
             first = (
-                lines[1] if lines else metrics.elidedText(subtitle, Qt.ElideRight, summary.width())
+                lines[1]
+                if lines
+                else metrics.elidedText(subtitle, Qt.TextElideMode.ElideRight, summary.width())
             )
             length = min(summary.width(), metrics.horizontalAdvance(first))
             area = QRect(summary.left() + length, summary.top(), reserve, summary.height())
@@ -618,8 +630,8 @@ class OpeningTitle(QLabel):
         super().__init__()
         self.wrap = wrap
         self.setObjectName(style)
-        self.setTextFormat(Qt.PlainText)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
 
     def fitted(self):
         font, text, width = self.font(), self.text(), self.width()
@@ -633,14 +645,16 @@ class OpeningTitle(QLabel):
             lines = OpeningCard.split_summary(text, metrics, width)
             if lines and 2 * metrics.height() <= self.height():
                 return font, "\n".join(lines[1:])
-        return font, metrics.elidedText(text, Qt.ElideRight, width)
+        return font, metrics.elidedText(text, Qt.TextElideMode.ElideRight, width)
 
     def paintEvent(self, event):
         font, text = self.fitted()
         with QPainter(self) as painter:
             painter.setFont(font)
             painter.setPen(self.palette().windowText().color())
-            painter.drawText(self.rect(), Qt.AlignVCenter | Qt.AlignLeft, text)
+            painter.drawText(
+                self.rect(), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, text
+            )
 
 
 class OpeningList(QListWidget):
@@ -649,8 +663,8 @@ class OpeningList(QListWidget):
         self.folder = folder
         self.map_hover = None
         self.setItemDelegate(OpeningCard(self))
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
         self.setUniformItemSizes(True)
         self.setMouseTracking(True)
         self.hover = QTimer(self)
@@ -681,14 +695,19 @@ class OpeningList(QListWidget):
 
     def viewportEvent(self, event):
         kind = event.type()
-        if kind == QEvent.ToolTip:
+        if kind == QEvent.Type.ToolTip:
             return True
         if (
-            kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick, QEvent.MouseButtonRelease)
-            and event.button() == Qt.LeftButton
+            kind
+            in (
+                QEvent.Type.MouseButtonPress,
+                QEvent.Type.MouseButtonDblClick,
+                QEvent.Type.MouseButtonRelease,
+            )
+            and event.button() == Qt.MouseButton.LeftButton
         ):
             target = self.link_at(event.position().toPoint())
-            if kind == QEvent.MouseButtonRelease:
+            if kind == QEvent.Type.MouseButtonRelease:
                 pressed, self.pressed_link = self.pressed_link, None
                 if pressed:
                     if pressed == target:
@@ -698,19 +717,19 @@ class OpeningList(QListWidget):
                     return True
             elif target:
                 self.cancel_summary()
-                self.pressed_link = target if kind == QEvent.MouseButtonPress else None
+                self.pressed_link = target if kind == QEvent.Type.MouseButtonPress else None
                 return True
-        if kind in (QEvent.Leave, QEvent.Hide, QEvent.DragEnter):
+        if kind in (QEvent.Type.Leave, QEvent.Type.Hide, QEvent.Type.DragEnter):
             self.pressed_link = None
         if kind in (
-            QEvent.Leave,
-            QEvent.Hide,
-            QEvent.MouseButtonPress,
-            QEvent.DragEnter,
-            QEvent.WindowDeactivate,
+            QEvent.Type.Leave,
+            QEvent.Type.Hide,
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.DragEnter,
+            QEvent.Type.WindowDeactivate,
         ):
-            self.cancel_summary(crossing=kind == QEvent.Leave)
-        elif kind == QEvent.MouseMove and not event.buttons():
+            self.cancel_summary(crossing=kind == QEvent.Type.Leave)
+        elif kind == QEvent.Type.MouseMove and not event.buttons():
             pos = event.position().toPoint()
             idx = self.indexAt(pos).row()
             target = self.link_at(pos)
@@ -718,7 +737,7 @@ class OpeningList(QListWidget):
                 self.cancel_summary(crossing=not target)
                 if target:
                     self.itemDelegate().hovered = target
-                    self.viewport().setCursor(Qt.PointingHandCursor)
+                    self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
                     self.viewport().update()
                 if idx >= 0:
                     self.hover_row = idx
@@ -802,7 +821,7 @@ class OpeningList(QListWidget):
             self.replay_art = pack
             self.setUniformItemSizes(False)
             item.setData(OpeningCard.replay_ticket, ticket((replay_card,), links))
-        item.setData(Qt.UserRole, key)
+        item.setData(Qt.ItemDataRole.UserRole, key)
         units = tuple(kind for kind, _ in army)
         quantities = tuple(n for _, n in army)
         item.setData(OpeningCard.details, (subtitle, meta, tag, quantities, armed))
@@ -817,7 +836,8 @@ class OpeningList(QListWidget):
         item.setToolTip(text)
         extra = [map_card.title, map_card.detail] if map_card else []
         item.setData(
-            Qt.AccessibleTextRole, "\n".join([text, *extra, *(link.label for link in links)])
+            Qt.ItemDataRole.AccessibleTextRole,
+            "\n".join([text, *extra, *(link.label for link in links)]),
         )
         item.setSizeHint(QSize(190, OpeningCard.height))
         if units:

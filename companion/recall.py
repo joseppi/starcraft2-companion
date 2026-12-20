@@ -63,9 +63,9 @@ class Choices(QScrollArea):
 
     def __init__(self, cues, pack):
         super().__init__()
-        self.setFrameShape(QFrame.NoFrame)
+        self.setFrameShape(QFrame.Shape.NoFrame)
         self.setWidgetResizable(True)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setWidget(QWidget())
         self.setAccessibleName("Choose the next action")
         self.setStyleSheet("""
@@ -80,11 +80,11 @@ class Choices(QScrollArea):
         self.mistake = None
         for name, cue in sorted({c.label: c for c in cues}.items()):
             item = QToolButton(self.widget())
-            item.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            item.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
             item.setIcon(pack.icon(cue))
             item.setAccessibleName(name)
             item.setToolTip(name)
-            item.setCursor(Qt.PointingHandCursor)
+            item.setCursor(Qt.CursorShape.PointingHandCursor)
             item.clicked.connect(lambda checked=False, s=name: self.picked.emit(s))
             self.buttons[name] = item
 
@@ -136,11 +136,11 @@ class Choices(QScrollArea):
                         ),
                     )
                     text = "\n".join(
-                        metrics.elidedText(s, Qt.ElideMiddle, width)
+                        metrics.elidedText(s, Qt.TextElideMode.ElideMiddle, width)
                         for s in (name[:at], name[at + 1 :])
                     )
                 else:
-                    text = metrics.elidedText(name, Qt.ElideMiddle, width)
+                    text = metrics.elidedText(name, Qt.TextElideMode.ElideMiddle, width)
             item.setText(text.replace("&", "&&"))
 
 
@@ -187,7 +187,7 @@ class RecallDrill(QWidget):
         lower = row(self.feedback, self.reveal, self.retry)
         lower.setStretch(0, 1)
         layout.addLayout(lower)
-        escape = QShortcut(QKeySequence(Qt.Key_Escape), self)
+        escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
         escape.activated.connect(self.exit.click)
         self.show_choices()
 

@@ -141,7 +141,7 @@ def test_zoom_identifies_tech_buildings_without_cluttering_the_full_map(app, mon
     pool = field.Marker(1, "Spawning Pool", "structure", 0, 0, 1.5, 1, 1, False)
     drawn = []
     monkeypatch.setattr(arena.shared, "paint_icon", lambda p, a, r, name: drawn.append(name))
-    canvas = QImage(100, 100, QImage.Format_ARGB32)
+    canvas = QImage(100, 100, QImage.Format.Format_ARGB32)
     with QPainter(canvas) as p:
         for zoom in (1, 4):
             view.zoom = zoom
@@ -164,13 +164,13 @@ def test_camera_can_pan_zoom_and_reset_without_any_game_handle(app):
         assert (pivot.x() - r.x()) / r.width() == pytest.approx(
             (pivot.x() - moved.x()) / moved.width()
         )
-        QTest.keyClick(view, Qt.Key_Right)
+        QTest.keyClick(view, Qt.Key.Key_Right)
         assert view.viewport().left() < moved.left()
         view.pan(QPointF(5000, 5000))
         assert view.viewport().left() == pytest.approx(0, abs=0.001)
         view.magnify(200)
         assert view.zoom == 12
-        QTest.keyClick(view, Qt.Key_Space)
+        QTest.keyClick(view, Qt.Key.Key_Space)
         assert view.viewport() == r
     finally:
         view.close()

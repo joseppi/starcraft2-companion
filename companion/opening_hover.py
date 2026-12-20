@@ -21,13 +21,15 @@ class OpeningTimelineHover(QFrame):
     def __init__(self, parent):
         super().__init__(
             parent,
-            Qt.ToolTip | Qt.WindowDoesNotAcceptFocus | Qt.FramelessWindowHint,
+            Qt.WindowType.ToolTip
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+            | Qt.WindowType.FramelessWindowHint,
         )
         self.setObjectName("openingTimelineHover")
         self.setAccessibleName("Opening timeline preview")
-        self.setFocusPolicy(Qt.NoFocus)
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setStyleSheet("""
             QFrame#openingTimelineHover {
                 background: #0f1c2b;
@@ -65,10 +67,10 @@ class OpeningTimelineHover(QFrame):
 
         self.badge = QLabel()
         self.badge.setObjectName("hoverBadge")
-        self.badge.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.timing = QLabel()
         self.timing.setObjectName("hoverTiming")
-        self.timing.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.timing.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
         header = row(titles, self.badge, self.timing, gap=8)
         header.setStretch(0, 1)

@@ -60,14 +60,14 @@ def drag(guide, width, *, back=None):
     start = handle.rect().center()
     anchor = handle.mapToGlobal(start)
     before = guide.panel.width()
-    QTest.mousePress(handle, Qt.LeftButton, pos=start)
+    QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=start)
     for target in [width] if back is None else [width, back]:
         dest = anchor + QPoint(before - target, 0)
         QTest.mouseMove(handle, handle.mapFromGlobal(dest))
         assert guide.enabled
         if target < CLOSE_BELOW:
             assert guide.release.isVisible() and "Release" in guide.release.text()
-    QTest.mouseRelease(handle, Qt.LeftButton, pos=handle.mapFromGlobal(dest))
+    QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=handle.mapFromGlobal(dest))
 
 
 def test_drag_preview_cancel_threshold_and_restart(desktop, app):
@@ -101,11 +101,11 @@ def test_drag_preview_cancel_threshold_and_restart(desktop, app):
     p.show_guide.click()
     p.apply()
     assert g.panel.width() == 348 and g.panel.isVisible()
-    QTest.mouseDClick(g.handle, Qt.LeftButton)
+    QTest.mouseDClick(g.handle, Qt.MouseButton.LeftButton)
     assert g.panel.width() == DEFAULT_WIDTH
-    QTest.keyClick(g.handle, Qt.Key_Left)
+    QTest.keyClick(g.handle, Qt.Key.Key_Left)
     assert g.panel.width() == DEFAULT_WIDTH + 16
-    QTest.keyClick(g.handle, Qt.Key_Home)
+    QTest.keyClick(g.handle, Qt.Key.Key_Home)
     assert g.panel.width() == DEFAULT_WIDTH
     g.dismiss.click()
     assert not g.enabled and g.done == {"find"}
@@ -229,19 +229,19 @@ def test_shortcuts_highlight_without_starting_preview(desktop, app, monkeypatch,
         assert cue.isVisible() and cue.target is target and target.isVisible()
         assert cue.source is dialog.sections
         pos = check_landing(dialog, target)
-        assert cue.testAttribute(Qt.WA_TransparentForMouseEvents)
+        assert cue.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         assert dialog.focusWidget() is target
         assert not w.trial and not w.match_overlay.testing and not guide.done
         opened.append(key)
         if len(opened) > 1:
-            QTest.mouseClick(target, Qt.LeftButton, pos=pos)
+            QTest.mouseClick(target, Qt.MouseButton.LeftButton, pos=pos)
             assert guide.done == {key}
         dialog.reject()
         return 0
 
     monkeypatch.setattr(Preferences, "exec", inspect)
     for attempt in range(2):
-        QTest.mouseClick(guide.shortcuts[key], Qt.LeftButton)
+        QTest.mouseClick(guide.shortcuts[key], Qt.MouseButton.LeftButton)
         cue = GuideCue.current(w)
         if cue:
             assert cue.source is guide.shortcuts[key] and cue.target is w.settings
@@ -278,7 +278,9 @@ def test_getting_started_stays_accessible_at_every_text_size(app, service):
             app.processEvents()
             tab = dialog.tabs.tabBar()
             assert tab.sizeHint().width() <= tab.width()
-            QTest.mouseClick(tab, Qt.LeftButton, pos=tab.tabRect(tab.count() - 1).center())
+            QTest.mouseClick(
+                tab, Qt.MouseButton.LeftButton, pos=tab.tabRect(tab.count() - 1).center()
+            )
             assert dialog.show_guide.isVisible() and dialog.guide_page.status.text() == "Off"
             dialog.reject()
         w.guide.toggle.click()

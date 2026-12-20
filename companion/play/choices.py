@@ -173,20 +173,20 @@ class TicketRows(QAbstractListModel):
 
     def flags(self, index):
         flags = super().flags(index)
-        return flags | Qt.ItemIsDragEnabled if self.view.dragEnabled() else flags
+        return flags | Qt.ItemFlag.ItemIsDragEnabled if self.view.dragEnabled() else flags
 
-    def data(self, index, role=Qt.DisplayRole):
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid() or not 0 <= index.row() < len(self.keys):
             return None
         key = self.keys[index.row()]
-        if role == Qt.UserRole:
+        if role == Qt.ItemDataRole.UserRole:
             return key
         entry = self.view.entries.get(key)
         if not entry:
             return None
-        if role in (Qt.DisplayRole, Qt.AccessibleTextRole):
+        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.AccessibleTextRole):
             return entry.title if isinstance(entry, Replay) else f"{entry.player} · {entry.title}"
-        if role in (Qt.ToolTipRole, Qt.AccessibleDescriptionRole):
+        if role in (Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleDescriptionRole):
             if item := shared.listing(entry.sides if self.view.replays else (entry,)):
                 return item.description
             if isinstance(entry, Replay):
@@ -202,7 +202,7 @@ class TicketCard(QStyledItemDelegate):
         self.browser = shared.ticket_art.TicketDelegate(view)
 
     def sizeHint(self, option, index):
-        entry = self.view.entries.get(index.data(Qt.UserRole))
+        entry = self.view.entries.get(index.data(Qt.ItemDataRole.UserRole))
         if self.browser and (self.view.replays or (entry and entry.card)):
             return self.browser.sizeHint(option, index, None if self.view.replays else entry.card)
         if not self.view.replays and entry and getattr(entry, "build", None) is not None:
@@ -210,12 +210,12 @@ class TicketCard(QStyledItemDelegate):
         return QSize(1, self.view.item_height)
 
     def paint(self, painter, option, index):
-        item = self.view.entries[index.data(Qt.UserRole)]
+        item = self.view.entries[index.data(Qt.ItemDataRole.UserRole)]
         rect = option.rect.adjusted(0, 0, 0, -6)
-        selected = self.view.selected == index.data(Qt.UserRole) or (
-            self.view.hasFocus() and option.state & QStyle.State_Selected
+        selected = self.view.selected == index.data(Qt.ItemDataRole.UserRole) or (
+            self.view.hasFocus() and option.state & QStyle.StateFlag.State_Selected
         )
-        hover = bool(option.state & QStyle.State_MouseOver)
+        hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         if ticket := shared.listing(item.sides if self.view.replays else (item,)):
             shared.ticket_art.draw_ticket(
                 painter, rect, ticket, self.view.art.races, selected, hover, self.view.scale
@@ -231,7 +231,9 @@ class TicketCard(QStyledItemDelegate):
             )
             return
         painter.save()
-        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        painter.setRenderHints(
+            QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+        )
         if isinstance(item, Replay):
             replay_ticket(painter, rect, item, self.view.art, self.view.scale, selected, hover)
         else:
@@ -262,21 +264,21 @@ class Choices(QListView):
         self.setItemDelegate(TicketCard(self))
         self.setUniformItemSizes(games)
         self.setMouseTracking(True)
-        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setMinimumSize(125, 75)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         self.setStyleSheet("QListView {background:transparent; border:0; padding:0;}")
         self.setDragEnabled(not games)
-        self.setDefaultDropAction(Qt.CopyAction)
+        self.setDefaultDropAction(Qt.DropAction.CopyAction)
         if not games:
-            self.setDragDropMode(QAbstractItemView.DragOnly)
-        self.setCursor(Qt.PointingHandCursor)
+            self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.clicked.connect(self.pick)
         self.empty = label("", "hint", True)
-        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setParent(self.viewport())
-        self.empty.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.empty.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.empty.hide()
 
     def adapted(self, side):
@@ -284,7 +286,7 @@ class Choices(QListView):
 
     def pick(self, index):
         if index.isValid():
-            self.picked.emit(index.data(Qt.UserRole))
+            self.picked.emit(index.data(Qt.ItemDataRole.UserRole))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -293,7 +295,7 @@ class Choices(QListView):
 
     def keyPressEvent(self, event):
         if (
-            event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space)
+            event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
             and self.currentIndex().isValid()
         ):
             self.pick(self.currentIndex())
@@ -306,16 +308,20 @@ class Choices(QListView):
         if not item.isValid() or not self.dragEnabled():
             return
         mime = QMimeData()
-        mime.setData(self.mime, str(item.data(Qt.UserRole)).encode("ascii"))
+        mime.setData(self.mime, str(item.data(Qt.ItemDataRole.UserRole)).encode("ascii"))
         drag = QDrag(self)
         drag.setMimeData(mime)
         rect = self.visualRect(item).intersected(self.viewport().rect())
         drag.setPixmap(
             self.viewport()
             .grab(rect)
-            .scaled(QSize(330, 100), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            .scaled(
+                QSize(330, 100),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
         )
-        drag.exec(Qt.CopyAction)
+        drag.exec(Qt.DropAction.CopyAction)
         drag.deleteLater()
 
 
@@ -331,10 +337,10 @@ class Slot(QFrame):
         self.setAcceptDrops(True)
         self.setObjectName("practiceSlot")
         self.setMinimumWidth(140)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         content = box(self, 12, 3)
         self.player = label("", "title")
-        self.player.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.player.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
         self.badge = label("", "hint")
         self.tag = label()
         self.clear_button = button("×", self.cleared.emit, "flat", f"Clear {heading.lower()}")
@@ -349,9 +355,9 @@ class Slot(QFrame):
         content.addWidget(self.summary)
         content.addWidget(self.army, 1)
         self.placeholder = label("", "hint", True)
-        self.placeholder.setAlignment(Qt.AlignCenter)
-        self.placeholder.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.placeholder.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.placeholder.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.placeholder.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         content.addWidget(self.placeholder, 1)
         self.build_card = BuildCardView()
         self.build_card.hide()
@@ -443,7 +449,7 @@ class Slot(QFrame):
 
     def dragEnterEvent(self, event):
         if self.selection(event) is not None:
-            event.setDropAction(Qt.CopyAction)
+            event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
             self.border(True)
         else:
@@ -458,7 +464,7 @@ class Slot(QFrame):
         key = self.selection(event)
         if key is not None:
             self.choices.picked.emit(key)
-            event.setDropAction(Qt.CopyAction)
+            event.setDropAction(Qt.DropAction.CopyAction)
             event.accept()
         else:
             event.ignore()
@@ -476,20 +482,20 @@ class Tray(QWidget):
         self.filtered = []
         self.page = 0
         self.setMinimumWidth(177)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Ignored)
         layout = box(self, gap=8)
         title = "Replays" if games else "Opponent openings" if opponent else "Your openings"
         self.source = combo(["Library", "All replays" if games else "All openings"])
         self.source.setAccessibleName(title + " source")
         self.source.setCurrentIndex(int(opponent or games))
         self.search = QLineEdit()
-        self.search.addAction(symbol("search"), QLineEdit.LeadingPosition)
+        self.search.addAction(symbol("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.search.setClearButtonEnabled(True)
         self.search.setAccessibleName("Search " + title.lower())
         self.search.setPlaceholderText("Search replays" if games else "Search")
         self.search.setMinimumWidth(50)
-        self.search.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.source.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.search.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.source.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         if games:
             layout.addWidget(self.source)
             layout.addWidget(self.search)
@@ -502,7 +508,7 @@ class Tray(QWidget):
             self.style_filter = combo(["All strategies", *PRACTICE_FILTERS])
             for box_, name in ((self.race, "race"), (self.style_filter, "strategy")):
                 box_.setAccessibleName(title + " " + name)
-                box_.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                box_.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
                 box_.setMinimumWidth(75)
                 box_.currentIndexChanged.connect(self.filter)
             layout.addLayout(row(self.race, self.style_filter, gap=7))

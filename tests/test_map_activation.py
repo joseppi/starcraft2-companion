@@ -16,15 +16,15 @@ from companion.sidebar import OpeningList
 
 @pytest.fixture
 def preview():
-    image = QImage(160, 80, QImage.Format_RGB32)
-    image.fill(Qt.black)
+    image = QImage(160, 80, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.black)
     return Preview(image, 160, 80, 2, 0, "120")
 
 
 def dispose(app, widget):
     widget.close()
     widget.deleteLater()
-    app.sendPostedEvents(widget, QEvent.DeferredDelete)
+    app.sendPostedEvents(widget, QEvent.Type.DeferredDelete)
 
 
 @pytest.mark.parametrize("replay", [False, True])
@@ -37,25 +37,29 @@ def test_play_uses_the_fitted_map_and_preserves_route_guide(app, preview, replay
     try:
         center = terrain.rect().center()
         margin = QPoint(center.x(), 5)
-        QTest.mouseClick(terrain, Qt.LeftButton, pos=center)
+        QTest.mouseClick(terrain, Qt.MouseButton.LeftButton, pos=center)
         terrain.image = preview.image
-        QTest.mouseClick(terrain, Qt.LeftButton, pos=margin)
-        QTest.mousePress(terrain, Qt.LeftButton, pos=center)
-        QTest.mouseRelease(terrain, Qt.LeftButton, pos=margin)
+        QTest.mouseClick(terrain, Qt.MouseButton.LeftButton, pos=margin)
+        QTest.mousePress(terrain, Qt.MouseButton.LeftButton, pos=center)
+        QTest.mouseRelease(terrain, Qt.MouseButton.LeftButton, pos=margin)
         assert not panel.findChild(MapBoard)
         if terrain.guide:
             monkeypatch.setattr(
-                terrain.guide, "paint_routes", lambda p, r: p.fillRect(0, 0, 4, 4, Qt.red)
+                terrain.guide,
+                "paint_routes",
+                lambda p, r: p.fillRect(0, 0, 4, 4, Qt.GlobalColor.red),
             )
-        QTest.mouseClick(terrain, Qt.LeftButton, pos=center)
+        QTest.mouseClick(terrain, Qt.MouseButton.LeftButton, pos=center)
         board = panel.findChild(MapBoard)
         assert board.isVisible() and board.drawing.draw.isChecked()
-        assert board.camera.tile.pixelColor(0, 0) == QColor(Qt.black if replay else Qt.red)
-        assert preview.image.pixelColor(0, 0) == QColor(Qt.black)
+        assert board.camera.tile.pixelColor(0, 0) == QColor(
+            Qt.GlobalColor.black if replay else Qt.GlobalColor.red
+        )
+        assert preview.image.pixelColor(0, 0) == QColor(Qt.GlobalColor.black)
         board.done.click()
-        app.sendPostedEvents(board, QEvent.DeferredDelete)
+        app.sendPostedEvents(board, QEvent.Type.DeferredDelete)
         terrain.feedback.addWidget(QLabel("Missing map"))
-        QTest.mouseClick(terrain, Qt.LeftButton, pos=center)
+        QTest.mouseClick(terrain, Qt.MouseButton.LeftButton, pos=center)
         assert not panel.findChild(MapBoard)
     finally:
         dispose(app, panel)
@@ -92,18 +96,18 @@ def test_hover_opens_only_the_picture_by_direct_or_diagonal_moves(
         QTest.mouseMove(popup, center)
         QTest.qWait(260)
         assert popup.isVisible()
-        QTest.mouseClick(popup, Qt.LeftButton, pos=QPoint(20, 15))
+        QTest.mouseClick(popup, Qt.MouseButton.LeftButton, pos=QPoint(20, 15))
         assert not cards.findChild(MapBoard)
-        QTest.mouseClick(popup, Qt.LeftButton, pos=center)
+        QTest.mouseClick(popup, Qt.MouseButton.LeftButton, pos=center)
         board = cards.findChild(MapBoard)
         assert board.window() is cards and board.camera.tile == preview.image
         assert board.accessibleName() == "Map 0 drawing board"
         assert not popup.isVisible()
         app.processEvents()
         camera = board.camera
-        QTest.mouseClick(camera, Qt.LeftButton, pos=camera.rect().center())
+        QTest.mouseClick(camera, Qt.MouseButton.LeftButton, pos=camera.rect().center())
         assert board.drawing.undo.isEnabled()
-        QTest.keyClick(camera, Qt.Key_Z, Qt.ControlModifier)
+        QTest.keyClick(camera, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
         assert not board.drawing.undo.isEnabled()
         board.done.click()
         assert cards.currentRow() == 1 and cards.verticalScrollBar().value() == 0

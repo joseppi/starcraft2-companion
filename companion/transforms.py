@@ -126,9 +126,9 @@ class Outline(QWidget):
 
     def __init__(self, parent):
         super().__init__(parent)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WA_NoSystemBackground)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.hide()
 
     def paintEvent(self, event):
@@ -158,14 +158,14 @@ class Gizmo(QWidget):
         self.corners_only = corners_only
         self.setAccessibleName(name)
         self.setObjectName("transformGizmo")
-        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.setMouseTracking(True)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.outline = Outline(visual if visual is not None else self)
         self.drag = None
         self.min_width = 1
         self.max_width = 10000
-        self.setCursor(Qt.OpenHandCursor)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
 
     def sync(self, rect, lo, hi):
         self.min_width = max(1, round(lo))
@@ -193,16 +193,20 @@ class Gizmo(QWidget):
     def hover(self, point):
         corner = self.corner(point)
         if corner:
-            self.setCursor(Qt.SizeFDiagCursor if corner.x() == corner.y() else Qt.SizeBDiagCursor)
+            self.setCursor(
+                Qt.CursorShape.SizeFDiagCursor
+                if corner.x() == corner.y()
+                else Qt.CursorShape.SizeBDiagCursor
+            )
         else:
-            self.setCursor(Qt.OpenHandCursor)
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
 
     def enterEvent(self, event):
         if not self.drag:
             self.hover(event.position().toPoint())
 
     def mousePressEvent(self, event):
-        if event.button() != Qt.LeftButton:
+        if event.button() != Qt.MouseButton.LeftButton:
             event.ignore()
             return
         self.selected.emit()
@@ -213,11 +217,11 @@ class Gizmo(QWidget):
         rect = self.parentWidget().geometry() if self.corners_only else self.geometry()
         self.drag = event.globalPosition().toPoint(), rect, corner
         if not corner:
-            self.setCursor(Qt.ClosedHandCursor)
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
         event.accept()
 
     def mouseMoveEvent(self, event):
-        if self.drag and event.buttons() & Qt.LeftButton:
+        if self.drag and event.buttons() & Qt.MouseButton.LeftButton:
             start, rect, corner = self.drag
             delta = event.globalPosition().toPoint() - start
             if corner:
@@ -229,14 +233,14 @@ class Gizmo(QWidget):
             self.hover(event.position().toPoint())
 
     def mouseReleaseEvent(self, event):
-        if self.drag and event.button() == Qt.LeftButton:
+        if self.drag and event.button() == Qt.MouseButton.LeftButton:
             self.drag = None
             self.hover(event.position().toPoint())
             self.finished.emit()
             event.accept()
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.drag = None
             self.reset.emit()
             event.accept()

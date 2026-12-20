@@ -97,7 +97,7 @@ class TrainingPanel(QWidget):
             self.summary,
             self.note,
         ):
-            field.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             field.setMinimumWidth(0)
             layout.addWidget(field)
         self.hide()

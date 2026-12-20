@@ -48,7 +48,7 @@ def detailed_tile(archive, info, tile):
         return None
     crop = (left * 8, bottom * 8, right * 8, top * 8)
     size = ((right - left) * 8, (top - bottom) * 8)
-    raw = tile.convertToFormat(QImage.Format_RGBA8888)
+    raw = tile.convertToFormat(QImage.Format.Format_RGBA8888)
     base = Image.frombytes("RGBA", raw.size().toTuple(), bytes(raw.constBits())).convert("RGB")
     land = base.convert("L").point(lambda x: 255 if x > 4 else 0)
     surface = Image.new("RGB", size)
@@ -90,4 +90,4 @@ def detailed_tile(archive, info, tile):
         surface, land.resize(size, Image.Resampling.BILINEAR).convert("RGB")
     )
     surface = Image.blend(surface, base.resize(size, Image.Resampling.BICUBIC), 0.30)
-    return QImage(surface.tobytes(), *size, size[0] * 3, QImage.Format_RGB888).copy()
+    return QImage(surface.tobytes(), *size, size[0] * 3, QImage.Format.Format_RGB888).copy()

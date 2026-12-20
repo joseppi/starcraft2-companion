@@ -15,11 +15,11 @@ from .spec import CC, LOOPS
 
 def monochrome(image):
     """Qt's grayscale format discards alpha. Restore it from the source sprite."""
-    gray = image.convertToFormat(QImage.Format_Grayscale8).convertToFormat(
-        QImage.Format_ARGB32_Premultiplied
+    gray = image.convertToFormat(QImage.Format.Format_Grayscale8).convertToFormat(
+        QImage.Format.Format_ARGB32_Premultiplied
     )
     with QPainter(gray) as painter:
-        painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
         painter.drawImage(0, 0, image)
     return gray
 
@@ -48,10 +48,10 @@ class ProductionHistory(QAbstractScrollArea):
         self.setAccessibleDescription(
             "Expand bases to see individual workers. Click an icon to jump."
         )
-        self.setFrameShape(QFrame.NoFrame)
+        self.setFrameShape(QFrame.Shape.NoFrame)
         self.setMinimumSize(178, 78)
         self.setMouseTracking(True)
-        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.viewport().setObjectName("producerRows")
         self.viewport().setStyleSheet("#producerRows {background: #101a28;}")
         self.expanded = False
@@ -64,7 +64,7 @@ class ProductionHistory(QAbstractScrollArea):
         self.flash.setDuration(540)
         self.flash.setStartValue(1.0)
         self.flash.setEndValue(0.0)
-        self.flash.setEasingCurve(QEasingCurve.InQuad)
+        self.flash.setEasingCurve(QEasingCurve.Type.InQuad)
         self.flash.valueChanged.connect(self.viewport().update)
         self.flash.finished.connect(self.fade)
         self.frame = None
@@ -188,7 +188,7 @@ class ProductionHistory(QAbstractScrollArea):
         self.viewport().update()
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and self.bases:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self.bases:
             self.toggle_bases()
         else:
             super().keyPressEvent(event)
@@ -197,7 +197,7 @@ class ProductionHistory(QAbstractScrollArea):
         delta = event.angleDelta()
         if self.horizontalScrollBar().maximum() and (
             delta.x()
-            or event.modifiers() & Qt.ShiftModifier
+            or event.modifiers() & Qt.KeyboardModifier.ShiftModifier
             or not self.verticalScrollBar().maximum()
         ):
             bar = self.horizontalScrollBar()
@@ -230,12 +230,14 @@ class ProductionHistory(QAbstractScrollArea):
         if self.hot != box:
             self.hot = box
             self.viewport().setToolTip(tip)
-            self.viewport().setCursor(Qt.PointingHandCursor)
+            self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
             self.inspected.emit(self.events[i] if i >= 0 else None)
             self.viewport().update()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and (item := self.hit(event.position().toPoint())):
+        if event.button() == Qt.MouseButton.LeftButton and (
+            item := self.hit(event.position().toPoint())
+        ):
             if item[2] is None:
                 self.toggle_bases()
             else:
@@ -256,7 +258,10 @@ class ProductionHistory(QAbstractScrollArea):
             if name not in self.tinted:
                 self.tinted[name] = loss_tint(image)
             image = self.tinted[name]
-        r = QRect(image.rect().topLeft(), image.size().scaled(area.size(), Qt.KeepAspectRatio))
+        r = QRect(
+            image.rect().topLeft(),
+            image.size().scaled(area.size(), Qt.AspectRatioMode.KeepAspectRatio),
+        )
         r.moveCenter(area.center())
         p.setOpacity(0.45 if state == "Under construction" else 0.55 if state == "Planned" else 1)
         p.drawImage(r, image)
@@ -271,7 +276,7 @@ class ProductionHistory(QAbstractScrollArea):
         f.setBold(True)
         p.setFont(f)
         p.setPen(QColor(color))
-        p.drawText(box, Qt.AlignCenter, text)
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
 
     def building(self, p, i, box):
         row = self.rows[i]
@@ -315,7 +320,9 @@ class ProductionHistory(QAbstractScrollArea):
         if not self.rows or self.frame is None:
             return
         with QPainter(self.viewport()) as p:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            p.setRenderHints(
+                QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+            )
             w, h = self.viewport().width(), self.viewport().height()
             yoff = self.verticalScrollBar().value()
             xoff = self.horizontalScrollBar().value()
@@ -421,6 +428,6 @@ class ProductionHistory(QAbstractScrollArea):
                     )
                 p.restore()
             if self.hot:
-                p.setBrush(Qt.NoBrush)
+                p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(QColor("#69e3cb"), 1.5))
                 p.drawRoundedRect(self.hot.adjusted(2, 2, -2, -2), 6, 6)

@@ -52,14 +52,14 @@ def test_confirmed_windows():
 
 def test_icons_fill_the_panel_without_captions(host, service):
     service.configure(Settings(macro_enabled=True, macro_pulse=False))
-    icon = QImage(60, 60, QImage.Format_ARGB32)
-    icon.fill(Qt.red)
+    icon = QImage(60, 60, QImage.Format.Format_ARGB32)
+    icon.fill(Qt.GlobalColor.red)
     for name in ("SCV", "MULE", "Barracks", "Supply Depot"):
         host.pack.images[name] = icon
     report(host, 275)
     image = host.macro.grab().toImage()
     for center in (35, 105, 175, 245):
-        assert all(image.pixelColor(center, y) == Qt.red for y in range(4, 64))
+        assert all(image.pixelColor(center, y) == Qt.GlobalColor.red for y in range(4, 64))
 
 
 @pytest.mark.parametrize("loading,strip,macro", list(product([True, False], repeat=3)))
@@ -92,8 +92,8 @@ def test_announcement_lifecycle(host, service, monkeypatch):
     monkeypatch.setattr(QApplication, "beep", lambda: beeps.append(1))
     service.configure(Settings(macro_enabled=True, macro_sound=True))
     assert report(host, 275)["macro_cycle"] == 0
-    assert host.macro.windowFlags() & Qt.WindowTransparentForInput
-    assert host.macro.testAttribute(Qt.WA_ShowWithoutActivating)
+    assert host.macro.windowFlags() & Qt.WindowType.WindowTransparentForInput
+    assert host.macro.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
     assert host.macro.geometry() == QRect(1616, 742, 280, 68)
     assert host.macro.brightness and len(beeps) == 1
     assert report(host, 275, now=3)["status"] == "Game paused"

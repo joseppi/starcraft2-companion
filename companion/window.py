@@ -75,7 +75,7 @@ class WorkflowArrow(QWidget):
     def __init__(self):
         super().__init__()
         self.setFixedSize(26, 18)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
     def paintEvent(self, event):
         arrow = QPainterPath()
@@ -85,8 +85,16 @@ class WorkflowArrow(QWidget):
         arrow.lineTo(24, 9)
         arrow.lineTo(17, 16)
         with QPainter(self) as painter:
-            painter.setRenderHint(QPainter.Antialiasing)
-            painter.setPen(QPen(QColor("#74d5c7"), 2.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(
+                QPen(
+                    QColor("#74d5c7"),
+                    2.5,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+            )
             painter.drawPath(arrow)
 
 
@@ -249,7 +257,7 @@ class Window(QWidget):
         self.title = OpeningTitle("title", wrap=True)
         self.tag = label()
         self.meta = OpeningTitle("hint")
-        self.meta.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.meta.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.favorite = button("☆", self.fav, tip="Toggle favorite")
         self.options = button("•••", self.menu, tip="More opening options")
         headline = row(self.tag, self.title, self.favorite, self.options)
@@ -275,7 +283,7 @@ class Window(QWidget):
             QPushButton#using:hover {background:#2c445b; border-color:#69e3cb;}
         """)
         self.activate.setMaximumHeight(62)
-        self.activate.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.activate.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         controls.addWidget(self.activate, 1)
         self.preview = Preview(overview=self.pack, folder=service.folder, practice=practice)
         inside.addWidget(self.preview, 1)
@@ -286,14 +294,16 @@ class Window(QWidget):
         self.empty = QWidget()
         blank = box(self.empty)
         blank.addStretch()
-        blank.addWidget(label("Add your first Build Card", "title"), 0, Qt.AlignCenter)
+        blank.addWidget(
+            label("Add your first Build Card", "title"), 0, Qt.AlignmentFlag.AlignCenter
+        )
         blank.addWidget(
             label(
                 "Browse Discover or import a local .SC2Replay to save a Build Card to your Library.",
                 "hint",
             ),
             0,
-            Qt.AlignCenter,
+            Qt.AlignmentFlag.AlignCenter,
         )
         blank.addLayout(
             row(
@@ -336,7 +346,7 @@ class Window(QWidget):
             if QSystemTrayIcon.isSystemTrayAvailable():
                 self.create_tray()
         self.timer = QTimer(self)
-        self.timer.setTimerType(Qt.PreciseTimer)
+        self.timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
         self.tick()
@@ -466,7 +476,7 @@ class Window(QWidget):
             self.play.refresh()
         self.play_tab.setChecked(True)
         self.play.show()
-        self.play_tab.setFocus(Qt.OtherFocusReason)
+        self.play_tab.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def hide_maps(self):
         if self.maps:
@@ -510,13 +520,15 @@ class Window(QWidget):
         menu.addAction("Quit SC2 Companion", lambda: QApplication.exit(0))
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(
-            lambda reason: self.restore() if reason == QSystemTrayIcon.Trigger else None
+            lambda reason: (
+                self.restore() if reason == QSystemTrayIcon.ActivationReason.Trigger else None
+            )
         )
         self.tray.show()
         self.tray_hint_shown = False
 
     def restore(self):
-        self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
         self.show()
         self.raise_()
         self.activateWindow()
@@ -537,7 +549,7 @@ class Window(QWidget):
                 self.tray.showMessage(
                     "SC2 Companion is running in the tray",
                     "Click the tray icon to reopen. Right-click it to quit.",
-                    QSystemTrayIcon.Information,
+                    QSystemTrayIcon.MessageIcon.Information,
                     4000,
                 )
         else:
@@ -626,18 +638,18 @@ class Window(QWidget):
             self.clear.setVisible(available and not self.list.count())
             if not self.list.count() and available:
                 item = QListWidgetItem("No matching openings")
-                item.setFlags(Qt.NoItemFlags)
+                item.setFlags(Qt.ItemFlag.NoItemFlags)
                 self.list.addItem(item)
             self.library_rows = signature
 
     def select(self, current, previous):
         guided = current is self.guided_item
         self.guided_item = None
-        if current and current.data(Qt.UserRole):
-            if self.browsing.select(current.data(Qt.UserRole)):
+        if current and current.data(Qt.ItemDataRole.UserRole):
+            if self.browsing.select(current.data(Qt.ItemDataRole.UserRole)):
                 return
             try:
-                self.service.choose(current.data(Qt.UserRole))
+                self.service.choose(current.data(Qt.ItemDataRole.UserRole))
             except KeyError:
                 self.populate()
                 return
@@ -748,7 +760,7 @@ class Window(QWidget):
         if (
             self.match_overlay.testing
             and self.native
-            and QApplication.applicationState() != Qt.ApplicationActive
+            and QApplication.applicationState() != Qt.ApplicationState.ApplicationActive
             and self.match_overlay.game_area()
         ):
             self.match_overlay.stop_test()
@@ -799,7 +811,9 @@ class Window(QWidget):
         # While Alt-Tabbed, only check for the game's return at the bounds cadence.
         interval = 16 if moving and (self.target or not self.next_bounds) else 100
         if self.timer.interval() != interval:
-            self.timer.setTimerType(Qt.PreciseTimer if interval == 16 else Qt.CoarseTimer)
+            self.timer.setTimerType(
+                Qt.TimerType.PreciseTimer if interval == 16 else Qt.TimerType.CoarseTimer
+            )
             self.timer.setInterval(interval)
         manual = state["manual"]
         seconds = int(state["elapsed"])
@@ -1056,10 +1070,10 @@ class Window(QWidget):
                     self,
                     "Delete opening",
                     "Permanently remove this opening from your library?",
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.No,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
                 )
-                == QMessageBox.Yes
+                == QMessageBox.StandardButton.Yes
             ):
                 s.delete(key)
         except KeyError:
@@ -1137,7 +1151,7 @@ class Window(QWidget):
             page = self.show_tickets(True, replays=False)
             target = page.side.use
             if target.isEnabled() and target.isVisible():
-                target.setFocus(Qt.ShortcutFocusReason)
+                target.setFocus(Qt.FocusReason.ShortcutFocusReason)
                 GuideCue(target, source).start()
         else:
             self.preferences(key)
@@ -1147,7 +1161,7 @@ class Window(QWidget):
         self.tick()
         if self.guide.tank_selected:
             target = self.preview.drill.exit if self.preview.drill else self.activate
-            target.setFocus(Qt.ShortcutFocusReason)
+            target.setFocus(Qt.FocusReason.ShortcutFocusReason)
             cue = GuideCue(target, source)
             self.list.currentItemChanged.connect(cue.cancel)
             cue.start()
@@ -1157,10 +1171,10 @@ class Window(QWidget):
             return
         self.library.set_collapsed(False)
         self.reset_filter(tank.name)
-        self.search.setFocus(Qt.ShortcutFocusReason)
+        self.search.setFocus(Qt.FocusReason.ShortcutFocusReason)
         for index in range(self.list.count()):
             item = self.list.item(index)
-            if is_tank_drop(self.service.builds.get(item.data(Qt.UserRole))):
+            if is_tank_drop(self.service.builds.get(item.data(Qt.ItemDataRole.UserRole))):
                 self.list.scrollToItem(item)
                 self.guided_item = item
                 GuideCue(self.list, source, item=item).start()
@@ -1172,7 +1186,7 @@ class Window(QWidget):
         if customize:
             dlg.sections.setCurrentRow(0 if customize == "overlay" else 2)
             target = dlg.test if customize == "overlay" else dlg.test_loading
-            target.setFocus(Qt.ShortcutFocusReason)
+            target.setFocus(Qt.FocusReason.ShortcutFocusReason)
             QTimer.singleShot(0, dlg, lambda: GuideCue(target, dlg.sections).start())
         if self.keys:
             self.keys.clear()

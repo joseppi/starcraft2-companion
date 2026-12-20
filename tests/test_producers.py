@@ -141,7 +141,7 @@ def test_short_game_without_benchmark_still_has_production():
 
 
 def test_tint_keeps_alpha_and_recognizes_modes_and_replacements():
-    image = QImage(2, 1, QImage.Format_ARGB32)
+    image = QImage(2, 1, QImage.Format.Format_ARGB32)
     image.fill(QColor(4, 100, 200, 125))
     image.setPixelColor(1, 0, QColor(0, 0, 0, 0))
     tint = loss_tint(image)

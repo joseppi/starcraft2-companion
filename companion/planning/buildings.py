@@ -76,7 +76,9 @@ class Buildings(CountCards):
             return
         p = QPainter(self)
         try:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            p.setRenderHints(
+                QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+            )
             h = self.height()
             large = h >= 100 and self.width() >= 1250
             font = p.font()
@@ -89,7 +91,7 @@ class Buildings(CountCards):
                 p.setPen(QColor("#dce8f8"))
                 p.drawText(
                     QRect(0, 0, self.width(), 16),
-                    Qt.AlignCenter,
+                    Qt.AlignmentFlag.AlignCenter,
                     "     ·     ".join(
                         f"{title}  {v}" + (f" +{n}" if n else "")
                         for title, (v, n) in self.totals.items()
@@ -99,10 +101,18 @@ class Buildings(CountCards):
                 for i, (title, (done, pending)) in enumerate(self.totals.items()):
                     r = QRect(left, h // 2 - 22 + 22 * i, 155, 22)
                     p.setPen(QColor("#dce8f8"))
-                    p.drawText(r, Qt.AlignLeft | Qt.AlignVCenter, f"{title}   {done}")
+                    p.drawText(
+                        r,
+                        Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                        f"{title}   {done}",
+                    )
                     if pending:
                         p.setPen(QColor("#ffce78"))
-                        p.drawText(r, Qt.AlignRight | Qt.AlignVCenter, f"+{pending}")
+                        p.drawText(
+                            r,
+                            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                            f"+{pending}",
+                        )
             for name, r in cards:
                 done, pending = self.counts.get(name, (0, 0))
                 self.background(p, r, name, 8)
@@ -117,7 +127,8 @@ class Buildings(CountCards):
                 )
                 image = self.pack.images[name]
                 dst = QRect(
-                    image.rect().topLeft(), image.size().scaled(side, side, Qt.KeepAspectRatio)
+                    image.rect().topLeft(),
+                    image.size().scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio),
                 )
                 dst.moveCenter(r.center())
                 dst.translate(0 if narrow else -10, -8 if narrow else -9 if large else 0)
@@ -130,21 +141,25 @@ class Buildings(CountCards):
                     p.setPen(QColor("#ffce78" if pending else "#92e7da" if done else "#71869e"))
                     p.drawText(
                         r.adjusted(0, 0, 0, -1),
-                        Qt.AlignBottom | Qt.AlignHCenter,
+                        Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter,
                         str(done) + (f"+{pending}" if pending else ""),
                     )
                     continue
                 font.setPixelSize(19 if large else 15)
                 p.setFont(font)
                 p.setPen(QColor("#92e7da" if done else "#71869e"))
-                p.drawText(r.adjusted(0, 4, -6, 0), Qt.AlignRight | Qt.AlignTop, str(done))
+                p.drawText(
+                    r.adjusted(0, 4, -6, 0),
+                    Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
+                    str(done),
+                )
                 if pending:
                     font.setPixelSize(15 if large else 12)
                     p.setFont(font)
                     p.setPen(QColor("#ffce78"))
                     p.drawText(
                         r.adjusted(0, 29 if large else 23, -4, 0),
-                        Qt.AlignRight | Qt.AlignTop,
+                        Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignTop,
                         f"+{pending}",
                     )
                 if large:
@@ -154,8 +169,10 @@ class Buildings(CountCards):
                     text = "Bases" if name == "Command Center" else name
                     p.drawText(
                         r.adjusted(0, 0, 0, -5),
-                        Qt.AlignBottom | Qt.AlignHCenter,
-                        p.fontMetrics().elidedText(text, Qt.ElideRight, r.width() - 4),
+                        Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter,
+                        p.fontMetrics().elidedText(
+                            text, Qt.TextElideMode.ElideRight, r.width() - 4
+                        ),
                     )
         finally:
             p.end()

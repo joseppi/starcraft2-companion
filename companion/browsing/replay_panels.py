@@ -28,17 +28,17 @@ class UnitIcon(QStyledItemDelegate):
 
     def paint(self, painter, option, index):
         grid = self.parent()
-        name, n = index.data(Qt.UserRole)
+        name, n = index.data(Qt.ItemDataRole.UserRole)
         painter.save()
-        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = option.rect.adjusted(2, 2, -2, -2)
         s = grid.scale
         cap = round(84 * s)
         size = min(cap, r.width(), r.height())
         tile = QRect(0, 0, size, size)
         tile.moveCenter(r.center())
-        if option.state & QStyle.State_HasFocus:
-            painter.setBrush(Qt.NoBrush)
+        if option.state & QStyle.StateFlag.State_HasFocus:
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(QColor("#74e4d1"), 2))
             painter.drawRoundedRect(tile, 7, 7)
         paint_icon(painter, grid.art, tile.adjusted(2, 4, -2, -1), name)
@@ -55,7 +55,7 @@ class UnitIcon(QStyledItemDelegate):
             painter.setBrush(QColor("#f20a141f"))
             fg = "#f3f9ff"
         painter.drawRoundedRect(badge, 5, 5)
-        line(painter, badge, text, font_size, fg, True, Qt.AlignCenter)
+        line(painter, badge, text, font_size, fg, True, Qt.AlignmentFlag.AlignCenter)
         painter.restore()
 
 
@@ -67,13 +67,13 @@ class IconGrid(QListWidget):
         self.lost = lost
         self.scale = 1.0
         self.setItemDelegate(UnitIcon(self))
-        self.setViewMode(QListView.IconMode)
-        self.setResizeMode(QListView.Adjust)
-        self.setMovement(QListView.Static)
+        self.setViewMode(QListView.ViewMode.IconMode)
+        self.setResizeMode(QListView.ResizeMode.Adjust)
+        self.setMovement(QListView.Movement.Static)
         self.setUniformItemSizes(True)
-        self.setSelectionMode(QAbstractItemView.NoSelection)
-        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setStyleSheet("QListWidget {background:transparent;border:0;outline:0;}")
         self.setGridSize(QSize(64, 64))
 
@@ -108,9 +108,9 @@ class IconGrid(QListWidget):
             item = self.item(count)
             if item is None:
                 item = QListWidgetItem(self)
-            if item.data(Qt.UserRole) != (kind, n):
+            if item.data(Qt.ItemDataRole.UserRole) != (kind, n):
                 description = f"{kind} · {n} {noun}"
-                item.setData(Qt.UserRole, (kind, n))
+                item.setData(Qt.ItemDataRole.UserRole, (kind, n))
                 item.setText(description)
                 item.setToolTip(description)
             count += 1
@@ -125,7 +125,7 @@ class IconGrid(QListWidget):
 
     def focusInEvent(self, event):
         super().focusInEvent(event)
-        if event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason):
+        if event.reason() in (Qt.FocusReason.TabFocusReason, Qt.FocusReason.BacktabFocusReason):
             self.describe()
 
     def keyPressEvent(self, event):
@@ -162,7 +162,7 @@ def _draw_worker_icon(p, rect):
 def _draw_swords_icon(p, rect):
     cx, cy = rect.center().x(), rect.center().y()
     r = min(rect.width(), rect.height()) * 0.30
-    p.setPen(QPen(QColor("#ff9a6c"), 1.6, Qt.SolidLine, Qt.RoundCap))
+    p.setPen(QPen(QColor("#ff9a6c"), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
     p.drawLine(QPointF(cx - r, cy + r), QPointF(cx + r, cy - r))
     p.drawLine(QPointF(cx + r, cy + r), QPointF(cx - r, cy - r))
     # Hilts
@@ -198,7 +198,7 @@ def _draw_skull_icon(p, rect):
     p.drawRect(
         round(cx - r * 0.42), round(cy + r * 0.35), max(3, round(r * 0.84)), max(2, round(r * 0.45))
     )
-    p.setPen(Qt.NoPen)
+    p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor("#ff8e9c"))
     eye = max(1.2, r * 0.22)
     p.drawEllipse(QPointF(cx - r * 0.32, cy - r * 0.18), eye, eye)
@@ -305,7 +305,7 @@ def _draw_medallion_art(p, art_pair, rect, name, fallback_fn, *, lost_ring=False
     if lost_ring:
         p.save()
         p.setPen(QPen(QColor("#e05d76"), 1.6))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawEllipse(rect)
         sz = max(7, round(rect.width() * 0.42))
         badge = QRect(rect.right() - sz + 2, rect.bottom() - sz + 2, sz, sz)
@@ -337,7 +337,7 @@ def _draw_arrow(p, cx, cy, size, up, color):
             ]
         )
     )
-    p.setPen(Qt.NoPen)
+    p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor(color))
     p.drawPolygon(poly)
 
@@ -358,7 +358,7 @@ class ComparisonHeader(QWidget):
         self.upgrades = (None, None)
         self._hits: list[tuple[QRect, str]] = []
         self.setMouseTracking(True)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(69)
 
     def bind(self, sides, colors, art):
@@ -410,7 +410,7 @@ class ComparisonHeader(QWidget):
             self.setFixedHeight(h)
 
     def event(self, event):
-        if event.type() == QEvent.ToolTip:
+        if event.type() == QEvent.Type.ToolTip:
             pos = event.pos()
             for rect, tip in self._hits:
                 if rect.contains(pos):
@@ -440,7 +440,7 @@ class ComparisonHeader(QWidget):
         xs[-1] = (xs[-1][0], max(30, w - round(6 * s) - xs[-1][0]))
 
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             outer = self.rect().adjusted(1, 1, -1, -1)
             clip = QPainterPath()
             clip.addRoundedRect(outer, 9, 9)
@@ -475,7 +475,7 @@ class ComparisonHeader(QWidget):
                 upg = self.upgrades[idx]
 
                 # Colored left accent bar
-                p.setPen(Qt.NoPen)
+                p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(color))
                 bar_w = max(3, round(4 * s))
                 p.drawRoundedRect(3, ry + 4, bar_w, rh - 8, 2, 2)
@@ -512,7 +512,7 @@ class ComparisonHeader(QWidget):
                     round(16 * s),
                     "#eef6ff",
                     True,
-                    Qt.AlignCenter,
+                    Qt.AlignmentFlag.AlignCenter,
                 )
                 self._hits.append(
                     (QRect(cx, ry, cw, rh), f"{side.player} · Total supply {sup_txt}")
@@ -522,7 +522,13 @@ class ComparisonHeader(QWidget):
                 cx, cw = xs[2]
                 w_txt = str(sup.workers if sup else 0)
                 line(
-                    p, QRect(cx, ry, cw, rh), w_txt, round(16 * s), "#f3c969", True, Qt.AlignCenter
+                    p,
+                    QRect(cx, ry, cw, rh),
+                    w_txt,
+                    round(16 * s),
+                    "#f3c969",
+                    True,
+                    Qt.AlignmentFlag.AlignCenter,
                 )
                 self._hits.append((QRect(cx, ry, cw, rh), f"{side.player} · Workers: {w_txt}"))
 
@@ -530,7 +536,13 @@ class ComparisonHeader(QWidget):
                 cx, cw = xs[3]
                 a_txt = str(sup.army if sup else 0)
                 line(
-                    p, QRect(cx, ry, cw, rh), a_txt, round(16 * s), "#ff9a6c", True, Qt.AlignCenter
+                    p,
+                    QRect(cx, ry, cw, rh),
+                    a_txt,
+                    round(16 * s),
+                    "#ff9a6c",
+                    True,
+                    Qt.AlignmentFlag.AlignCenter,
                 )
                 self._hits.append((QRect(cx, ry, cw, rh), f"{side.player} · Army supply: {a_txt}"))
 
@@ -544,7 +556,7 @@ class ComparisonHeader(QWidget):
                     round(16 * s),
                     "#7fd1ff",
                     True,
-                    Qt.AlignCenter,
+                    Qt.AlignmentFlag.AlignCenter,
                 )
                 m_rate = eco.min_rate if eco else 0
                 self._hits.append(
@@ -561,7 +573,7 @@ class ComparisonHeader(QWidget):
                     round(16 * s),
                     "#6ee7a8",
                     True,
-                    Qt.AlignCenter,
+                    Qt.AlignmentFlag.AlignCenter,
                 )
                 g_rate = eco.gas_rate if eco else 0
                 self._hits.append(
@@ -578,7 +590,7 @@ class ComparisonHeader(QWidget):
                     round(15 * s),
                     "#7fd1ff",
                     True,
-                    Qt.AlignCenter,
+                    Qt.AlignmentFlag.AlignCenter,
                 )
                 self._hits.append((QRect(cx, ry, cw, rh), f"{side.player} · Minerals lost: -{ml}"))
 
@@ -592,7 +604,7 @@ class ComparisonHeader(QWidget):
                     round(15 * s),
                     "#6ee7a8",
                     True,
-                    Qt.AlignCenter,
+                    Qt.AlignmentFlag.AlignCenter,
                 )
                 self._hits.append((QRect(cx, ry, cw, rh), f"{side.player} · Gas lost: -{gl}"))
 
@@ -666,7 +678,7 @@ class ComparisonHeader(QWidget):
                         )
             p.restore()
             p.setPen(QColor("#26384b"))
-            p.setBrush(Qt.NoBrush)
+            p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(outer, 9, 9)
 
     def _paint_upgrades(self, p, rect, upg, art, s):
@@ -693,7 +705,7 @@ class ComparisonHeader(QWidget):
                         QColor(8, 16, 26, 150),
                     )
                 p.setPen(QColor("#ffcf74"))
-                p.setBrush(Qt.NoBrush)
+                p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRoundedRect(tile, 4, 4)
                 p.fillRect(
                     QRect(tile.x() + 1, tile.bottom() - bar_h, max(2, done_w - 2), bar_h),
@@ -702,12 +714,12 @@ class ComparisonHeader(QWidget):
                 tip = f"{kind} · Researching {round(progress * 100)}%"
             else:
                 p.setPen(QColor("#39776f"))
-                p.setBrush(Qt.NoBrush)
+                p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRoundedRect(tile, 4, 4)
                 tip = f"{kind} · Completed"
             if level is not None:
                 dot_color = "#ffcf74" if progress is not None else "#82e8d6"
-                p.setPen(Qt.NoPen)
+                p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(dot_color))
                 for d in range(level):
                     p.drawEllipse(tile.x() + 2 + d * (dot_sz + 1), tile.y() + 2, dot_sz, dot_sz)
@@ -721,7 +733,7 @@ class _AliveCard(QWidget):
         super().__init__(roster)
         self.roster = roster
         self.setMinimumHeight(60)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
 
     def resizeEvent(self, event):
         self.arrange()
@@ -742,13 +754,13 @@ class _AliveCard(QWidget):
         pad = round(7 * s)
         head = round(26 * s)
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.setBrush(QColor("#111c2a"))
             p.setPen(QColor("#26384b"))
             p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 9, 9)
             x, w = pad, self.width() - 2 * pad
             p.drawLine(x, head, x + w, head)
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(r.color))
             bar_h = round(14 * s)
             p.drawRoundedRect(x, head // 2 - bar_h // 2, max(3, round(3 * s)), bar_h, 2, 2)
@@ -761,7 +773,15 @@ class _AliveCard(QWidget):
                 True,
             )
             if not r.alive.count():
-                line(p, r.alive.geometry(), "0", round(12 * s), "#9eb1c5", False, Qt.AlignCenter)
+                line(
+                    p,
+                    r.alive.geometry(),
+                    "0",
+                    round(12 * s),
+                    "#9eb1c5",
+                    False,
+                    Qt.AlignmentFlag.AlignCenter,
+                )
 
 
 class _LostCard(QWidget):
@@ -773,7 +793,7 @@ class _LostCard(QWidget):
         self._tip_rects: list[tuple[QRect, str]] = []
         self.setMouseTracking(True)
         self.setMinimumHeight(72)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
 
     def resizeEvent(self, event):
         self.arrange()
@@ -790,7 +810,7 @@ class _LostCard(QWidget):
         )
 
     def event(self, event):
-        if event.type() == QEvent.ToolTip:
+        if event.type() == QEvent.Type.ToolTip:
             pos = event.pos()
             for rect, tip in self._tip_rects:
                 if rect.contains(pos):
@@ -808,7 +828,7 @@ class _LostCard(QWidget):
         pad = round(7 * s)
         sec_h = round(28 * s)
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.setBrush(QColor("#111c2a"))
             p.setPen(QColor("#26384b"))
             p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 9, 9)
@@ -851,7 +871,13 @@ class _LostCard(QWidget):
             )
             if not r.lost_grid.count():
                 line(
-                    p, r.lost_grid.geometry(), "0", round(12 * s), "#9eb1c5", False, Qt.AlignCenter
+                    p,
+                    r.lost_grid.geometry(),
+                    "0",
+                    round(12 * s),
+                    "#9eb1c5",
+                    False,
+                    Qt.AlignmentFlag.AlignCenter,
                 )
 
 
@@ -861,7 +887,7 @@ class Roster(QWidget):
     def __init__(self):
         super().__init__()
         self.setMinimumWidth(82)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.scale = 1.0
         self.side = self.snapshot = self.art = self.art_pair = None
         self.total_alive = 0
@@ -875,7 +901,7 @@ class Roster(QWidget):
         self.alive = IconGrid(self.alive_card)
         self.lost_grid = IconGrid(self.lost_card, lost=True)
 
-        self.vsplit = QSplitter(Qt.Vertical)
+        self.vsplit = QSplitter(Qt.Orientation.Vertical)
         self.vsplit.setChildrenCollapsible(False)
         self.vsplit.setHandleWidth(7)
         self.vsplit.addWidget(self.alive_card)
@@ -939,8 +965,8 @@ class ReplaySplit(QSplitter):
     footer = 88
 
     def __init__(self, folder, camera, reports=None):
-        super().__init__(Qt.Horizontal)
-        self.settings = QSettings(str(folder / "windows.ini"), QSettings.IniFormat)
+        super().__init__(Qt.Orientation.Horizontal)
+        self.settings = QSettings(str(folder / "windows.ini"), QSettings.Format.IniFormat)
         self.preferred = None
         self.full_preferred = None
         self.inner_preferred = None
@@ -960,7 +986,7 @@ class ReplaySplit(QSplitter):
         data_layout.addWidget(self.header)
 
         self.rosters = Roster(), Roster()
-        self.inner = QSplitter(Qt.Horizontal)
+        self.inner = QSplitter(Qt.Orientation.Horizontal)
         self.inner.setChildrenCollapsible(False)
         self.inner.setHandleWidth(8)
         self.inner.addWidget(self.rosters[0])

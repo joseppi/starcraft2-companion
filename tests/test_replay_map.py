@@ -135,8 +135,8 @@ def test_shared_landing_order_requires_evidence_for_each_building():
 @pytest.fixture
 def replay_camera(app):
     camera = ReplayCamera()
-    camera.tile = QImage(16, 16, QImage.Format_RGB32)
-    camera.tile.fill(Qt.black)
+    camera.tile = QImage(16, 16, QImage.Format.Format_RGB32)
+    camera.tile.fill(Qt.GlobalColor.black)
     camera.slots = {2: 0}
     camera.colors = ("#70bdff",)
     camera.sides = (SimpleNamespace(player="A", race="Terran", pid=2),)
@@ -296,7 +296,7 @@ def test_map_priority_independent_edges_and_layout_persistence(app, tmp_path):
         camera.magnify(2)
         camera.pan(QPointF(64, 80))
         center = camera.center
-        QTest.keyClick(splitter.handle(1), Qt.Key_Right)
+        QTest.keyClick(splitter.handle(1), Qt.Key.Key_Right)
         assert splitter.preferred == tuple(splitter.sizes())
         assert camera.center == center
         saved = splitter.preferred
@@ -311,7 +311,7 @@ def test_map_priority_independent_edges_and_layout_persistence(app, tmp_path):
         app.processEvents()
         assert other.sizes() == splitter.sizes()
         other.close()
-        QTest.mouseDClick(splitter.handle(1), Qt.LeftButton)
+        QTest.mouseDClick(splitter.handle(1), Qt.MouseButton.LeftButton)
         assert splitter.preferred is None
         for w, h in ((90, 180), (180, 90)):
             camera.bounds = (0, 0, w, h)
@@ -427,7 +427,7 @@ def test_map_playback_uses_comparison_clock_and_survives_archival(
         assert r.axis.value() == r.match.end and not r.timer.isActive()
         c.play.click()
         assert r.axis.value() == 0 and r.timer.isActive()
-        QTest.mouseClick(c.track, Qt.LeftButton, pos=c.track.rect().center())
+        QTest.mouseClick(c.track, Qt.MouseButton.LeftButton, pos=c.track.rect().center())
         assert not r.timer.isActive() and r.camera.drag is None
         c.track.setValue(400)
         assert len(r.camera.scene.sightings) == 1 and r.axis.value() == 400
@@ -436,7 +436,7 @@ def test_map_playback_uses_comparison_clock_and_survives_archival(
         assert r.camera.zoom > 1
         c.expand.click()
         until(app, lambda: r.full and r.full.isVisible())
-        QTest.keyClick(r.full, Qt.Key_Escape)
+        QTest.keyClick(r.full, Qt.Key.Key_Escape)
         until(app, lambda: not r.full and r.stage.parent() == r)
         assert r.camera.zoom > 1 and r.axis.value() == 400
         c.fit.click()

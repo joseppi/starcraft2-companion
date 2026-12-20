@@ -112,7 +112,7 @@ def custom_install_root(profile_dir=None):
     from PySide6.QtCore import QSettings
 
     value = str(
-        QSettings(str(ini), QSettings.IniFormat).value("play/sc2InstallPath", "") or ""
+        QSettings(str(ini), QSettings.Format.IniFormat).value("play/sc2InstallPath", "") or ""
     ).strip()
     return Path(value) if value else None
 
@@ -123,7 +123,7 @@ def set_custom_install_root(path, profile_dir=None):
 
     folder = _profile_dir(profile_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    settings = QSettings(str(folder / "windows.ini"), QSettings.IniFormat)
+    settings = QSettings(str(folder / "windows.ini"), QSettings.Format.IniFormat)
     text = str(path).strip() if path else ""
     if text:
         settings.setValue("play/sc2InstallPath", text)

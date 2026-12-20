@@ -49,8 +49,8 @@ def test_settings_previews_use_the_bundled_opening_with_empty_library(setup, ser
     assert ctrl.testing and not w.overlay.isVisible()
     assert ctrl.scene.sample.name == seed().name
     assert ctrl.preview.list.count() == 1
-    assert ctrl.preview.list.item(0).data(Qt.UserRole) == 0
-    QTest.keyClick(ctrl.scene, Qt.Key_Escape)
+    assert ctrl.preview.list.item(0).data(Qt.ItemDataRole.UserRole) == 0
+    QTest.keyClick(ctrl.scene, Qt.Key.Key_Escape)
     app.processEvents()
     assert not ctrl.testing and service.snapshot() == before and not service.builds
 
@@ -69,10 +69,10 @@ def test_live_adjustment_is_transient(setup, service, tmp_path, monkeypatch):
     d.test.click()
     assert w.overlay.geometry() == QRect(1488, 660, 408, 150)
     assert w.overlay.t == 123 and w.overlay.isVisible() and w.trial is d
-    assert w.overlay.testAttribute(Qt.WA_ShowWithoutActivating)
-    assert w.overlay.windowFlags() & Qt.WindowTransparentForInput
-    image = QImage(22, 22, QImage.Format_ARGB32)
-    image.fill(Qt.red)
+    assert w.overlay.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+    assert w.overlay.windowFlags() & Qt.WindowType.WindowTransparentForInput
+    image = QImage(22, 22, QImage.Format.Format_ARGB32)
+    image.fill(Qt.GlobalColor.red)
     image.save(str(tmp_path / "supplydepot.png"))
     d.icons.setText(str(tmp_path))
     QTest.qWait(350)

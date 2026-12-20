@@ -77,7 +77,7 @@ class Updates(QObject):
 
     def __init__(self, parent, folder):
         super().__init__(parent)
-        self.settings = QSettings(str(folder / "updates.ini"), QSettings.IniFormat)
+        self.settings = QSettings(str(folder / "updates.ini"), QSettings.Format.IniFormat)
         self.available = None
         self.busy = False
         self.message = ""
@@ -190,6 +190,6 @@ class Updates(QObject):
                 button("Download update", dialog.accept, "primary"),
             )
         )
-        if dialog.exec() == QDialog.Accepted:
+        if dialog.exec() == QDialog.DialogCode.Accepted:
             self.open_release()
         dialog.deleteLater()

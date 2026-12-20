@@ -35,7 +35,7 @@ class Latest(QObject):
         work, self.receive, self.running = self.queued
         self.queued = None
         self.pending = Job(work)
-        self.pending.result.done.connect(self._done, Qt.QueuedConnection)
+        self.pending.result.done.connect(self._done, Qt.ConnectionType.QueuedConnection)
         QThreadPool.globalInstance().start(self.pending)
 
     def _done(self, value, error):

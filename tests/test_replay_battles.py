@@ -266,7 +266,7 @@ def click_card(panel, number, *, replay=False):
     panel.rows.scrollToItem(item)
     rect = panel.rows.visualItemRect(item)
     point = replay_rect(rect).center() if replay else rect.topLeft() + QPoint(56, 16)
-    QTest.mouseClick(panel.rows.viewport(), Qt.LeftButton, pos=point)
+    QTest.mouseClick(panel.rows.viewport(), Qt.MouseButton.LeftButton, pos=point)
 
 
 def test_every_fight_updates_and_scrubbing_hides_future_results(viewer, app):
@@ -302,14 +302,14 @@ def test_closed_pin_stops_accepting_clicks_before_repaint_and_history_keeps_live
     r.camera.grab()
     old = next(rect for rect, n in r.camera.report_hits if n == 1)
     r.scrub(125 + QUIET)
-    QTest.mouseClick(r.camera, Qt.LeftButton, pos=old.center())
+    QTest.mouseClick(r.camera, Qt.MouseButton.LeftButton, pos=old.center())
     assert r.camera.focused is None
     panel.history.click()
     assert [b.number for b in r.camera.reports] == [2]
     r.camera.grab()
     ((live, number),) = r.camera.report_hits
     assert number == 2
-    QTest.mouseClick(r.camera, Qt.LeftButton, pos=live.center())
+    QTest.mouseClick(r.camera, Qt.MouseButton.LeftButton, pos=live.center())
     assert r.camera.focused == 2
     assert [b.number for b in r.camera.reports] == [2]
 
@@ -331,7 +331,7 @@ def test_title_and_map_label_toggle_location_without_seeking(viewer, app):
     r.scrub(140)
     r.camera.grab()
     pin = next(rect for rect, n in r.camera.report_hits if n == 1)
-    QTest.mouseClick(r.camera, Qt.LeftButton, pos=pin.center())
+    QTest.mouseClick(r.camera, Qt.MouseButton.LeftButton, pos=pin.center())
     assert r.camera.focused == 1
     click_card(panel, 2)
     assert r.camera.focused == 2 and r.camera.center.x() > 0.5
@@ -406,7 +406,7 @@ def test_five_fights_fit_together_in_report_column(viewer, app):
     assert rows.viewport().rect().contains(rows.visualItemRect(rows.item(4)))
     click_card(panel, 5)
     assert r.camera.focused == 5 and r.camera.center.x() > 0.5
-    QTest.keyClick(rows, Qt.Key_Return)
+    QTest.keyClick(rows, Qt.Key.Key_Return)
     assert r.camera.focused is None and r.camera.zoom == 1
 
 
@@ -417,7 +417,7 @@ def test_focus_survives_closing_or_live_only_toggle_until_fit(viewer, app):
     r.scrub(125 + QUIET)
     assert r.camera.focused == 1
     assert [b.number for b in r.camera.reports] == [2, 1]
-    QTest.keyClick(r.camera, Qt.Key_Home)
+    QTest.keyClick(r.camera, Qt.Key.Key_Home)
     assert [b.number for b in r.camera.reports] == [2]
     r.scrub(900)
     click_card(panel, 1)

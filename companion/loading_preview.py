@@ -52,12 +52,12 @@ def frame(p, rect, accent, *, cut=14):
     p.drawLine(QPointF(x + w - cut - 62, y + h), QPointF(x + w - cut, y + h))
 
 
-def caption(p, rect, text, size, color="#e5f5ff", *, align=Qt.AlignCenter, space=0):
+def caption(p, rect, text, size, color="#e5f5ff", *, align=Qt.AlignmentFlag.AlignCenter, space=0):
     font = QFont("Segoe UI")
-    font.setWeight(QFont.DemiBold)
+    font.setWeight(QFont.Weight.DemiBold)
     font.setPixelSize(size)
     if space:
-        font.setLetterSpacing(QFont.AbsoluteSpacing, space)
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, space)
     p.setFont(font)
     p.setPen(QColor("#010712"))
     p.drawText(rect.translated(0, 2), align, text)
@@ -75,7 +75,7 @@ def progress(p, rect, color, percent):
     glow.setColorAt(1, QColor(color).darker(190))
     p.fillRect(fill, glow)
     p.setPen(QPen(QColor("#537394"), 1))
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawRect(rect)
 
 
@@ -93,10 +93,12 @@ def team(p, portraits, x, left, group):
         src = QRectF(index % 2 * side, index // 2 * side, side, side).adjusted(2, 2, -2, -2)
         p.drawImage(portrait, portraits, src)
     p.setPen(QPen(QColor(color), 2))
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawRect(portrait)
     name = "You" if left else "Opponent"
-    align = (Qt.AlignLeft if left else Qt.AlignRight) | Qt.AlignVCenter
+    align = (
+        Qt.AlignmentFlag.AlignLeft if left else Qt.AlignmentFlag.AlignRight
+    ) | Qt.AlignmentFlag.AlignVCenter
     label_x = x + 155 if left else x + 26
     caption(p, QRectF(label_x, 463, 289, 44), name, 32, align=align)
     caption(p, QRectF(label_x, 505, 289, 35), race, 23, color, align=align)
@@ -107,7 +109,7 @@ def align_canvas(p, size):
     """Use a centered 16:9 safe area for the matchup on other aspect ratios."""
     w, h = size.width(), size.height()
     unit = min(w / 1920, h / 1080)
-    p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+    p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
     p.translate((w - 1920 * unit) / 2, (h - 1080 * unit) / 2)
     p.scale(unit, unit)
 
@@ -131,7 +133,7 @@ def draw_background(p, size, portraits):
     space = QImage(str(ART / "loading-space.png"))
     terrain = QImage(str(ART / "loading-arena.png"))
     w, h = size.width(), size.height()
-    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     p.fillRect(QRectF(0, 0, w, h), QColor("#040f22"))
     if not space.isNull():
         scale = max(w / space.width(), h / space.height())
@@ -146,7 +148,7 @@ def draw_background(p, size, portraits):
         p.setBrush(QColor(color))
         p.setPen(QPen(QColor("#091832"), 4))
         p.drawEllipse(QPointF(x, y), 12, 12)
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(QColor("#c1edff"), 1.5))
         p.drawEllipse(QPointF(x, y), 15, 15)
     team(p, portraits, 125, True, None)
@@ -171,10 +173,15 @@ class LoadingPreview(QDialog):
     """Own the test picker so it cannot hide behind the artwork or drift to another display."""
 
     def __init__(self, settings):
-        super().__init__(settings, Qt.Dialog | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        super().__init__(
+            settings,
+            Qt.WindowType.Dialog
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint,
+        )
         self.setWindowTitle("SC2 Companion · Loading preview")
-        self.setWindowModality(Qt.WindowModal)
-        self.setAttribute(Qt.WA_OpaquePaintEvent)
+        self.setWindowModality(Qt.WindowModality.WindowModal)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.panel = None
         self.scene = None
         self.cached = None
@@ -193,7 +200,7 @@ class LoadingPreview(QDialog):
             self.panel.gizmo.select(layer is self.panel.gizmo)
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.picture.restore()
 
     def begin(self, panel, match):
@@ -245,13 +252,13 @@ class LoadingPreview(QDialog):
                     self.portraits = QImage(str(ART / "loading-portraits.png"))
                     draw_background(p, self.size(), self.portraits)
                 else:
-                    p.setRenderHint(QPainter.SmoothPixmapTransform)
+                    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
                     p.drawImage(self.rect(), self.personal)
         with QPainter(self) as p:
             p.fillRect(self.rect(), QColor("#030912"))
             picture = self.picture.geometry()
             p.translate(picture.topLeft())
-            p.setRenderHint(QPainter.SmoothPixmapTransform)
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             p.scale(picture.width() / self.width(), picture.height() / self.height())
             p.drawPixmap(0, 0, self.cached)
             if self.personal.isNull():

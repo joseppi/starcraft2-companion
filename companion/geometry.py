@@ -11,7 +11,7 @@ RESOLUTIONS = ((1280, 720), (1920, 1080), (2560, 1440), (3840, 2160))
 
 
 def desktop_settings(folder):
-    return QSettings(str(folder / "windows.ini"), QSettings.IniFormat)
+    return QSettings(str(folder / "windows.ini"), QSettings.Format.IniFormat)
 
 
 def text_size(settings):
@@ -71,6 +71,6 @@ class WindowGeometry(QObject):
         self.settings.sync()
 
     def eventFilter(self, window, event):
-        if event.type() == QEvent.Hide and not window.isMinimized():
+        if event.type() == QEvent.Type.Hide and not window.isMinimized():
             self.store(window)
         return False

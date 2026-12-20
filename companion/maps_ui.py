@@ -71,7 +71,9 @@ def add_build(view, pack, key, build, info, *, first=False, point=None):
     )
     item.setData(OpeningCard.default_choice, default)
     item.setToolTip(build_summary(build, info, point=point))
-    item.setData(Qt.AccessibleTextRole, ("Default choice. " if first else "") + item.toolTip())
+    item.setData(
+        Qt.ItemDataRole.AccessibleTextRole, ("Default choice. " if first else "") + item.toolTip()
+    )
     return item
 
 
@@ -87,13 +89,13 @@ class PresetList(OpeningList):
         self.setAccessibleName("Library backlog")
         self.setMinimumSize(125, 92)
         self.setDragEnabled(True)
-        self.setDefaultDropAction(Qt.CopyAction)
-        self.setDragDropMode(QAbstractItemView.DragOnly)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setDefaultDropAction(Qt.DropAction.CopyAction)
+        self.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.empty = label("", "hint", True)
         self.empty.setParent(self.viewport())
-        self.empty.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setStyleSheet("border:1px dashed #425974; border-radius:9px; padding:6px;")
         self.dragged = False
         self.itemClicked.connect(self.open_item)
@@ -111,7 +113,7 @@ class PresetList(OpeningList):
 
     def mousePressEvent(self, event):
         self.dragged = False
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             point = event.position().toPoint()
             item = self.itemAt(point)
             if item:
@@ -123,13 +125,13 @@ class PresetList(OpeningList):
 
     def open_item(self, item):
         if not self.dragged and self.isVisible():
-            self.page.open_details(item.data(Qt.UserRole))
+            self.page.open_details(item.data(Qt.ItemDataRole.UserRole))
 
     def keyPressEvent(self, event):
         item = self.currentItem()
-        if item and event.key() in (Qt.Key_Return, Qt.Key_Enter):
-            self.page.open_details(item.data(Qt.UserRole))
-        elif item and event.key() in (Qt.Key_Space, Qt.Key_Menu):
+        if item and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.page.open_details(item.data(Qt.ItemDataRole.UserRole))
+        elif item and event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Menu):
             self.options(item, self.viewport().mapToGlobal(self.visualItemRect(item).center()))
         else:
             super().keyPressEvent(event)
@@ -140,7 +142,7 @@ class PresetList(OpeningList):
             self.options(item, event.globalPos())
 
     def options(self, item, pos):
-        key = item.data(Qt.UserRole)
+        key = item.data(Qt.ItemDataRole.UserRole)
         menu = QMenu(self)
         menu.addAction("Open in Library", lambda: self.page.open_details(key))
         menu.addAction("Use for next game", lambda: self.page.queue(key))
@@ -168,7 +170,7 @@ class PresetList(OpeningList):
         ):
             rect = self.visualItemRect(item)
             rect.moveTopLeft(self.viewport().mapToGlobal(rect.topLeft()))
-            self.page.show_timeline_hover(item.data(Qt.UserRole), rect, pos)
+            self.page.show_timeline_hover(item.data(Qt.ItemDataRole.UserRole), rect, pos)
 
     def startDrag(self, supported):
         item = self.currentItem()
@@ -178,16 +180,20 @@ class PresetList(OpeningList):
         self.page.hide_timeline_hover()
         self.dragged = True
         mime = QMimeData()
-        mime.setData(MIME, str(item.data(Qt.UserRole)).encode("ascii"))
+        mime.setData(MIME, str(item.data(Qt.ItemDataRole.UserRole)).encode("ascii"))
         drag = QDrag(self)
         drag.setMimeData(mime)
         rect = self.visualItemRect(item).intersected(self.viewport().rect())
         drag.setPixmap(
             self.viewport()
             .grab(rect)
-            .scaled(QSize(330, 90), Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            .scaled(
+                QSize(330, 90),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
         )
-        drag.exec(Qt.CopyAction)
+        drag.exec(Qt.DropAction.CopyAction)
         drag.deleteLater()
 
 
@@ -253,7 +259,7 @@ class Maps(QWidget):
         self.matchup = combo(["Matchup", *self.groups[1:]])
         self.tag = combo(["All tags", *PRACTICE_FILTERS])
         for pick, text in ((self.matchup, "Library matchup"), (self.tag, "Library strategy")):
-            pick.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            pick.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             pick.setStyleSheet("QComboBox {padding-left:6px; padding-right:4px;}")
             pick.setAccessibleName(text)
             pick.currentIndexChanged.connect(self.fill_backlog)
@@ -263,7 +269,7 @@ class Maps(QWidget):
         self.issue = label("", "warn", True)
         inside.addWidget(self.issue)
         content = QWidget()
-        content.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        content.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         content.setMinimumWidth(425)
         pane = box(content, gap=0)
         self.strategy = Strategy(self)

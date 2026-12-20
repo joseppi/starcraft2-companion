@@ -175,7 +175,7 @@ def test_browse_art_level3_upgrade_falls_back_to_level2_installed_art():
     from companion.browsing.icons import BrowseArt
     from companion.timeline import Pack
 
-    lvl2 = QImage(32, 32, QImage.Format_ARGB32_Premultiplied)
+    lvl2 = QImage(32, 32, QImage.Format.Format_ARGB32_Premultiplied)
     lvl2.fill(0xFF336699)
     art = BrowseArt(Pack(""), "Protoss", installed={"Protoss Ground Weapons Level 2": lvl2})
     art.prepare("Protoss Ground Weapons Level 3")

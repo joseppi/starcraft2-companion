@@ -33,11 +33,16 @@ class GameplayBackdrop(QWidget):
     def __init__(self, dialog):
         # Independent tool so Settings stays above it. A window-modal Settings
         # dialog blocks the Library, while this surface still receives the mouse.
-        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
+        super().__init__(
+            None,
+            Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus,
+        )
         self.dialog = dialog
-        self.setAttribute(Qt.WA_ShowWithoutActivating)
-        self.setAttribute(Qt.WA_OpaquePaintEvent)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setWindowTitle("SC2 Companion · Placement preview")
         self.image = gameplay_image(dialog.host.service.folder)
         self.picture = PictureLayer(self, dialog.game_image)
@@ -93,7 +98,7 @@ class GameplayBackdrop(QWidget):
         self.picture.arrange()
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.picture.restore()
 
     def paintEvent(self, event):
@@ -102,7 +107,7 @@ class GameplayBackdrop(QWidget):
             frame = self.picture.geometry()
             p.translate(frame.topLeft())
             if not self.image.isNull():
-                p.setRenderHint(QPainter.SmoothPixmapTransform)
+                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
                 p.drawImage(self.picture.rect(), self.image)
                 return
             p.setClipRect(self.picture.rect())
@@ -129,4 +134,4 @@ class GameplayBackdrop(QWidget):
                 rect = QRect(x, y, w, h)
                 p.drawRoundedRect(rect, 8, 8)
                 p.setPen(QColor("#9ebdcf"))
-                p.drawText(rect, Qt.AlignCenter, text)
+                p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)

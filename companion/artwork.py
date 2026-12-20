@@ -306,11 +306,11 @@ def _draw_pictogram(p, name):
         p.setBrush(QColor("#122336"))
         p.setPen(QPen(QColor(color).darker(135), 4))
         p.drawRoundedRect(2, 2, 156, 156, 24, 24)
-        font = QFont("Segoe UI", 10, QFont.Bold)
+        font = QFont("Segoe UI", 10, QFont.Weight.Bold)
         font.setPixelSize(40 if len(code) < 5 else 35)
         p.setFont(font)
         p.setPen(QColor("#f0f8ff"))
-        p.drawText(QRectF(0, 100, 160, 49), Qt.AlignCenter, code)
+        p.drawText(QRectF(0, 100, 160, 49), Qt.AlignmentFlag.AlignCenter, code)
     QSvgRenderer(svg.encode("ascii")).render(
         p, QRectF(28, 4, 104, 104) if code else QRectF(0, 0, 160, 160)
     )
@@ -320,11 +320,11 @@ def _draw_research(p, label):
     p.setBrush(QColor("#112838"))
     p.setPen(QPen(QColor("#65e5cd"), 6))
     p.drawRoundedRect(4, 4, 152, 152, 30, 30)
-    font = QFont("Segoe UI", 10, QFont.Bold)
+    font = QFont("Segoe UI", 10, QFont.Weight.Bold)
     font.setPixelSize(min(82, 205 // len(label)))
     p.setFont(font)
     p.setPen(QColor("#eafffb"))
-    p.drawText(QRectF(0, 0, 160, 160), Qt.AlignCenter, label)
+    p.drawText(QRectF(0, 0, 160, 160), Qt.AlignmentFlag.AlignCenter, label)
 
 
 def _draw_move(p, rotate):
@@ -332,7 +332,15 @@ def _draw_move(p, rotate):
     if rotate:
         p.rotate(-90)
     for color in ("#ffca85", "#6ce6d0"):
-        p.setPen(QPen(QColor(color), 12, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.setPen(
+            QPen(
+                QColor(color),
+                12,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
         p.drawLine(-58, -26, 58, -26)
         p.drawPolyline(QPolygonF([QPointF(30, -54), QPointF(58, -26), QPointF(30, 2)]))
         p.rotate(180)
@@ -340,10 +348,10 @@ def _draw_move(p, rotate):
 
 def render_icon(name, size):
     """Render from the project's original artwork, independent of all personal folders."""
-    image = QImage(size, size, QImage.Format_ARGB32_Premultiplied)
-    image.fill(Qt.transparent)
+    image = QImage(size, size, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
     with QPainter(image) as p:
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.scale(size / 160, size / 160)
         if name in RESEARCH:
             _draw_research(p, RESEARCH[name][0])
@@ -364,5 +372,5 @@ def default_icon(name):
             reader.setScaledSize(QSize(DISPLAY_SIZE, DISPLAY_SIZE))
             image = reader.read()
             if not image.isNull():
-                return image.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+                return image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
     return render_icon(name, DISPLAY_SIZE)

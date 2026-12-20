@@ -36,19 +36,19 @@ def host(app, service):
 def drag(box, delta, corner=None):
     local = corner if corner is not None else box.rect().center()
     start = box.mapToGlobal(local)
-    QTest.mousePress(box, Qt.LeftButton, pos=local)
+    QTest.mousePress(box, Qt.MouseButton.LeftButton, pos=local)
     for offset in (delta * 0.5, delta):
         end = start + offset
         event = QMouseEvent(
-            QEvent.MouseMove,
+            QEvent.Type.MouseMove,
             QPointF(box.mapFromGlobal(end)),
             QPointF(end),
-            Qt.NoButton,
-            Qt.LeftButton,
-            Qt.NoModifier,
+            Qt.MouseButton.NoButton,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
         )
         QApplication.sendEvent(box, event)
-    QTest.mouseRelease(box, Qt.LeftButton, pos=box.mapFromGlobal(start + delta))
+    QTest.mouseRelease(box, Qt.MouseButton.LeftButton, pos=box.mapFromGlobal(start + delta))
 
 
 @pytest.mark.parametrize(("x", "y"), [(-1, -1), (-1, 1), (1, -1), (1, 1)])
@@ -88,7 +88,7 @@ def test_picker_corners_scale_contents_and_survive_reopen(host, app, x, y):
     assert not q.memory.contains(POSITION)
     drag(q.note, QPoint(-92, 67))
     assert q.pos() != original.topLeft()
-    QTest.mouseDClick(q.title, Qt.LeftButton)
+    QTest.mouseDClick(q.title, Qt.MouseButton.LeftButton)
     assert q.geometry() == original and not q.memory.contains(POSITION)
     q.dismiss.click()
     dialog.reject()
@@ -146,7 +146,7 @@ def test_loading_image_has_its_own_saved_transform(host, app):
     scene.reject()
     dialog.test_loading.click()
     assert picture.geometry() == r
-    QTest.mouseDClick(picture, Qt.LeftButton)
+    QTest.mouseDClick(picture, Qt.MouseButton.LeftButton)
     assert scene.rect() == picture.geometry() and not scene.memory.contains(LOADING_IMAGE)
     scene.reject()
     dialog.reject()
@@ -178,7 +178,7 @@ def test_placement_apply_cancel_and_live_strip(host, app, monkeypatch):
     assert d.fields["scale"].value() > 1 and d.fields["right"].value() > 24
     assert (
         w.overlay.geometry() == bg.strip.geometry()
-        and w.overlay.windowFlags() & Qt.WindowTransparentForInput
+        and w.overlay.windowFlags() & Qt.WindowType.WindowTransparentForInput
     )
     drag(bg.picture, QPoint(-200, -125), bg.picture.rect().bottomRight() - QPoint(6, 6))
     layout = (bg.strip.geometry(), bg.picture.geometry())
@@ -254,7 +254,7 @@ def test_macro_layout_is_independent(host, app, monkeypatch, x, y):
     assert not host.macro.isVisible()
     d = open_editor()
     assert host.macro.geometry() == resized
-    QTest.mouseDClick(d.backdrop.strip, Qt.LeftButton)
+    QTest.mouseDClick(d.backdrop.strip, Qt.MouseButton.LeftButton)
     assert host.macro.geometry() == original
     d.reject()
     assert host.service.settings.macro_layout.scale == 1.25

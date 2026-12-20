@@ -141,14 +141,14 @@ def draw_upgrade(p, rect, name, *, overlay=False):
         p.fillRect(rect, gold)
         return
     p.save()
-    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
     radius = max(3, side // 7)
     p.setPen(QPen(gold, 1.5 if side >= 30 else 1))
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawRoundedRect(rect.adjusted(1, 1, -1, -1), radius, radius)
     level = name.rpartition(" Level ")[2]
     if level.isdecimal() and side >= 16:
-        font = QFont("Segoe UI", -1, QFont.Bold)
+        font = QFont("Segoe UI", -1, QFont.Weight.Bold)
         font.setPixelSize(max(9, round(side * 0.31)))
         p.setFont(font)
         text = "+" + level
@@ -159,7 +159,7 @@ def draw_upgrade(p, rect, name, *, overlay=False):
             badge.moveBottomLeft(rect.bottomLeft())
         else:
             badge.moveBottomRight(rect.bottomRight())
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(gold)
         p.drawRoundedRect(badge, 4, 4)
         p.setPen(QColor("#211709"))
@@ -169,7 +169,7 @@ def draw_upgrade(p, rect, name, *, overlay=False):
 
 def draw_icon(painter, rect, image, state, focused, upgrade=None):
     painter.save()
-    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     active = state in ACTIVE_COLORS
     if focused or active:
         edge = QRectF(rect).adjusted(-2, -2, 2, 2)
@@ -177,7 +177,7 @@ def draw_icon(painter, rect, image, state, focused, upgrade=None):
         if active:
             glow = QColor(color)
             glow.setAlpha(50)
-            painter.setBrush(Qt.NoBrush)
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(glow, 5))
             painter.drawRoundedRect(edge, 8, 8)
         shade = {"ready": "#0b3325", "now": "#452b0f", "next": "#0b2b48"}.get(state, "#112232")
@@ -200,7 +200,15 @@ def draw_icon(painter, rect, image, state, focused, upgrade=None):
         painter.setPen(QPen(QColor("#0c1b2b"), 1.2))
         painter.setBrush(QColor(DONE))
         painter.drawEllipse(center, r, r)
-        painter.setPen(QPen(QColor("#0c1b2b"), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        painter.setPen(
+            QPen(
+                QColor("#0c1b2b"),
+                1.8,
+                Qt.PenStyle.SolidLine,
+                Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin,
+            )
+        )
         painter.drawPolyline(
             QPolygonF(
                 [
@@ -235,7 +243,7 @@ def cue_badges(sprites, highlights, focus, now, width, lane_height, measure):
 
 def draw_badges(painter, sprites, highlights, focus, now, width, lane_height):
     painter.save()
-    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     font = painter.font()
     font.setPixelSize(12 if lane_height >= 60 else 11)
     font.setBold(True)
@@ -251,5 +259,5 @@ def draw_badges(painter, sprites, highlights, focus, now, width, lane_height):
         painter.setBrush(color if filled else ink)
         painter.drawRoundedRect(badge, 4, 4)
         painter.setPen(ink if filled else color)
-        painter.drawText(badge, Qt.AlignCenter, text)
+        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, text)
     painter.restore()

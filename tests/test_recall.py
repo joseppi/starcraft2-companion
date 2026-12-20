@@ -84,7 +84,7 @@ def test_recall_skips_routine_steps_without_changing_the_timeline(app):
     d.results.scrollToItem(d.results.item(3))
     QTest.mouseClick(
         d.results.viewport(),
-        Qt.LeftButton,
+        Qt.MouseButton.LeftButton,
         pos=d.results.visualItemRect(d.results.item(3)).center(),
     )
     assert p.drill is None and p.splitter.isVisible() and p.focus_cue is b.visible[4]
@@ -147,23 +147,23 @@ def test_count_cards_link_to_starts_and_completions(app):
     app.processEvents()
     assert p.canvas.related_cue is p.cues[1]
     assert p.slider.related == (39000,) and p.canvas.t == 0
-    QTest.mouseClick(p.history.viewport(), Qt.LeftButton, pos=barracks[0].center())
+    QTest.mouseClick(p.history.viewport(), Qt.MouseButton.LeftButton, pos=barracks[0].center())
     assert 0 <= p.canvas.t - p.history.rows[2].start / LOOPS < 0.001 and not p.pinned
     p.jump_time(173.6)
-    QTest.mouseClick(p.production, Qt.LeftButton, pos=units["Marine"].center())
+    QTest.mouseClick(p.production, Qt.MouseButton.LeftButton, pos=units["Marine"].center())
     assert len(p.canvas.unit_times) == 16 and p.canvas.related_cue is None
     p.next.click()
     assert p.production.alive["Marine"] == 1 and p.production.increased == {"Marine"}
     p.next.click()
     assert p.production.alive["Marine"] == 2
-    QTest.mouseClick(p.production, Qt.LeftButton, pos=units["Medivac"].center())
+    QTest.mouseClick(p.production, Qt.MouseButton.LeftButton, pos=units["Medivac"].center())
     assert p.slider.related == (273527, 273527)
     head, speed = p.canvas.axis()
     x = round(head + (p.canvas.unit_times[0] - p.canvas.t) * speed)
-    QTest.mouseClick(p.canvas, Qt.LeftButton, pos=QPoint(x, 5))
+    QTest.mouseClick(p.canvas, Qt.MouseButton.LeftButton, pos=QPoint(x, 5))
     assert p.slider.value() == 273527 and "×2" in p.info.text()
     assert units == dict(p.production.cards())
-    QTest.keyClick(p.slider, Qt.Key_Escape)
+    QTest.keyClick(p.slider, Qt.Key.Key_Escape)
     assert not p.pinned and not p.canvas.unit_times and not p.slider.related
     p.prev.click()
     assert p.canvas.t == 265 and not p.production.increased

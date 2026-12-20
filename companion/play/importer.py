@@ -89,27 +89,27 @@ class ReplayRows(QAbstractTableModel):
     def columnCount(self, parent=None):
         return 0 if parent is not None and parent.isValid() else len(self.headings)
 
-    def headerData(self, section, orientation, role=Qt.DisplayRole):
+    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if (
-            orientation == Qt.Horizontal
-            and role == Qt.DisplayRole
+            orientation == Qt.Orientation.Horizontal
+            and role == Qt.ItemDataRole.DisplayRole
             and 0 <= section < len(self.headings)
         ):
             return self.headings[section]
         return None
 
-    def data(self, index, role=Qt.DisplayRole):
+    def data(self, index, role=Qt.ItemDataRole.DisplayRole):
         if not index.isValid() or index.row() >= len(self.rows):
             return None
         game = self.rows[index.row()]
-        if role == Qt.DisplayRole:
+        if role == Qt.ItemDataRole.DisplayRole:
             return (f"{game.player} vs {game.opponent}", game.arena, game.matchup, game.tournament)[
                 index.column()
             ]
-        if role == Qt.ToolTipRole:
+        if role == Qt.ItemDataRole.ToolTipRole:
             return f"{game.title}  ·  {game.tournament}  ·  {game.origin[:8]}"
-        if role == Qt.ForegroundRole and not game.available:
-            return QColor(Qt.gray)
+        if role == Qt.ItemDataRole.ForegroundRole and not game.available:
+            return QColor(Qt.GlobalColor.gray)
         return None
 
 
@@ -121,8 +121,8 @@ class ImportOpponent(QDialog):
         super().__init__(parent)
         self.catalog = catalog
         self.setWindowTitle("Opponent from replay")
-        self.setWindowModality(Qt.WindowModal)
-        self.setAttribute(Qt.WA_DeleteOnClose)
+        self.setWindowModality(Qt.WindowModality.WindowModal)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(820, 610)
         self.setMinimumSize(620, 450)
         self.rows = []
@@ -148,14 +148,16 @@ class ImportOpponent(QDialog):
             "QTableView {border:0;background:transparent;outline:0;selection-background-color:#22384d;}"
             "QTableView::item {padding:2px 6px;border-bottom:1px solid #202f41;}"
         )
-        self.preview.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.preview.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self.preview.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.preview.horizontalHeader().setSectionResizeMode(
+            2, QHeaderView.ResizeMode.ResizeToContents
+        )
         self.preview.horizontalHeader().setResizeContentsPrecision(24)
         self.preview.verticalHeader().hide()
         self.preview.verticalHeader().setDefaultSectionSize(34)
-        self.preview.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.preview.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.preview.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.preview.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.preview.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.preview.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.preview.setShowGrid(False)
         self.preview.selectionModel().selectionChanged.connect(self.selected)
         self.preview.activated.connect(lambda *_: self.open_current())
@@ -164,10 +166,10 @@ class ImportOpponent(QDialog):
         self.arena = OpeningTitle("head")
         self.participant = combo([])
         self.participant.setAccessibleName("Opponent to reproduce")
-        self.participant.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.participant.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         self.participant.setMinimumWidth(150)
         self.participant.currentTextChanged.connect(self.participant.setToolTip)
-        self.scrub = Scrub(Qt.Horizontal)
+        self.scrub = Scrub(Qt.Orientation.Horizontal)
         self.scrub.setMinimumWidth(88)
         self.scrub.setMinimumHeight(30)
         self.scrub.setAccessibleName("Opening duration in seconds")
@@ -177,7 +179,7 @@ class ImportOpponent(QDialog):
         self.end.setDisplayFormat("m:ss")
         self.end.setAccessibleName("Replay opening end time")
         self.end.setMinimumTime(QTime(0, 0, 1))
-        self.end.setAlignment(Qt.AlignCenter)
+        self.end.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.end.setMinimumWidth(64)
         self.scrub.valueChanged.connect(lambda t: self.end.setTime(QTime(0, 0).addSecs(t)))
         # Qt can collapse the styled editor to one pixel with NoButtons.
@@ -244,7 +246,7 @@ class ImportOpponent(QDialog):
         for w in (self.preview, self.search, self.pick_file, self.inputs, self.open_btn, self.make):
             w.setEnabled(False)
         self.job = Job(fn)
-        self.job.result.done.connect(self.completed, Qt.QueuedConnection)
+        self.job.result.done.connect(self.completed, Qt.ConnectionType.QueuedConnection)
         QThreadPool.globalInstance().start(self.job)
 
     def completed(self, value, error):

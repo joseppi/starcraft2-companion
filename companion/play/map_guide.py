@@ -31,7 +31,13 @@ class Reading(NamedTuple):
 
 
 def stroke(painter, path, color, width, dashed):
-    pen = QPen(QColor(INK), width + 2.2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    pen = QPen(
+        QColor(INK),
+        width + 2.2,
+        Qt.PenStyle.SolidLine,
+        Qt.PenCapStyle.RoundCap,
+        Qt.PenJoinStyle.RoundJoin,
+    )
     painter.setPen(pen)
     painter.drawPath(path)
     pen.setWidthF(width)
@@ -53,7 +59,7 @@ def plot(painter, rect, bounds, groups, expand):
         )
 
     scale = max(0.82, min(rect.width(), rect.height()) / 360)
-    painter.setRenderHint(QPainter.Antialiasing)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     # Leave the original spawn rings visible above both paths.
     clip = QPainterPath()
     clip.addRect(QRectF(rect))
@@ -81,7 +87,7 @@ def plot(painter, rect, bounds, groups, expand):
         painter.setFont(font(round(13 * scale), True))
         painter.drawText(
             QRectF(pos.x() - 12 * scale, pos.y() - 12 * scale, 24 * scale, 24 * scale),
-            Qt.AlignCenter,
+            Qt.AlignmentFlag.AlignCenter,
             str(number),
         )
 
@@ -109,7 +115,7 @@ class RouteSummary(QWidget):
         self.controls = controls
         self.main = main
         self.expand = expand
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setStyleSheet("background:transparent;")
         self.setAccessibleName("Map travel estimates")
         expand.toggled.connect(self.refresh)
@@ -239,7 +245,9 @@ class RouteSummary(QWidget):
         if self.rows:
             legend, icon, tile_w, time_w = self.columns(expanded)
         with QPainter(self) as p:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            p.setRenderHints(
+                QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+            )
             for i, reading in enumerate(self.rows):
                 y = round(i * 32 * s)
                 h = round(32 * s)
@@ -264,7 +272,7 @@ class RouteSummary(QWidget):
                     round(13 * s),
                     "#c0d0e3",
                     False,
-                    Qt.AlignRight,
+                    Qt.AlignmentFlag.AlignRight,
                 )
                 line(
                     p,
@@ -273,7 +281,7 @@ class RouteSummary(QWidget):
                     round(16 * s),
                     color,
                     True,
-                    Qt.AlignRight,
+                    Qt.AlignmentFlag.AlignRight,
                 )
             line(
                 p,
@@ -282,5 +290,5 @@ class RouteSummary(QWidget):
                 round(13 * s),
                 "#b9cde3",
                 False,
-                Qt.AlignCenter,
+                Qt.AlignmentFlag.AlignCenter,
             )

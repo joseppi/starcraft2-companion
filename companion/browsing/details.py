@@ -81,14 +81,14 @@ class OrderEvidence(QDialog):
         root.addWidget(label(ROLES[e.encounter][2], "hint", True))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         content = QWidget()
         body = box(content, gap=5)
         for heading, lines in (*sections(c), ("Build label", [label_evidence(recording)])):
             body.addSpacing(6)
             body.addWidget(label(heading, "good"))
             text = label("\n".join(lines), wrap=True)
-            text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             body.addWidget(text)
         body.addStretch()
         scroll.setWidget(content)
@@ -141,7 +141,7 @@ class Details(QWidget):
         self.item = None
         self.in_library = False
         self._pending_map = None
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.title = OpeningTitle("title")
         self.badge = label()
         self.info = button("ⓘ", self.explain, "flat", tip="How this opening was identified")
@@ -192,7 +192,7 @@ class Details(QWidget):
         self.meta = row(self.subtitle, self.videos)
         self.meta.setStretch(0, 1)
         self.stack = QStackedWidget()
-        self.stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.comparison = Comparison(view.host.service.folder)
         self.comparison.opening.connect(view.view_opening)
         self.replay_map = ReplayMap(view, self.comparison.axis)
@@ -263,10 +263,10 @@ class Details(QWidget):
             f"This replay was recorded on StarCraft II {label_text}, which isn't installed locally.\n\n"
             "Download the matching StarCraft II client and game data from Battle.net to watch this replay? "
             "Each client binary uses roughly ~110 MB (plus patch data) and can be removed later in Settings → App & updates.",
-            QMessageBox.Yes | QMessageBox.No,
-            QMessageBox.Yes,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes,
         )
-        return reply == QMessageBox.Yes
+        return reply == QMessageBox.StandardButton.Yes
 
     def watch_replay(self, selected=None, *, allow_download=False):
         if self.viewer.current:

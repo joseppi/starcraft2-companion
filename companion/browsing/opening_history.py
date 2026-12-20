@@ -96,10 +96,10 @@ def production_rows(recording, timeline):
     return rows, starters, through, evidence
 
 
-def _text(p, rect, text, color=MUTED, align=Qt.AlignLeft):
+def _text(p, rect, text, color=MUTED, align=Qt.AlignmentFlag.AlignLeft):
     p.setPen(QColor(color))
-    visible = p.fontMetrics().elidedText(text, Qt.ElideRight, max(0, rect.width()))
-    p.drawText(rect, align | Qt.AlignVCenter, visible)
+    visible = p.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, max(0, rect.width()))
+    p.drawText(rect, align | Qt.AlignmentFlag.AlignVCenter, visible)
 
 
 def _square(area, side):
@@ -111,8 +111,8 @@ def _square(area, side):
 class ScrollCanvas(QAbstractScrollArea):
     def __init__(self):
         super().__init__()
-        self.setFrameShape(QFrame.NoFrame)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
         self.viewport().setStyleSheet("background:#101a28;")
         self.hits = []
@@ -126,7 +126,9 @@ class ScrollCanvas(QAbstractScrollArea):
         self.hot = item[0] if item else None
         self.viewport().setToolTip(item[1] if item else "")
         self.viewport().setCursor(
-            Qt.PointingHandCursor if item and len(item) > 2 else Qt.ArrowCursor
+            Qt.CursorShape.PointingHandCursor
+            if item and len(item) > 2
+            else Qt.CursorShape.ArrowCursor
         )
         self.viewport().update()
 
@@ -148,7 +150,7 @@ class ScrollCanvas(QAbstractScrollArea):
         delta = event.angleDelta()
         if xbar.maximum() and (
             delta.x()
-            or event.modifiers() & Qt.ShiftModifier
+            or event.modifiers() & Qt.KeyboardModifier.ShiftModifier
             or not self.verticalScrollBar().maximum()
         ):
             xbar.setValue(xbar.value() - round((delta.x() or delta.y()) / 120 * 60))
@@ -187,7 +189,7 @@ class Roster(ScrollCanvas):
         self.hits.clear()
         with QPainter(self.viewport()) as p:
             if not self.units:
-                _text(p, self.viewport().rect(), "None yet", align=Qt.AlignCenter)
+                _text(p, self.viewport().rect(), "None yet", align=Qt.AlignmentFlag.AlignCenter)
             for i, (name, count, lost) in enumerate(self.units):
                 x = i * self.slot - self.horizontalScrollBar().value()
                 area = QRect(x, 0, self.slot, self.viewport().height())
@@ -209,7 +211,7 @@ class OpeningHistory(ScrollCanvas):
         self.setAccessibleName("Production history")
         self.setAccessibleDescription("Click a completion to jump to it. Space expands bases.")
         self.setMinimumSize(125, 68)
-        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.horizontalScrollBar().setAccessibleName("Scroll unit completions")
         self.verticalScrollBar().setAccessibleName("Scroll production rows")
         self.rows = []
@@ -316,13 +318,15 @@ class OpeningHistory(ScrollCanvas):
         self.viewport().update()
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and self.bases:
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space) and self.bases:
             self.toggle_bases()
         else:
             super().keyPressEvent(event)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and (hit := self.hit(event.position().toPoint())):
+        if event.button() == Qt.MouseButton.LeftButton and (
+            hit := self.hit(event.position().toPoint())
+        ):
             if len(hit) > 2:
                 if hit[2] is None:
                     self.toggle_bases()
@@ -336,7 +340,12 @@ class OpeningHistory(ScrollCanvas):
         self.hits.clear()
         with QPainter(self.viewport()) as p:
             if not self.rows:
-                _text(p, self.viewport().rect(), "No recorded production", align=Qt.AlignCenter)
+                _text(
+                    p,
+                    self.viewport().rect(),
+                    "No recorded production",
+                    align=Qt.AlignmentFlag.AlignCenter,
+                )
                 return
             w, h = self.viewport().width(), self.viewport().height()
             offset = self.verticalScrollBar().value()
@@ -355,7 +364,7 @@ class OpeningHistory(ScrollCanvas):
                     self.sequence(p, QRect(0, y, w, self.line), row, self.counts[i])
             if self.hot:
                 p.setPen(QPen(QColor("#69e3cb"), 1.5))
-                p.setBrush(Qt.NoBrush)
+                p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawRoundedRect(self.hot.adjusted(1, 1, -1, -1), 5, 5)
 
     def building(self, p, area, row):
@@ -464,4 +473,4 @@ class OpeningHistory(ScrollCanvas):
             _text(p, side_label, row.title, "#e5eef7")
         if self.tail:
             tail = QRect(area.width() - self.tail, y, self.tail - 5, self.line)
-            _text(p, tail, text, align=Qt.AlignRight)
+            _text(p, tail, text, align=Qt.AlignmentFlag.AlignRight)

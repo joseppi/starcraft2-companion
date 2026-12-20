@@ -38,8 +38,8 @@ def test_every_rendered_crossing(app, scale):
     pack = Pack("")
     # A fully opaque test rectangle exposes the exact left edge under the white line.
     for key in pack.images:
-        image = QImage(72, 72, QImage.Format_ARGB32)
-        image.fill(Qt.red)
+        image = QImage(72, 72, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.red)
         pack.images[key] = image
     strip.load(seed(), pack, Settings())
     assert len(strip.plan) == 21
@@ -98,16 +98,16 @@ def test_inspect_click_and_keys(studio, app):
     app.processEvents()
     assert "Barracks #1 Reactor" in p.info.text() and "21 supply" in p.info.text()
     assert p.canvas.t == 123
-    QTest.mouseClick(p.canvas, Qt.LeftButton, pos=pt)
+    QTest.mouseClick(p.canvas, Qt.MouseButton.LeftButton, pos=pt)
     assert p.canvas.t == 119
-    QTest.keyClick(p.slider, Qt.Key_Right, Qt.AltModifier)
+    QTest.keyClick(p.slider, Qt.Key.Key_Right, Qt.KeyboardModifier.AltModifier)
     assert p.canvas.t == 123
-    QTest.keyClick(p.slider, Qt.Key_Left, Qt.AltModifier)
+    QTest.keyClick(p.slider, Qt.Key.Key_Left, Qt.KeyboardModifier.AltModifier)
     assert p.canvas.t == 119
-    QTest.keyClick(p.slider, Qt.Key_Space, Qt.ControlModifier)
+    QTest.keyClick(p.slider, Qt.Key.Key_Space, Qt.KeyboardModifier.ControlModifier)
     assert p.canvas.t == 119 and not hasattr(p, "timer")
     p.slider.setValue(259000)
-    QTest.mouseClick(p.canvas, Qt.LeftButton, pos=center(259))
+    QTest.mouseClick(p.canvas, Qt.MouseButton.LeftButton, pos=center(259))
     assert "Factory Tech Lab" in p.info.text()
     assert studio.service.snapshot()["elapsed"] == 0
 
@@ -124,7 +124,7 @@ def test_grid_scrubs_visible_range_without_drift(studio, app, size):
     y = c.height() - 3
     start = QPoint(c.width() // 3, y)
     assert not c.hit(start)
-    QTest.mousePress(c, Qt.LeftButton, pos=start)
+    QTest.mousePress(c, Qt.MouseButton.LeftButton, pos=start)
     assert p.focus_cue is None
     assert c.t == pytest.approx((start.x() - origin) / speed, abs=0.001)
     # Moving over icons after starting in the background must keep scrubbing.
@@ -133,15 +133,15 @@ def test_grid_scrubs_visible_range_without_drift(studio, app, size):
         QTest.mouseMove(c, pos)
         assert c.t == pytest.approx((pos.x() - origin) / speed, abs=0.001)
         assert p.slider.value() == round(c.t * 1000)
-    QTest.mouseRelease(c, Qt.LeftButton, pos=end)
+    QTest.mouseRelease(c, Qt.MouseButton.LeftButton, pos=end)
     assert c.drag_axis is None
     after = c.t
-    QTest.mouseClick(c, Qt.RightButton, pos=start)
+    QTest.mouseClick(c, Qt.MouseButton.RightButton, pos=start)
     assert c.t == after and studio.service.snapshot()["elapsed"] == 0
     if c.ruler:
-        QTest.mouseClick(c, Qt.LeftButton, pos=QPoint(c.width() - 2, y))
+        QTest.mouseClick(c, Qt.MouseButton.LeftButton, pos=QPoint(c.width() - 2, y))
         assert c.t == 275 and len(list(c.sprites())) == 21
-        QTest.mouseClick(c, Qt.LeftButton, pos=QPoint(2, y))
+        QTest.mouseClick(c, Qt.MouseButton.LeftButton, pos=QPoint(2, y))
         assert c.t == 0 and not any(p.history.counts) and p.production.alive["SCV"] == 12
 
 

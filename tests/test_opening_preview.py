@@ -263,7 +263,7 @@ def test_preview_preserves_cursor_and_evidence_on_late_load_and_resizes(app, vie
     assert view.production_tab.isChecked() and view.history.isVisible()
     assert view.stock_label.text() == "Produced"
     pool = next(r for r, g in view.track.hits if g.name == "Spawning Pool")
-    QTest.mouseClick(view.track, Qt.LeftButton, pos=pool.center())
+    QTest.mouseClick(view.track, Qt.MouseButton.LeftButton, pos=pool.center())
     assert view.track.value() == 400
     view.track.setValue(899)
     assert view.roster.units == ()
@@ -305,9 +305,9 @@ def test_preview_preserves_cursor_and_evidence_on_late_load_and_resizes(app, vie
     assert all(group.name != "Zergling" for _, group in view.track.hits)
     view.target.click()
     assert view.track.value() == FOCUS
-    QTest.mouseClick(view.track, Qt.LeftButton, pos=QPoint(view.track.x_at(0), 11))
+    QTest.mouseClick(view.track, Qt.MouseButton.LeftButton, pos=QPoint(view.track.x_at(0), 11))
     assert not view.track.value() and not view.production.rowCount()
-    QTest.keyClick(view.track, Qt.Key_Right)
+    QTest.keyClick(view.track, Qt.Key.Key_Right)
     assert view.track.value() == view.track.singleStep()
     view.load(opening(matchup="PvP", end=0), BrowseArt(Pack(""), "Protoss"))
     assert not view.timeline and not view.track.losses and not view.history.rows
@@ -324,9 +324,9 @@ def test_last_marker_seeks_exact_frame_but_scrub_bar_still_reaches_end(app, view
     rect, group = track.hits[0]
     x = track.x_at(record.card.end)
     assert group.steps == (final,) and track.x_at(final.frame) == x
-    QTest.mouseClick(track, Qt.LeftButton, pos=QPoint(x, rect.center().y()))
+    QTest.mouseClick(track, Qt.MouseButton.LeftButton, pos=QPoint(x, rect.center().y()))
     assert track.value() == final.frame
-    QTest.mouseClick(track, Qt.LeftButton, pos=QPoint(x, track.height() - 8))
+    QTest.mouseClick(track, Qt.MouseButton.LeftButton, pos=QPoint(x, track.height() - 8))
     assert track.value() == record.card.end
 
 
@@ -407,14 +407,14 @@ def test_game5_command_pairs_and_both_opening_views(app, view):
     QTest.mouseMove(view.track, stim.center())
     assert "Ordered 2:57.86" in view.track.toolTip()
     assert "Upgrade ready 4:59.29" in view.track.toolTip()
-    QTest.mouseClick(view.track, Qt.LeftButton, pos=stim.center())
+    QTest.mouseClick(view.track, Qt.MouseButton.LeftButton, pos=stim.center())
     assert view.track.value() == 6704
     view.track.setValue(drop.order.ready)
     view.expand.click()
     app.processEvents()
     assert view.history.expanded
     hit = next(rect for rect, tip, target in view.history.hits if "SCV" in tip and target == 284)
-    QTest.mouseClick(view.history.viewport(), Qt.LeftButton, pos=hit.center())
+    QTest.mouseClick(view.history.viewport(), Qt.MouseButton.LeftButton, pos=hit.center())
     assert view.track.value() == 284
     view.track.setValue(10080)
     assert sum(view.history.counts) == sum(byun.production(10080).values()) + len(

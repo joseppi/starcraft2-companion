@@ -83,7 +83,13 @@ def ruler(p, rect, start, end):
             continue
         x = rect.x() + min(max(0, pos - distance // 2), rect.width() - distance)
         bounds = QRect(x, rect.y(), distance, rect.height())
-        align = Qt.AlignLeft if f == start else Qt.AlignRight if f == end else Qt.AlignCenter
+        align = (
+            Qt.AlignmentFlag.AlignLeft
+            if f == start
+            else Qt.AlignmentFlag.AlignRight
+            if f == end
+            else Qt.AlignmentFlag.AlignCenter
+        )
         line(p, bounds, stamp(f / FPS), round(12 * scale), MUTED, False, align)
 
 
@@ -91,7 +97,7 @@ class MatchAxis(QSlider):
     """Seek the two lanes together. The overview keeps the same scale while zoomed."""
 
     def __init__(self):
-        super().__init__(Qt.Horizontal)
+        super().__init__(Qt.Orientation.Horizontal)
         self.match = None
         self.start = 0
         self.minutes = 0
@@ -99,9 +105,9 @@ class MatchAxis(QSlider):
         self.drag = None
         self.marker_press = None
         self.setMouseTracking(True)
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumHeight(144)
         self.setSingleStep(round(FPS))
         self.setPageStep(round(30 * FPS))
@@ -180,7 +186,7 @@ class MatchAxis(QSlider):
         )
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton and self.match:
+        if e.button() == Qt.MouseButton.LeftButton and self.match:
             self.drag = "whole" if e.position().y() >= self.tracks()[1].y() else "lane"
             point = e.position().toPoint()
             _, frame = self.hit(point)
@@ -215,7 +221,7 @@ class MatchAxis(QSlider):
             return
         self.hits.clear()
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             body, whole = self.tracks()
             for rect, start, end, overview in (
                 (body, self.start, self.start + self.span, False),
@@ -243,7 +249,7 @@ class MatchAxis(QSlider):
                         round(12 * min(art_scale(self), 1.7)),
                         INK,
                         True,
-                        Qt.AlignCenter,
+                        Qt.AlignmentFlag.AlignCenter,
                     )
                     if self.minutes:
                         a, b = x_at(self.start), x_at(self.start + self.span)
@@ -261,7 +267,7 @@ class MatchAxis(QSlider):
                     p.setPen(QPen(QColor(ACCENT), 2))
                     p.drawLine(cursor, rect.y(), cursor, rect.bottom())
                 p.setBrush(QColor(ACCENT))
-                p.setPen(Qt.NoPen)
+                p.setPen(Qt.PenStyle.NoPen)
                 for y in (rect.top(), rect.bottom()):
                     p.drawEllipse(cursor - 3, y - 3, 7, 7)
 
@@ -285,7 +291,7 @@ class MatchAxis(QSlider):
                 round(15 * art_scale(self)) if name.width() > 70 else 12,
                 color,
                 True,
-                Qt.AlignCenter,
+                Qt.AlignmentFlag.AlignCenter,
             )
             self.hits.append((name, f"{c.player} · {c.race} · Player {c.pid}", None))
         if limit >= start:
@@ -369,7 +375,7 @@ class LivePanel(QWidget):
         self.setMouseTracking(True)
         self.hits = []
         self.setMinimumSize(0, 128)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def bind(self, side, track, art):
         self.side, self.track, self.art = side, track, art
@@ -390,7 +396,7 @@ class LivePanel(QWidget):
             return
         self.hits.clear()
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.setBrush(QColor("#101a28"))
             p.setPen(QColor("#293d51"))
             p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 10, 10)
@@ -406,7 +412,7 @@ class LivePanel(QWidget):
                 COLORS[self.side.race][2],
                 True,
             )
-            line(p, top, "Units alive", round(14 * scale), INK, True, Qt.AlignRight)
+            line(p, top, "Units alive", round(14 * scale), INK, True, Qt.AlignmentFlag.AlignRight)
             p.setPen(QColor("#293d51"))
             p.drawLine(r.left(), r.y() + h, r.right(), r.y() + h)
             second = top.translated(0, h + 2)
@@ -418,7 +424,7 @@ class LivePanel(QWidget):
                 MUTED,
                 True,
             )
-            line(p, second, "Ready", round(13 * scale), MUTED, True, Qt.AlignRight)
+            line(p, second, "Ready", round(13 * scale), MUTED, True, Qt.AlignmentFlag.AlignRight)
             for i, (rect, entries) in enumerate(
                 ((top, self.snapshot.units), (second, self.snapshot.facilities))
             ):
@@ -427,7 +433,7 @@ class LivePanel(QWidget):
 
     def paint_row(self, p, r, entries, units):
         if not entries:
-            line(p, r, "None", 13, MUTED, False, Qt.AlignCenter)
+            line(p, r, "None", 13, MUTED, False, Qt.AlignmentFlag.AlignCenter)
             return
         n = len(entries)
         rows = 2 if n * 39 > r.width() and r.height() >= 58 else 1
@@ -463,7 +469,7 @@ class Comparison(QWidget):
     def __init__(self, folder=None):
         super().__init__()
         self.setMinimumWidth(0)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         self.match = None
         self.cards = [OpeningButton(), OpeningButton()]
         self.live = [LivePanel(), LivePanel()]
@@ -526,7 +532,7 @@ class Comparison(QWidget):
 
     @staticmethod
     def player_row(folder, panels):
-        split = PreviewSplit(folder, "overviewPlayers", (50, 50), Qt.Horizontal)
+        split = PreviewSplit(folder, "overviewPlayers", (50, 50), Qt.Orientation.Horizontal)
         for panel in panels:
             panel.setMinimumWidth(200)
             split.addWidget(panel)

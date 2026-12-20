@@ -209,8 +209,8 @@ def test_repair_badge_counts_only_unlocated_workers_and_clears_on_target_death(a
     camera.field = field
     camera.motion = playback(field, select(0, 0, 1, 2), repair, order(800, "Move"))
     camera.bounds = (0, 0, 48, 48)
-    camera.tile = QImage(16, 16, QImage.Format_RGB32)
-    camera.tile.fill(Qt.black)
+    camera.tile = QImage(16, 16, QImage.Format.Format_RGB32)
+    camera.tile.fill(Qt.GlobalColor.black)
     camera.slots = {1: 0}
     camera.colors = ("#70bdff",)
     camera.sides = (SimpleNamespace(player="A", race="Terran", pid=1),)

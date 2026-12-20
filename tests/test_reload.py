@@ -75,8 +75,12 @@ def test_reload_during_preview(app, service, view, monkeypatch):
     def trigger():
         target = app.activeModalWidget() or window
         focus = target.search if target is window else target.preview.slider
-        QTest.keyClick(focus, Qt.Key_R, Qt.ControlModifier | Qt.ShiftModifier)
-        QTest.keyClick(focus, Qt.Key_R, Qt.ControlModifier)
+        QTest.keyClick(
+            focus,
+            Qt.Key.Key_R,
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier,
+        )
+        QTest.keyClick(focus, Qt.Key.Key_R, Qt.KeyboardModifier.ControlModifier)
         if target is not window:
             target.reject()
 

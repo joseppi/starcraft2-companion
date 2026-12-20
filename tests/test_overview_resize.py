@@ -7,9 +7,9 @@ from companion.browsing.comparison import Comparison
 
 def drag(handle, delta):
     start = handle.rect().center()
-    QTest.mousePress(handle, Qt.LeftButton, pos=start)
+    QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=start)
     QTest.mouseMove(handle, start + delta)
-    QTest.mouseRelease(handle, Qt.LeftButton, pos=start)
+    QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=start)
 
 
 def test_overview_drag_restore_and_reset(app, tmp_path):
@@ -43,9 +43,9 @@ def test_overview_drag_restore_and_reset(app, tmp_path):
         assert restored.sections.sizes() == pytest.approx(rows, abs=1)
         for split in (restored.openings, restored.units):
             assert split.sizes() == pytest.approx(columns, abs=1)
-        QTest.mouseDClick(restored.units.handle(1), Qt.LeftButton)
+        QTest.mouseDClick(restored.units.handle(1), Qt.MouseButton.LeftButton)
         assert restored.units.sizes() == restored.openings.sizes() == [594, 594]
-        QTest.mouseDClick(restored.sections.handle(2), Qt.LeftButton)
+        QTest.mouseDClick(restored.sections.handle(2), Qt.MouseButton.LeftButton)
         assert restored.sections.sizes() == initial
     finally:
         restored.close()

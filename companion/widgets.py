@@ -148,7 +148,7 @@ def choose_replay(parent, title="Open replay"):
     search.start()
     timer.start()
     poll.start()
-    grace.exec(QEventLoop.ExcludeUserInputEvents)
+    grace.exec(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
     timer.stop()
     if search.is_alive():
         progress = QProgressDialog(
@@ -168,7 +168,7 @@ def choose_replay(parent, title="Open replay"):
 
 def label(text="", style="", wrap=False):
     w = QLabel()
-    w.setTextFormat(Qt.PlainText)
+    w.setTextFormat(Qt.TextFormat.PlainText)
     w.setText(text)
     w.setObjectName(style)
     w.setWordWrap(wrap)
@@ -183,7 +183,7 @@ def set_badge(widget, tag, *, styles=TAGS):
     color, bg, tip = styles[tag]
     widget.setText(tag)
     widget.setToolTip(tip)
-    widget.setAlignment(Qt.AlignCenter)
+    widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
     widget.setFixedHeight(21)
     widget.setStyleSheet(
         f"color:{color}; background:{bg}; border-radius:5px; padding:0 6px; font:600 12px 'Segoe UI';"
@@ -197,7 +197,7 @@ def set_badge(widget, tag, *, styles=TAGS):
 def button(text, slot=None, style="", tip=""):
     w = QPushButton(text)
     w.setObjectName(style)
-    w.setCursor(Qt.PointingHandCursor)
+    w.setCursor(Qt.CursorShape.PointingHandCursor)
     w.setAutoDefault(False)
     if slot:
         w.clicked.connect(lambda checked=False: slot())
@@ -263,8 +263,8 @@ class Scrub(QSlider):
             p.fillRect(self.goal_x(ms) - 1, 0, 3, 10, QColor("#69e3cb"))
         for ms, color in self.goals:
             p.save()
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(Qt.NoPen)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(color))
             p.translate(self.goal_x(ms), 0)
             p.drawRect(-2, 5, 4, self.height() - 6)
@@ -277,7 +277,7 @@ class Scrub(QSlider):
         p.end()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             targets = [(ms, 6) for ms, _ in self.goals]
             if event.position().y() <= 12:
                 targets = [(ms, 5) for ms in self.related] + targets
@@ -309,7 +309,7 @@ def preview_section(title, content, hint, *, fold=False):
     rule.setFixedHeight(1)
     panel.hint = OpeningTitle("hint")
     panel.hint.setText(hint)
-    panel.hint.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+    panel.hint.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
     panel.hint.setMinimumWidth(0)
     if fold:
         panel.toggle = button("▾  " + title.upper(), tip="Collapse " + title)
@@ -337,8 +337,8 @@ class Toggle(QCheckBox):
 
     def __init__(self, text):
         super().__init__(text)
-        self.setCursor(Qt.PointingHandCursor)
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
 
     def sizeHint(self):
         metrics = self.fontMetrics()
@@ -350,20 +350,22 @@ class Toggle(QCheckBox):
     def paintEvent(self, event):
         checked = self.isChecked()
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             if not self.isEnabled():
                 p.setOpacity(0.64)
             y = (self.height() - 16) // 2
-            p.setPen(QColor("#a8e3ff") if self.hasFocus() or self.underMouse() else Qt.NoPen)
+            p.setPen(
+                QColor("#a8e3ff") if self.hasFocus() or self.underMouse() else Qt.PenStyle.NoPen
+            )
             p.setBrush(QColor("#66e3c9" if checked else "#45576d"))
             p.drawRoundedRect(1, y, 30, 16, 8, 8)
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#09201e" if checked else "#dae4f1"))
             p.drawEllipse(17 if checked else 3, y + 2, 12, 12)
             p.setPen(QColor("#e6edf7"))
             p.drawText(
                 QRect(39, 0, self.width() - 39, self.height()),
-                Qt.AlignVCenter | Qt.AlignLeft,
+                Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                 self.text(),
             )
 
@@ -391,9 +393,9 @@ class Preview(QWidget):
         self.history_ready.connect(self.restore_history)
         self.unit_scroll = QScrollArea()
         self.unit_scroll.setMinimumSize(125, MIN_CARD_SIZE)
-        self.unit_scroll.setFrameShape(QFrame.NoFrame)
+        self.unit_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.unit_scroll.setWidgetResizable(True)
-        self.unit_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.unit_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.unit_scroll.setWidget(self.production)
         self.units_section = preview_section(
             "Units alive", self.unit_scroll, "", fold=practice is not None
@@ -402,7 +404,7 @@ class Preview(QWidget):
         self.history_section = preview_section("Production history", self.history, "")
         # Size this pane from the producer rows. Letting the optional third-base
         # hint set its minimum makes the entire timeline jump as the hint hides.
-        self.history_section.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.history_section.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.history_section.setMinimumWidth(self.history.minimumWidth() + 10)
         self.bases = button("Expand bases", self.history.toggle_bases, "flat")
         self.bases.setStyleSheet("padding:0 4px; min-height:17px; font-size:12px;")
@@ -417,20 +419,20 @@ class Preview(QWidget):
         self.canvas = Timeline(fit=True)
         self.markers = MarkerBar(self.canvas)
         self.markers.picked.connect(self.jump_time)
-        self.pan = QScrollBar(Qt.Horizontal)
+        self.pan = QScrollBar(Qt.Orientation.Horizontal)
         self.pan.setAccessibleName("Scroll timeline")
         self.pan.valueChanged.connect(self.canvas.pan_to)
         self.pan.hide()
         self.canvas.axis_changed.connect(self.update_axis)
         track = QWidget()
         timeline = box(track, gap=0)
-        timeline.setSizeConstraint(QLayout.SetMinAndMaxSize)
+        timeline.setSizeConstraint(QLayout.SizeConstraint.SetMinAndMaxSize)
         timeline.addWidget(self.markers)
         timeline.addWidget(self.canvas, 1)
         timeline.addWidget(self.pan)
         self.splitter = PreviewSplit(folder, view)
         self.splitter.addWidget(track)
-        self.lower = PreviewSplit(folder, view + "Columns", (36, 64), Qt.Horizontal)
+        self.lower = PreviewSplit(folder, view + "Columns", (36, 64), Qt.Orientation.Horizontal)
         self.splitter.addWidget(self.lower)
         self.splitter.handle(1).setToolTip(
             "Drag down to enlarge the timeline · Double-click to reset"
@@ -465,7 +467,7 @@ class Preview(QWidget):
         self.production.inspected.connect(self.inspect_type)
         self.production.picked.connect(self.pin_type)
         outer.addWidget(self.splitter, 2)
-        self.slider = Scrub(Qt.Horizontal)
+        self.slider = Scrub(Qt.Orientation.Horizontal)
         self.slider.setMinimumHeight(28)
         self.slider.setAccessibleName("Preview time")
         self.slider.setSingleStep(100)
@@ -497,8 +499,8 @@ class Preview(QWidget):
         # Review already has the complete answer list beside the timeline.
         self.recall.setHidden(compact)
         self.info = label("", "good")
-        self.info.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-        self.info.setAlignment(Qt.AlignCenter)
+        self.info.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.info.setAlignment(Qt.AlignmentFlag.AlignCenter)
         timeline.addWidget(self.info)
         self.focus_cue = None
         self.canvas.inspected.connect(self.describe)
@@ -508,7 +510,7 @@ class Preview(QWidget):
             control.setToolTip(f"{control.toolTip()} ({key})")
             shortcut = QShortcut(QKeySequence(key), control)
             shortcut.activated.connect(control.click)
-        self.escape = QShortcut(QKeySequence(Qt.Key_Escape), self.slider)
+        self.escape = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.slider)
         self.escape.activated.connect(self.clear_pin)
         self.escape.setEnabled(False)
         self.cues = []
@@ -871,7 +873,7 @@ class Preview(QWidget):
         self.drill = RecallDrill(self.cues, self.canvas.pack)
         self.drill.closed.connect(self.end_recall)
         self.drill.finished.connect(self.drill_finished)
-        self.layout().addWidget(self.drill, 1, Qt.AlignHCenter)
+        self.layout().addWidget(self.drill, 1, Qt.AlignmentFlag.AlignHCenter)
         self.splitter.hide()
         self.drill.show()
         self.drill.choices.setFocus()

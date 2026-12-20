@@ -49,7 +49,7 @@ class Preferences(QDialog):
         super().__init__(parent)
         self.host = parent
         self.setWindowTitle("Settings")
-        self.setWindowModality(Qt.WindowModal)
+        self.setWindowModality(Qt.WindowModality.WindowModal)
         self.memory = parent.geometry_memory.settings
         self.game_image = read_view(self.memory, GAME_IMAGE)
         self.preview_macro = False
@@ -138,7 +138,7 @@ class Preferences(QDialog):
             field.setRange(minimum, maximum)
             field.setValue(value)
             field.setSuffix(" s")
-            field.setButtonSymbols(QAbstractSpinBox.NoButtons)
+            field.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
             field.lineEdit().setMinimumWidth(128)
             field.lineEdit().setTextMargins(10, 0, 0, 0)
             less = button("−", field.stepDown, tip="Decrease " + title.lower())
@@ -313,7 +313,7 @@ class Preferences(QDialog):
             if not strip:
                 title = title.replace("Strip ", "").capitalize()
             field = QSpinBox() if step == 1 else QDoubleSpinBox()
-            field.setButtonSymbols(QAbstractSpinBox.NoButtons)
+            field.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
             # Some Windows Qt styles collapse the editor to 1 px without native arrows.
             field.lineEdit().setMinimumWidth(128)
             field.lineEdit().setTextMargins(10, 0, 0, 0)
@@ -379,7 +379,7 @@ class Preferences(QDialog):
         self.replay_clients_scroll.setWidgetResizable(True)
         self.replay_clients_scroll.setWidget(self.replay_clients_container)
         self.replay_clients_scroll.setMaximumHeight(135)
-        self.replay_clients_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.replay_clients_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         body.addWidget(self.replay_clients_scroll)
         self.replay_clients_status = label("", "warn", True)
         body.addWidget(self.replay_clients_status)
@@ -475,10 +475,10 @@ class Preferences(QDialog):
                 "Remove replay client?",
                 f"Remove StarCraft II Base{build} ({format_bytes(size)})?\n\n"
                 "Replays from this build will ask to download it again before watching in SC2.",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )
-            != QMessageBox.Yes
+            != QMessageBox.StandardButton.Yes
         ):
             return
         try:
@@ -501,10 +501,10 @@ class Preferences(QDialog):
                 "Remove all older replay clients?",
                 f"Remove {len(builds)} older StarCraft II replay builds ({format_bytes(total)})?\n\n"
                 "Your active StarCraft II build will stay installed.",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )
-            != QMessageBox.Yes
+            != QMessageBox.StandardButton.Yes
         ):
             return
         try:

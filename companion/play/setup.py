@@ -88,7 +88,7 @@ class BotInfo(QPushButton):
         super().__init__("Companion Bot  ⓘ")
         self.setAccessibleName("Companion Bot")
         self.setAutoDefault(False)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.update_text(None)
 
     def update_text(self, side):
@@ -102,7 +102,11 @@ class BotInfo(QPushButton):
 
     def focusInEvent(self, event):
         super().focusInEvent(event)
-        if event.reason() in (Qt.TabFocusReason, Qt.BacktabFocusReason, Qt.ShortcutFocusReason):
+        if event.reason() in (
+            Qt.FocusReason.TabFocusReason,
+            Qt.FocusReason.BacktabFocusReason,
+            Qt.FocusReason.ShortcutFocusReason,
+        ):
             self.explain()
 
     def focusOutEvent(self, event):
@@ -124,8 +128,8 @@ class Duration(QWidget):
         self.end.setAccessibleName("Companion Bot opening duration")
         self.end.setToolTip("Change how long Companion Bot follows this opening.")
         self.end.setMinimumWidth(64)
-        self.end.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-        self.end.setAlignment(Qt.AlignCenter)
+        self.end.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.end.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.end.setStyleSheet("""
             QTimeEdit {font-weight:600; color:#e7fbff; background:#192536;
               border-radius:6px; border:1px solid #3c526a; padding:4px;}
@@ -172,14 +176,14 @@ class Terrain(MapButton):
         self.guide = None
         self.setMinimumSize(85, 65)
         self.feedback = box(self, gap=0)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setStyleSheet("background:transparent;")
 
     def map_rect(self):
         if self.image is None or self.image.isNull() or self.feedback.count():
             return QRect()
         rect = self.rect()
-        rect.setSize(self.image.size().scaled(self.size(), Qt.KeepAspectRatio))
+        rect.setSize(self.image.size().scaled(self.size(), Qt.AspectRatioMode.KeepAspectRatio))
         rect.moveCenter(self.rect().center())
         return rect
 
@@ -193,7 +197,7 @@ class Terrain(MapButton):
         rect = self.map_rect()
         if not rect.isEmpty():
             with QPainter(self) as painter:
-                painter.setRenderHint(QPainter.SmoothPixmapTransform)
+                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
                 painter.drawImage(rect, self.image)
                 if self.guide:
                     self.guide.paint_routes(painter, rect)
@@ -217,13 +221,13 @@ class LaunchPanel(QFrame):
         self.actions = row(self.start, watch_box, gap=7)
         for i, control in enumerate((self.start, watch_box)):
             if i == 0:
-                control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+                control.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             self.actions.setStretch(i, 1)
         self.terrain = Terrain()
         self.size_note = label("", "hint") if replay else MapFacts("hint")
         self.compatibility = label("", "good")
         self.compatibility.setStyleSheet("font-weight:600;color:#97e7d8;")
-        self.compatibility.setAlignment(Qt.AlignCenter)
+        self.compatibility.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.duration = Duration()
         self.verification = label()
         if replay:
@@ -253,7 +257,7 @@ class LaunchPanel(QFrame):
             self.arena = combo(list(LADDER))
             self.arena.setAccessibleName("Built-in AI map")
             self.arena.setCurrentText(MatchSpec.arena)
-            self.arena.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            self.arena.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             self.mode = MapMode()
             self.fixed = OpeningTitle("head")
             self.fixed.hide()
@@ -290,7 +294,9 @@ class LaunchPanel(QFrame):
             self.layout().setContentsMargins(margin, margin, margin, margin)
         needed = max(self.start.sizeHint().width(), self.watch.sizeHint().width())
         vertical = self.actions.geometry().width() < 2 * needed + self.actions.spacing()
-        self.actions.setDirection(QBoxLayout.TopToBottom if vertical else QBoxLayout.LeftToRight)
+        self.actions.setDirection(
+            QBoxLayout.Direction.TopToBottom if vertical else QBoxLayout.Direction.LeftToRight
+        )
 
     def set_status(self, status, note=""):
         self.verification.setText(status)
@@ -444,7 +450,7 @@ class ReplaySide(QFrame):
         layout.addWidget(self.army, 1)
         self.play = button("")
         self.play.setCheckable(True)
-        self.play.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.play.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         layout.addWidget(self.play)
 
     def bind(self, side, art, active):
@@ -506,7 +512,7 @@ class ReplayPane(QWidget):
         line.setStyleSheet("background:#30445a;")
         body.addWidget(line)
         self.empty = label("Select a replay to practice either opening.", "hint", True)
-        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         body.addWidget(self.empty, 69)
         self.detail = QWidget()
         details = box(self.detail, gap=10)

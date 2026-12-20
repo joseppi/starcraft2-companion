@@ -12,7 +12,7 @@ from tools.bundle import REQUIRED, export_icons
 
 
 def solid_png(path, color, size=48):
-    image = QImage(size, size, QImage.Format_ARGB32)
+    image = QImage(size, size, QImage.Format.Format_ARGB32)
     image.fill(QColor(color))
     assert image.save(str(path))
 

@@ -111,10 +111,10 @@ COLORS = {
 
 def fallback(name, race):
     color, bg = COLORS[race]
-    image = QImage(80, 80, QImage.Format_ARGB32_Premultiplied)
-    image.fill(Qt.transparent)
+    image = QImage(80, 80, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
     with QPainter(image) as p:
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         if name in SHAPES:
             shape, detail = SHAPES[name]
             svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
@@ -127,10 +127,10 @@ def fallback(name, race):
             p.drawRoundedRect(4, 4, 72, 72, 14, 14)
             words = name.split()
             code = "".join(word[0] for word in words) if len(words) > 1 else name[:2]
-            font = QFont("Segoe UI", 10, QFont.Bold)
+            font = QFont("Segoe UI", 10, QFont.Weight.Bold)
             font.setPixelSize(36 if len(code) < 3 else 28)
             p.setFont(font)
-            p.drawText(image.rect(), Qt.AlignCenter, code[:3].upper())
+            p.drawText(image.rect(), Qt.AlignmentFlag.AlignCenter, code[:3].upper())
     return image
 
 

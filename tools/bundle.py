@@ -57,7 +57,7 @@ def export_icons(folder):
     """Write only original designs to a new directory. Never copy a developer's PNGs."""
     from PySide6.QtGui import QFont, QFontMetrics
 
-    metrics = QFontMetrics(QFont("Segoe UI", 10, QFont.Bold))
+    metrics = QFontMetrics(QFont("Segoe UI", 10, QFont.Weight.Bold))
     if not all(metrics.inFont(c) for c in "AZaz09"):
         raise RuntimeError("The offscreen renderer needs a font for the icon labels.")
     folder.mkdir()

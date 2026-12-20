@@ -126,7 +126,7 @@ class RaceDiscovery(QObject):
             "Player, map, tournament or unit" if local else "Player, unit, map or patch"
         )
         for field in p.source, p.summary, p.evidence:
-            field.setTextFormat(Qt.PlainText)
+            field.setTextFormat(Qt.TextFormat.PlainText)
         p.add.setToolTip("Save a replay reference for study in Library" if local else "")
         p.current_id = p.current = p.guided_id = None
         key = self.prefix

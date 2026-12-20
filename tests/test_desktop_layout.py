@@ -99,9 +99,9 @@ def test_sidebars_resize_independently_and_remember_widths(library, service, app
         handle = split.handle(1)
         start = handle.rect().center()
         width = split.sizes()[0]
-        QTest.mousePress(handle, Qt.LeftButton, pos=start)
+        QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=start)
         QTest.mouseMove(handle, start + QPoint(delta, 0), delay=5)
-        QTest.mouseRelease(handle, Qt.LeftButton, pos=handle.rect().center())
+        QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=handle.rect().center())
         app.processEvents()
         assert split.sizes()[0] == width + delta
         return width + delta
@@ -140,15 +140,15 @@ def test_sidebars_resize_independently_and_remember_widths(library, service, app
         app.processEvents()
         assert restored.library.sizes()[0] == saved
         handle = restored.library.handle(1)
-        QTest.mouseDClick(handle, Qt.LeftButton, pos=handle.rect().center())
+        QTest.mouseDClick(handle, Qt.MouseButton.LeftButton, pos=handle.rect().center())
         assert restored.library.sizes()[0] == default
         restored.show_discover()
         app.processEvents()
         d = restored.discover.splitter
         assert d.sizes()[0] == other
-        QTest.keyClick(d.handle(1), Qt.Key_Right)
+        QTest.keyClick(d.handle(1), Qt.Key.Key_Right)
         assert d.sizes()[0] == other + 16
-        QTest.keyClick(d.handle(1), Qt.Key_Home)
+        QTest.keyClick(d.handle(1), Qt.Key.Key_Home)
         assert d.sizes()[0] == default
     finally:
         restored.shutdown()
@@ -166,13 +166,13 @@ def test_preview_dividers_remember_sizes_and_reset(library, service, app):
     for split, delta in zip(panes(library.preview), (-65, 35, -25), strict=True):
         handle = split.handle(1)
         start = handle.rect().center()
-        vertical = split.orientation() == Qt.Vertical
+        vertical = split.orientation() == Qt.Orientation.Vertical
         before = handle.y() if vertical else handle.x()
-        QTest.mousePress(handle, Qt.LeftButton, pos=start)
+        QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=start)
         QTest.mouseMove(
             handle, start + (QPoint(0, delta) if vertical else QPoint(delta, 0)), delay=5
         )
-        QTest.mouseRelease(handle, Qt.LeftButton, pos=start)
+        QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=start)
         app.processEvents()
         assert (handle.y() if vertical else handle.x()) == before + delta
     saved = [split.sizes() for split in panes(library.preview)]
@@ -194,9 +194,9 @@ def test_preview_dividers_remember_sizes_and_reset(library, service, app):
         app.processEvents()
         split = restored.preview.splitter
         assert [pane.sizes() for pane in panes(restored.preview)] == saved
-        QTest.keyClick(split.handle(1), Qt.Key_Down)
+        QTest.keyClick(split.handle(1), Qt.Key.Key_Down)
         assert split.sizes()[0] == saved[0][0] + 16
-        QTest.mouseDClick(split.handle(1), Qt.LeftButton)
+        QTest.mouseDClick(split.handle(1), Qt.MouseButton.LeftButton)
         assert split.sizes() == default
         assert not split.settings.contains(split.key)
     finally:
@@ -214,7 +214,7 @@ def test_workflow_arrows_stay_between_steps_in_a_compact_window(library, app):
         app.processEvents()
         assert tab.isChecked() and tab.accessibleDescription().startswith(f"Step {i} of 4")
         for left, arrow, right in zip(steps, arrows, steps[1:]):
-            assert arrow.isVisible() and arrow.focusPolicy() == Qt.NoFocus
+            assert arrow.isVisible() and arrow.focusPolicy() == Qt.FocusPolicy.NoFocus
             assert left.geometry().right() < arrow.x()
             assert arrow.geometry().right() < right.x()
             assert abs(arrow.geometry().center().y() - left.geometry().center().y()) <= 1
@@ -271,15 +271,19 @@ def test_window_resolution_shortcuts(library, app):
     library.resize(1500, 900)
     library.preview.slider.setValue(27600)
     library.search.setFocus()
-    QTest.keyClick(library.search, Qt.Key_Down, Qt.ControlModifier | Qt.ShiftModifier)
+    QTest.keyClick(
+        library.search,
+        Qt.Key.Key_Down,
+        Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier,
+    )
     assert library.size() == QSize(1500, 900)
     for key, steps in (
-        (Qt.Key_Down, [hd, hd]),
-        (Qt.Key_Up, [full_hd, qhd, uhd, uhd]),
-        (Qt.Key_Down, [qhd, full_hd, hd]),
+        (Qt.Key.Key_Down, [hd, hd]),
+        (Qt.Key.Key_Up, [full_hd, qhd, uhd, uhd]),
+        (Qt.Key.Key_Down, [qhd, full_hd, hd]),
     ):
         for size in steps:
-            QTest.keyClick(library.search, key, Qt.ControlModifier)
+            QTest.keyClick(library.search, key, Qt.KeyboardModifier.ControlModifier)
             app.processEvents()
             assert library.size() == size
             assert library.preview.slider.value() == 27600
@@ -290,7 +294,7 @@ def test_resolution_shortcut_restores_a_maximized_window(library, app):
     library.showMaximized()
     app.processEvents()
     # The maximized window on Qt's 800 × 800 test display has less area than 720p.
-    QTest.keyClick(library, Qt.Key_Up, Qt.ControlModifier)
+    QTest.keyClick(library, Qt.Key.Key_Up, Qt.KeyboardModifier.ControlModifier)
     app.processEvents()
     assert not library.isMaximized()
     assert library.size() == QSize(1280, 720)
@@ -308,7 +312,7 @@ def test_expanded_preview_and_production(library, app, size):
     assert canvas.ruler and not library.overlay.ruler
     assert len(list(canvas.sprites())) == len(canvas.plan)
     rect = next(r for c, r, _ in canvas.sprites() if c is preview.cues[8])
-    QTest.mouseClick(canvas, Qt.LeftButton, pos=rect.center().toPoint())
+    QTest.mouseClick(canvas, Qt.MouseButton.LeftButton, pos=rect.center().toPoint())
     assert preview.focus_cue is preview.cues[8]
     head, _ = canvas.axis()
     rect = next(r for cue, r, _ in canvas.sprites() if cue is preview.focus_cue)
@@ -359,13 +363,13 @@ def test_command_center_starts_are_distinct_from_upgrades(library, app):
         rect = next(r for item, r, _ in c.sprites() if item is cue)
         point = rect.center().toPoint()
         point.setY(round(rect.bottom() + 2))
-        QTest.mouseClick(c, Qt.LeftButton, pos=point)
+        QTest.mouseClick(c, Qt.MouseButton.LeftButton, pos=point)
         assert p.focus_cue is cue
         assert f"Command Center #{i + 2} starts" in p.info.text()
         p.jump_time(0)
         tick = p.slider.rect().bottomLeft()
         tick.setX(p.slider.goal_x(p.slider.expansion_marks[i]))
-        QTest.mouseClick(p.slider, Qt.LeftButton, pos=tick)
+        QTest.mouseClick(p.slider, Qt.MouseButton.LeftButton, pos=tick)
         assert 0 <= c.t - cue.at < 0.001
     library.overlay.load(build, library.pack, library.service.settings)
     assert not library.overlay.expansions

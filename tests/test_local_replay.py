@@ -312,7 +312,13 @@ def test_human_import_uses_visible_history_and_keeps_study_independent(
         if drop:
             mime = QMimeData()
             mime.setUrls([QUrl.fromLocalFile(str(local.path))])
-            action = QDropEvent(QPointF(), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            action = QDropEvent(
+                QPointF(),
+                Qt.DropAction.CopyAction,
+                mime,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
             window.dropEvent(action)
             assert action.isAccepted()
         else:
@@ -375,7 +381,13 @@ def test_drop_and_keep_attempt_isolated_from_replays_and_openings(app, local, se
         window.scan_replays = False
         mime = QMimeData()
         mime.setUrls([QUrl.fromLocalFile(str(local.path))])
-        drop = QDropEvent(QPointF(), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        drop = QDropEvent(
+            QPointF(),
+            Qt.DropAction.CopyAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
         window.dropEvent(drop)
         assert drop.isAccepted()
         page = selected(app, window, True, ORIGIN)

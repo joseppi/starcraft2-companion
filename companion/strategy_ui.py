@@ -53,7 +53,13 @@ def traits_height(board):
 def outlined_text(p, x, baseline, text, face, color, stroke):
     path = QPainterPath()
     path.addText(x, baseline, face, text)
-    outline = QPen(QColor("#060d18"), stroke, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+    outline = QPen(
+        QColor("#060d18"),
+        stroke,
+        Qt.PenStyle.SolidLine,
+        Qt.PenCapStyle.RoundCap,
+        Qt.PenJoinStyle.RoundJoin,
+    )
     p.strokePath(path, outline)
     p.fillPath(path, QColor(color))
 
@@ -63,7 +69,7 @@ class PlanSplit(QSplitter):
 
     changed = Signal()
 
-    def __init__(self, page, name, orientation=Qt.Horizontal):
+    def __init__(self, page, name, orientation=Qt.Orientation.Horizontal):
         super().__init__(orientation)
         self.settings = page.memory
         self.name = name
@@ -196,7 +202,9 @@ class MapCell(MapButton):
         s = lambda x: round(x * scale)
         selected = self.board.selected[0] == self.name
         with QPainter(self) as p:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            p.setRenderHints(
+                QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+            )
             pad = s(11)
             banner = self.banner_rect()
             self.paint_terrain(p, banner, pad)
@@ -235,10 +243,10 @@ class Slot(QWidget):
         self.page = board.page
         self.name = name
         self.column = column
-        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAcceptDrops(True)
         self.setMouseTracking(True)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.hover = False
         self.primary = self.backup = None
         self._hover_key = None
@@ -327,7 +335,7 @@ class Slot(QWidget):
         self.page.show_timeline_hover(self._hover_key, rect, QCursor.pos())
 
     def event(self, event):
-        if event.type() == QEvent.ToolTip and (self.primary or self.backup):
+        if event.type() == QEvent.Type.ToolTip and (self.primary or self.backup):
             return True
         return super().event(event)
 
@@ -351,7 +359,7 @@ class Slot(QWidget):
 
     def mousePressEvent(self, event):
         self._cancel_hover()
-        if event.button() != Qt.LeftButton:
+        if event.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
         pt = event.position().toPoint()
         if self.menu_rect().contains(pt):
@@ -367,11 +375,11 @@ class Slot(QWidget):
         self.menu()
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Menu, Qt.Key_Space):
+        if event.key() in (Qt.Key.Key_Menu, Qt.Key.Key_Space):
             self.menu()
-        elif event.key() in (Qt.Key_Return, Qt.Key_Enter):
+        elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.choose(self.primary or self.backup)
-        elif event.key() == Qt.Key_Delete and self.primary:
+        elif event.key() == Qt.Key.Key_Delete and self.primary:
             self.assign(None)
         else:
             super().keyPressEvent(event)
@@ -431,7 +439,7 @@ class Slot(QWidget):
         title = QRect(inside)
         title.setHeight(s(22))
         if pinned:
-            line(p, title, "···", s(18), color, True, Qt.AlignRight)
+            line(p, title, "···", s(18), color, True, Qt.AlignmentFlag.AlignRight)
             title.adjust(0, 0, -s(24), 0)
         line(p, title, record.title, s(15 if pinned else 14), ACCENT if selected else INK, True)
         body = inside.adjusted(0, title.height(), 0, 0)
@@ -458,7 +466,9 @@ class Slot(QWidget):
         selected = self.name == current_map and self.group == current_group
         pinned = self.name == DEFAULT
         with QPainter(self) as p:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            p.setRenderHints(
+                QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+            )
             bg = "#1c3046" if pinned else "#132e45" if current_map == self.name else "#141f2e"
             p.fillRect(self.rect(), QColor(bg))
             p.fillRect(0, self.height() - 1, self.width(), 1, QColor("#2c4157"))
@@ -468,9 +478,16 @@ class Slot(QWidget):
             scale = self.card_scale(top)
             focus = self.hover or self.hasFocus() and not selected
             if not main:
-                p.setPen(QPen(QColor(ACCENT if focus else "#425974"), 1, Qt.DashLine))
+                p.setPen(QPen(QColor(ACCENT if focus else "#425974"), 1, Qt.PenStyle.DashLine))
                 p.drawRoundedRect(top, 8, 8)
-                line(p, top, "+  Add opening", round(14 * scale), "#b0c9df", align=Qt.AlignCenter)
+                line(
+                    p,
+                    top,
+                    "+  Add opening",
+                    round(14 * scale),
+                    "#b0c9df",
+                    align=Qt.AlignmentFlag.AlignCenter,
+                )
                 return
             record = self.page.records[main]
             chosen = selected and key == main
@@ -516,7 +533,7 @@ class Strategy(QFrame):
         super().__init__()
         self.page = page
         self.setObjectName("card")
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.jobs = Jobs(self, max_workers=1)
         self.scale = 1
         self.label_size = 13
@@ -567,7 +584,7 @@ class Strategy(QFrame):
                 self.pool_summary = sub
                 cell = QWidget()
                 cell.setObjectName("defaults")
-                cell.setAttribute(Qt.WA_StyledBackground)
+                cell.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
                 cell.setStyleSheet("#defaults { background: #1c3046; }")
                 first = box(cell, 7, 2)
                 first.addWidget(label("Default", "head"))
@@ -582,10 +599,10 @@ class Strategy(QFrame):
         self.table = QTableWidget(len(LADDER_MAPS), 4)
         self.table.setStyleSheet("QTableWidget::item { padding:0; border:none; }")
         self.table.setAccessibleName("Live 1v1 melee strategy")
-        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOn)
-        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.table.setSelectionMode(QAbstractItemView.NoSelection)
+        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.table.setShowGrid(False)
         self.table.verticalHeader().hide()
         self.table.horizontalHeader().hide()

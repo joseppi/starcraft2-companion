@@ -31,7 +31,7 @@ class InkLayer(QWidget):
         self.active = False
         self.drawing = False
         self.strokes = []
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.setGeometry(camera.rect())
         camera.installEventFilter(self)
 
@@ -39,7 +39,9 @@ class InkLayer(QWidget):
         self.active = active
         self.drawing = False
         self.camera.drag = None
-        self.camera.setCursor(Qt.CrossCursor if active else Qt.OpenHandCursor)
+        self.camera.setCursor(
+            Qt.CursorShape.CrossCursor if active else Qt.CursorShape.OpenHandCursor
+        )
         if active:
             self.camera.setToolTip("")
 
@@ -64,15 +66,20 @@ class InkLayer(QWidget):
 
     def eventFilter(self, camera, event):
         kind = event.type()
-        if kind == QEvent.Resize:
+        if kind == QEvent.Type.Resize:
             self.setGeometry(camera.rect())
-        if kind in (QEvent.Hide, QEvent.UngrabMouse, QEvent.WindowDeactivate, QEvent.Resize):
+        if kind in (
+            QEvent.Type.Hide,
+            QEvent.Type.UngrabMouse,
+            QEvent.Type.WindowDeactivate,
+            QEvent.Type.Resize,
+        ):
             self.drawing = False
         if not self.active:
             return False
-        if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
-            if event.button() == Qt.LeftButton:
-                camera.setFocus(Qt.MouseFocusReason)
+        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+            if event.button() == Qt.MouseButton.LeftButton:
+                camera.setFocus(Qt.FocusReason.MouseFocusReason)
                 start = self.point(event.position())
                 self.drawing = start is not None
                 if self.drawing:
@@ -80,17 +87,19 @@ class InkLayer(QWidget):
                     self.changed.emit(True)
                     self.update()
             return True
-        if kind == QEvent.MouseMove or (
-            kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton
+        if kind == QEvent.Type.MouseMove or (
+            kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton
         ):
             if self.drawing:
                 point = self.point(event.position())
                 if point is not None:
                     self.strokes[-1][1].lineTo(point)
                     self.update()
-                self.drawing = point is not None and bool(event.buttons() & Qt.LeftButton)
+                self.drawing = point is not None and bool(
+                    event.buttons() & Qt.MouseButton.LeftButton
+                )
             return True
-        return kind == QEvent.Wheel and self.drawing
+        return kind == QEvent.Type.Wheel and self.drawing
 
     def paintEvent(self, event):
         area = self.camera.viewport()
@@ -99,12 +108,18 @@ class InkLayer(QWidget):
         transform = QTransform.fromTranslate(area.left(), area.top())
         transform.scale(area.width(), area.height())
         with QPainter(self) as painter:
-            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.setClipRect(area)
             for color, stroke in self.strokes:
                 path = transform.map(stroke)
                 for ink, size in (("#09111d", 6), (color, 3.5)):
-                    pen = QPen(QColor(ink), size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+                    pen = QPen(
+                        QColor(ink),
+                        size,
+                        Qt.PenStyle.SolidLine,
+                        Qt.PenCapStyle.RoundCap,
+                        Qt.PenJoinStyle.RoundJoin,
+                    )
                     if path.isEmpty():
                         pen.setWidthF(size + 5)
                         painter.setPen(pen)
@@ -116,10 +131,10 @@ class InkLayer(QWidget):
 
 def pencil(color):
     image = QPixmap(48, 48)
-    image.fill(Qt.transparent)
+    image.fill(Qt.GlobalColor.transparent)
     with QPainter(image) as p:
-        p.setRenderHint(QPainter.Antialiasing)
-        p.setPen(Qt.NoPen)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(color))
         p.translate(24, 24)
         p.rotate(45)
@@ -140,8 +155,8 @@ class DrawingTools(QWidget):
         self.draw.setText("Draw")
         self.draw.setToolTip("Draw on the map · Turn off to pan")
         self.draw.setCheckable(True)
-        self.draw.setPopupMode(QToolButton.MenuButtonPopup)
-        self.draw.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.draw.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.draw.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.draw.setIconSize(QSize(18, 18))
         self.draw.setIcon(pencil(self.layer.color))
         menu = QMenu(self.draw)
@@ -167,11 +182,11 @@ class DrawingTools(QWidget):
         root = box(self, gap=2, h=True)
         for control in self.draw, self.undo, self.clear:
             control.setFixedHeight(35)
-            control.setCursor(Qt.PointingHandCursor)
-            control.setFocusPolicy(Qt.TabFocus)
+            control.setCursor(Qt.CursorShape.PointingHandCursor)
+            control.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             root.addWidget(control)
         self.shortcut = QShortcut(QKeySequence("Ctrl+Z"), scope)
-        self.shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+        self.shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.shortcut.setAutoRepeat(False)
         self.shortcut.activated.connect(self.layer.undo)
         self.layer.changed.connect(self.undo.setEnabled)
@@ -191,5 +206,7 @@ class DrawingTools(QWidget):
 
     def compact(self, compact):
         self.draw.setToolButtonStyle(
-            Qt.ToolButtonIconOnly if compact else Qt.ToolButtonTextBesideIcon
+            Qt.ToolButtonStyle.ToolButtonIconOnly
+            if compact
+            else Qt.ToolButtonStyle.ToolButtonTextBesideIcon
         )

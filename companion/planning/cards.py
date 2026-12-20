@@ -7,9 +7,9 @@ from PySide6.QtWidgets import QWidget
 
 def loss_tint(image):
     """Make a separate tinted sprite, preserving the original art and its alpha."""
-    red = image.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+    red = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
     with QPainter(red) as painter:
-        painter.setCompositionMode(QPainter.CompositionMode_SourceAtop)
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceAtop)
         painter.fillRect(red.rect(), QColor(247, 47, 56, 134))
     return red
 
@@ -50,7 +50,7 @@ class CountCards(QWidget):
         self.increased.clear()
         self.update()
 
-    def background(self, p, rect, name, radius, border=Qt.NoPen):
+    def background(self, p, rect, name, radius, border=Qt.PenStyle.NoPen):
         if name == self.pinned or name == self.hovered:
             border = QPen(QColor("#69e3cb" if name == self.pinned else "#82a9c5"), 2)
         p.setPen(border)
@@ -67,7 +67,9 @@ class CountCards(QWidget):
     def inspect(self, name):
         if name != self.hovered:
             self.hovered = name
-            self.setCursor(Qt.PointingHandCursor if name else Qt.ArrowCursor)
+            self.setCursor(
+                Qt.CursorShape.PointingHandCursor if name else Qt.CursorShape.ArrowCursor
+            )
             self.inspected.emit(name)
             self.update()
 
@@ -79,7 +81,9 @@ class CountCards(QWidget):
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton and (name := self.name_at(event.position().toPoint())):
+        if event.button() == Qt.MouseButton.LeftButton and (
+            name := self.name_at(event.position().toPoint())
+        ):
             self.picked.emit(name)
             event.accept()
         else:

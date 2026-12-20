@@ -140,20 +140,32 @@ def footer(p, art, width, top, card, point):
         total = point.label
         right = "From production" if point.label in (ESTIMATED, PRODUCED) else "Reviewed"
     line(p, left, total, fit(total, 13, left.width()), INK, True)
-    line(p, middle, point.clock, fit(point.clock, 20, middle.width()), GOLD, True, Qt.AlignCenter)
+    line(
+        p,
+        middle,
+        point.clock,
+        fit(point.clock, 20, middle.width()),
+        GOLD,
+        True,
+        Qt.AlignmentFlag.AlignCenter,
+    )
     if card.engagement and measure(right, 11) > end.width() and " · " in right:
         # A narrow sidebar still needs both facts, including the worker type.
         upper, lower = right.split(" · ", 1)
         half = QRect(end.x(), end.y(), end.width(), end.height() // 2)
-        line(p, half, upper, 11, tint, True, Qt.AlignRight)
-        line(p, half.translated(0, half.height()), lower, 11, tint, True, Qt.AlignRight)
+        line(p, half, upper, 11, tint, True, Qt.AlignmentFlag.AlignRight)
+        line(
+            p, half.translated(0, half.height()), lower, 11, tint, True, Qt.AlignmentFlag.AlignRight
+        )
     else:
-        line(p, end, right, fit(right, 13, end.width()), tint, True, Qt.AlignRight)
+        line(p, end, right, fit(right, 13, end.width()), tint, True, Qt.AlignmentFlag.AlignRight)
     area = QRect(16, top + 29, width - 32, 50)
     if point.counts:
         group(p, art, area, point.counts, 50)
     else:
-        line(p, area, "No army recorded by this time", 12, tint, False, Qt.AlignCenter)
+        line(
+            p, area, "No army recorded by this time", 12, tint, False, Qt.AlignmentFlag.AlignCenter
+        )
 
 
 def draw(p, rect, card, art, scale, *, links=0, title="", subtitle="", action=""):
@@ -165,7 +177,7 @@ def draw(p, rect, card, art, scale, *, links=0, title="", subtitle="", action=""
     action_width = 25 if action else 0
     top = QRect(12, 7, a.width - 22 - action_width, 21)
     if action:
-        line(p, QRect(a.width - 34, 5, 23, 23), action, 18, tint, True, Qt.AlignRight)
+        line(p, QRect(a.width - 34, 5, 23, 23), action, 18, tint, True, Qt.AlignmentFlag.AlignRight)
     tag = badge(p, top, card.badge, 1, styles=STYLES)
     head = ("★  " if card.favorite else "") + (title or short_title(card))
     title_width = a.width - 24 - tag - links * 23 - action_width - (4 if links else 0)
@@ -189,7 +201,7 @@ def draw(p, rect, card, art, scale, *, links=0, title="", subtitle="", action=""
             11 if stacked else 12,
             tint,
             True,
-            Qt.AlignCenter if stacked else Qt.AlignLeft,
+            Qt.AlignmentFlag.AlignCenter if stacked else Qt.AlignmentFlag.AlignLeft,
         )
         area = a.opener_icons
         if a.height > STANDARD:

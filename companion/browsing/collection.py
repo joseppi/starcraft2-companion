@@ -71,17 +71,17 @@ class Collection(QWidget):
         self.replays = self.side.settings.value(self.side.prefix + "replays", not saved, type=bool)
         self.details = Details(self)
         self.stack = QStackedWidget()
-        self.stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        self.stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.stack.addWidget(self.details)
         self.blank = QWidget()
         empty = box(self.blank)
         empty.addStretch()
         self.message = label("", "head", True)
-        self.message.setAlignment(Qt.AlignCenter)
+        self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.retry = button("", self.empty_action, "primary")
         self.action = None
         empty.addWidget(self.message)
-        empty.addWidget(self.retry, 0, Qt.AlignCenter)
+        empty.addWidget(self.retry, 0, Qt.AlignmentFlag.AlignCenter)
         empty.addStretch()
         self.stack.addWidget(self.blank)
         placeholder = QWidget()
@@ -97,8 +97,8 @@ class Collection(QWidget):
         box(self).addWidget(self.split)
         host.browsing.images_ready.connect(self.update_art)
         self.update_art()
-        self.jobs.progress.connect(self.progress, Qt.QueuedConnection)
-        self.published.connect(self.apply_orders, Qt.QueuedConnection)
+        self.jobs.progress.connect(self.progress, Qt.ConnectionType.QueuedConnection)
+        self.published.connect(self.apply_orders, Qt.ConnectionType.QueuedConnection)
         self.debounce = QTimer(self, singleShot=True, interval=55)
         self.debounce.timeout.connect(self.request)
 
@@ -577,10 +577,10 @@ class Collection(QWidget):
                 self,
                 "Remove from Library",
                 message,
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
             )
-            != QMessageBox.Yes
+            != QMessageBox.StandardButton.Yes
         ):
             return
         owner = self.archive if item.replay else self.store

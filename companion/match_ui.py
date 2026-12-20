@@ -72,7 +72,9 @@ class PickerMap(QWidget):
         avail = self.rect().adjusted(2, 2, -2, -2)
         if avail.width() <= 0 or avail.height() <= 0:
             return
-        size = self.image.size().scaled(avail.width(), avail.height(), Qt.KeepAspectRatio)
+        size = self.image.size().scaled(
+            avail.width(), avail.height(), Qt.AspectRatioMode.KeepAspectRatio
+        )
         target = QRect(
             avail.left() + (avail.width() - size.width()) // 2,
             avail.top() + (avail.height() - size.height()) // 2,
@@ -83,7 +85,9 @@ class PickerMap(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(target, radius, radius)
         with QPainter(self) as p:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            p.setRenderHints(
+                QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+            )
             p.save()
             p.setClipPath(clip)
             p.drawImage(target, self.image)
@@ -129,15 +133,15 @@ class PickerGrip(QLabel):
             if picker.testing
             else "Drag to move"
         )
-        self.setCursor(Qt.OpenHandCursor)
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.setMinimumHeight(30)
         if picker.testing:
-            self.setFocusPolicy(Qt.StrongFocus)
+            self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
     def paintEvent(self, event):
         super().paintEvent(event)
         with QPainter(self) as p:
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.translate(0, self.height() / 2)
             p.scale(self.picker.zoom, self.picker.zoom)
             p.setBrush(QColor("#74d9ff"))
@@ -146,29 +150,29 @@ class PickerGrip(QLabel):
                     p.drawRect(x, dy - 1, 3, 3)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.picker.select_gizmo()
             self.origin = event.globalPosition().toPoint(), self.picker.pos()
-            self.setCursor(Qt.ClosedHandCursor)
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
         else:
             super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        if self.origin and event.buttons() & Qt.LeftButton:
+        if self.origin and event.buttons() & Qt.MouseButton.LeftButton:
             start, pos = self.origin
             self.picker.move_inside(pos + event.globalPosition().toPoint() - start)
         else:
             super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self.origin:
+        if event.button() == Qt.MouseButton.LeftButton and self.origin:
             self.end_drag()
         else:
             super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event):
-        if self.picker.testing and event.button() == Qt.LeftButton:
+        if self.picker.testing and event.button() == Qt.MouseButton.LeftButton:
             self.end_drag()
             self.picker.reset_position()
             event.accept()
@@ -183,21 +187,22 @@ class PickerGrip(QLabel):
         if self.origin:
             _, pos = self.origin
             self.origin = None
-            self.setCursor(Qt.OpenHandCursor)
+            self.setCursor(Qt.CursorShape.OpenHandCursor)
             if self.picker.pos() != pos:
                 self.picker.save_position()
 
     def keyPressEvent(self, event):
         step = {
-            Qt.Key_Left: QPoint(-1, 0),
-            Qt.Key_Right: QPoint(1, 0),
-            Qt.Key_Up: QPoint(0, -1),
-            Qt.Key_Down: QPoint(0, 1),
+            Qt.Key.Key_Left: QPoint(-1, 0),
+            Qt.Key.Key_Right: QPoint(1, 0),
+            Qt.Key.Key_Up: QPoint(0, -1),
+            Qt.Key.Key_Down: QPoint(0, 1),
         }.get(event.key())
         if self.picker.testing and step is not None:
             self.picker.select_gizmo()
             self.picker.move_inside(
-                self.picker.pos() + step * (10 if event.modifiers() & Qt.ShiftModifier else 1)
+                self.picker.pos()
+                + step * (10 if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1)
             )
             self.picker.save_position()
             event.accept()
@@ -211,12 +216,12 @@ class Picker(QWidget):
     def __init__(self, host, done, *, backdrop=None):
         super().__init__(
             backdrop,
-            Qt.Widget
+            Qt.WindowType.Widget
             if backdrop is not None
-            else Qt.Tool
-            | Qt.FramelessWindowHint
-            | Qt.WindowStaysOnTopHint
-            | Qt.WindowDoesNotAcceptFocus,
+            else Qt.WindowType.Tool
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.WindowDoesNotAcceptFocus,
         )
         self.host = host
         self.done = done
@@ -227,8 +232,8 @@ class Picker(QWidget):
         self.map_cache = {}
         self.state = None
         self.signature = None
-        self.setAttribute(Qt.WA_ShowWithoutActivating, not self.testing)
-        self.setAttribute(Qt.WA_StyledBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, not self.testing)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         self.setObjectName("openingPicker")
         self.setWindowTitle("SC2 Companion · Opening picker")
         self.zoom = 0
@@ -263,7 +268,7 @@ class Picker(QWidget):
         header.addWidget(self.dismiss)
         root.addLayout(header)
         self.context = label("", "good")
-        self.context.setAlignment(Qt.AlignCenter)
+        self.context.setAlignment(Qt.AlignmentFlag.AlignCenter)
         root.addWidget(self.context)
         self.context.hide()
         self.map_preview = PickerMap(self)
@@ -285,15 +290,15 @@ class Picker(QWidget):
         self.cards = PickerCard(self.list)
         self.list.setItemDelegate(self.cards)
         self.list.setAccessibleName("Choose a build for this match")
-        self.list.setCursor(Qt.PointingHandCursor)
-        self.list.itemClicked.connect(lambda item: self.choose(item.data(Qt.UserRole)))
+        self.list.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.list.itemClicked.connect(lambda item: self.choose(item.data(Qt.ItemDataRole.UserRole)))
         root.addWidget(self.list, 1)
         self.note = label("", "hint", True)
         root.addWidget(self.note)
         if self.testing:
-            self.note.setCursor(Qt.OpenHandCursor)
-            self.auto.setCursor(Qt.OpenHandCursor)
-            self.map_preview.setCursor(Qt.OpenHandCursor)
+            self.note.setCursor(Qt.CursorShape.OpenHandCursor)
+            self.auto.setCursor(Qt.CursorShape.OpenHandCursor)
+            self.map_preview.setCursor(Qt.CursorShape.OpenHandCursor)
             self.gizmo = Gizmo(self, "Resize opening picker", corners_only=True, visual=self)
             self.gizmo.selected.connect(self.select_gizmo)
             self.gizmo.edited.connect(self.resize_picker)
@@ -305,7 +310,7 @@ class Picker(QWidget):
     # Unhandled presses on the panel, including the caption and footer, can
     # move it too. Buttons, cards and the scrollbar keep their usual behavior.
     def mousePressEvent(self, event):
-        if self.testing and event.button() == Qt.LeftButton:
+        if self.testing and event.button() == Qt.MouseButton.LeftButton:
             self.title.mousePressEvent(event)
         else:
             super().mousePressEvent(event)
@@ -323,7 +328,7 @@ class Picker(QWidget):
             super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event):
-        if self.testing and event.button() == Qt.LeftButton:
+        if self.testing and event.button() == Qt.MouseButton.LeftButton:
             self.reset_position()
             event.accept()
         else:

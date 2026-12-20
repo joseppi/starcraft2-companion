@@ -43,7 +43,7 @@ def test_sheet_starts_and_replay_bindings(monkeypatch, app):
     ]
     pos = slider.rect().center()
     pos.setX(slider.goal_x(17000))
-    QTest.mouseClick(slider, Qt.LeftButton, pos=pos)
+    QTest.mouseClick(slider, Qt.MouseButton.LeftButton, pos=pos)
     assert slider.value() == 17000
     overlay = Timeline(True)
     overlay.load(build, Pack(""), Settings())

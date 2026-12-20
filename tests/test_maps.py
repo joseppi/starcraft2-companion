@@ -235,7 +235,9 @@ def test_picker_and_auto_follow_recognition_even_without_revision(
     if show_picker:
         assert picker.context.isVisible() and "Blackrock" in picker.context.text()
         assert "Strategy" in picker.context.text() and "Local" in picker.auto.text()
-        assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [
+        assert [
+            picker.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(picker.list.count())
+        ] == [
             4,
             3,
         ]
@@ -319,7 +321,9 @@ def test_strategy_ignores_unrecognized_map_and_manual_choice_survives_late_repor
     assert report(s, 0, screens=LOADING, arena=MAP)["id"] == 3
     host.tick()
     assert picker.buttons["TvZ"].isChecked()
-    assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [3]
+    assert [
+        picker.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(picker.list.count())
+    ] == [3]
     picker.buttons["TvT"].click()
     click(picker.list, 0)
     assert report(s, 0, (), now=2)["id"] == 5
@@ -409,11 +413,13 @@ def test_preset_does_not_override_disarm_manual_or_replay(configured):
 def click(view, index=0):
     item = view.item(index)
     view.scrollToItem(item)
-    QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=view.visualItemRect(item).center())
+    QTest.mouseClick(
+        view.viewport(), Qt.MouseButton.LeftButton, pos=view.visualItemRect(item).center()
+    )
 
 
 def drag(source, index, target, at=None, control=False):
-    key = source.item(index).data(Qt.UserRole)
+    key = source.item(index).data(Qt.ItemDataRole.UserRole)
     mime = QMimeData()
     mime.setData(MIME, str(key).encode())
     pt = (
@@ -428,7 +434,11 @@ def drag(source, index, target, at=None, control=False):
                 return source
 
         event = Drop(
-            pt, Qt.CopyAction, mime, Qt.LeftButton, Qt.ControlModifier if control else Qt.NoModifier
+            pt,
+            Qt.DropAction.CopyAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.ControlModifier if control else Qt.KeyboardModifier.NoModifier,
         )
         if cls is QDragEnterEvent:
             target.dragEnterEvent(event)
@@ -470,7 +480,13 @@ def test_maps_filters_drop_order_and_details(host, configured, app):
             def source(self):
                 return page.backlog
 
-        event = Drop(QPoint(9, 9), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+        event = Drop(
+            QPoint(9, 9),
+            Qt.DropAction.CopyAction,
+            mime,
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
         if cls is QDragEnterEvent:
             slot.dragEnterEvent(event)
         else:
@@ -516,7 +532,7 @@ def test_responsive_map_board_and_test_picker(host, app, size):
     assert scene.scene == (ALL_MAPS, "TvZ")
     picker.select_group("TvT")
     assert scene.scene == (ALL_MAPS, "TvT")
-    assert picker.isVisible() and picker.list.item(0).data(Qt.UserRole) == 0
+    assert picker.isVisible() and picker.list.item(0).data(Qt.ItemDataRole.UserRole) == 0
     assert picker.list.count() == 1 and settings.sample.name in picker.auto.text()
     click(picker.list, 0)
     assert not picker.isVisible() and not scene.isVisible()
@@ -529,17 +545,17 @@ def test_responsive_map_board_and_test_picker(host, app, size):
 def drag_picker(app, picker, delta):
     grip = picker.title
     here = grip.rect().center()
-    QTest.mousePress(grip, Qt.LeftButton, pos=here)
+    QTest.mousePress(grip, Qt.MouseButton.LeftButton, pos=here)
     move = QMouseEvent(
-        QEvent.MouseMove,
+        QEvent.Type.MouseMove,
         QPointF(here + delta),
         QPointF(grip.mapToGlobal(here) + delta),
-        Qt.NoButton,
-        Qt.LeftButton,
-        Qt.NoModifier,
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
     )
     app.sendEvent(grip, move)
-    QTest.mouseRelease(grip, Qt.LeftButton, pos=here)
+    QTest.mouseRelease(grip, Qt.MouseButton.LeftButton, pos=here)
     app.processEvents()
 
 
@@ -557,15 +573,15 @@ def test_picker_remembers_position_and_maps_it_to_game_client(host, configured, 
     target = QPoint(32, 26)
     drag_picker(app, picker, target - original)
     assert picker.pos() == target
-    QTest.keyClick(picker.title, Qt.Key_Down, Qt.ShiftModifier)
-    QTest.keyClick(picker.title, Qt.Key_Left)
+    QTest.keyClick(picker.title, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
+    QTest.keyClick(picker.title, Qt.Key.Key_Left)
     target += QPoint(-1, 10)
     assert picker.pos() == target
-    QTest.keyClick(picker.title, Qt.Key_Escape)
+    QTest.keyClick(picker.title, Qt.Key.Key_Escape)
     app.processEvents()
     assert not ctrl.testing and s.snapshot() == before
     assert s.settings == settings
-    saved = QSettings(str(s.folder / "windows.ini"), QSettings.IniFormat).value(POSITION)
+    saved = QSettings(str(s.folder / "windows.ini"), QSettings.Format.IniFormat).value(POSITION)
     assert isinstance(saved, QPointF)
     dialog.test_loading.click()
     app.processEvents()
@@ -583,7 +599,7 @@ def test_picker_remembers_position_and_maps_it_to_game_client(host, configured, 
         round((area.width() - live.width()) * saved.x()),
         round((area.height() - live.height()) * saved.y()),
     )
-    assert live.windowFlags() & Qt.WindowDoesNotAcceptFocus
+    assert live.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
     drag_picker(app, live, QPoint(5000, 5000))
     assert live.geometry().bottomRight() == area.bottomRight()
     live.buttons["TvP"].click()
@@ -603,7 +619,7 @@ def test_picker_remembers_position_and_maps_it_to_game_client(host, configured, 
 
 def test_loading_picture_override_only_in_test_picker(host, configured, app):
     s, w = configured, host
-    custom = QImage(160, 90, QImage.Format_RGB32)
+    custom = QImage(160, 90, QImage.Format.Format_RGB32)
     custom.fill(QColor("#316871"))
     assert custom.save(str(s.folder / "loading-preview.png"))
     dialog = Preferences(w)
@@ -633,7 +649,9 @@ def test_loading_picker_default_and_override(host, configured, app):
     s.use_next_game(4, MAP, "TvZ")
     report(s, 0, screens=LOADING)
     w.tick()
-    assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [4, 3]
+    assert [
+        picker.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(picker.list.count())
+    ] == [4, 3]
     assert picker.context.isVisible() and "Blackrock" in picker.context.text()
     assert not any(b.isVisible() for b in picker.buttons.values())
     click(picker.list, 1)
@@ -666,7 +684,7 @@ def test_manual_picker_timeout_and_focus_loss(host, configured, app, monkeypatch
     p.choose(5)
     w.control("companion")
     assert p.isVisible() and "Alternative" in p.auto.text()
-    assert p.list.currentItem().data(Qt.UserRole) == 5
+    assert p.list.currentItem().data(Qt.ItemDataRole.UserRole) == 5
     p.close_panel()
     report(s, 0, (), LOADING)
     w.tick()
@@ -692,7 +710,7 @@ def test_picker_displays_detected_map_texture_and_falls_back_to_default_openings
     w, s = host, configured
     preview_path = s.folder / "map-previews" / f"v1-{LADDER[MAP]}.png"
     preview_path.parent.mkdir(parents=True, exist_ok=True)
-    img = QImage(160, 160, QImage.Format_RGB32)
+    img = QImage(160, 160, QImage.Format.Format_RGB32)
     img.fill(QColor("#2c5e8a"))
     img.setText(
         "melee",
@@ -710,7 +728,9 @@ def test_picker_displays_detected_map_texture_and_falls_back_to_default_openings
     picker = w.match_overlay.picker
     assert picker.isVisible()
     assert not picker.map_preview.isVisible()
-    assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [3]
+    assert [
+        picker.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(picker.list.count())
+    ] == [3]
 
     # Map detected with Strategy TvZ build order -> map texture visible, Local (id 4) on top.
     s.clock.match.arena = MAP
@@ -720,11 +740,15 @@ def test_picker_displays_detected_map_texture_and_falls_back_to_default_openings
     assert picker.map_preview.image is not None
     assert "Blackrock" in picker.context.text()
     assert "Strategy" in picker.context.text()
-    assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [4, 3]
+    assert [
+        picker.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(picker.list.count())
+    ] == [4, 3]
 
     # Switch to TvP (no Strategy override on Blackrock LE) -> map texture stays, Default TvP (id 2) shown.
     picker.buttons["TvP"].click()
     app.processEvents()
     assert picker.map_preview.isVisible()
     assert "Default" in picker.context.text()
-    assert [picker.list.item(i).data(Qt.UserRole) for i in range(picker.list.count())] == [2]
+    assert [
+        picker.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(picker.list.count())
+    ] == [2]

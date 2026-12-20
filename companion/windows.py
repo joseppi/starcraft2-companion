@@ -108,16 +108,16 @@ def combination(text):
     flags = sum(
         bit
         for key, bit in [
-            (Qt.AltModifier, 1),
-            (Qt.ControlModifier, 2),
-            (Qt.ShiftModifier, 4),
-            (Qt.MetaModifier, 8),
+            (Qt.KeyboardModifier.AltModifier, 1),
+            (Qt.KeyboardModifier.ControlModifier, 2),
+            (Qt.KeyboardModifier.ShiftModifier, 4),
+            (Qt.KeyboardModifier.MetaModifier, 8),
         ]
         if mod & key
     )
     k = int(combo.key())
-    if Qt.Key_F1 <= k <= Qt.Key_F24:
-        k = k - int(Qt.Key_F1) + 112
+    if Qt.Key.Key_F1 <= k <= Qt.Key.Key_F24:
+        k = k - int(Qt.Key.Key_F1) + 112
     elif not (48 <= k <= 57 or 65 <= k <= 90):
         raise ValueError("Use a function key, digit or letter.")
     elif not flags:

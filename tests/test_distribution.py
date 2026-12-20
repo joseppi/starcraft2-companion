@@ -90,7 +90,7 @@ def test_readable_builtins_and_individual_external_overrides(app, tmp_path):
     assert not pack.warning()
     assert all(not image.isNull() for image in pack.images.values())
     assert len({pack.images[name].cacheKey() for name in STRUCTURES}) == len(STRUCTURES)
-    custom = QImage(30, 30, QImage.Format_ARGB32)
+    custom = QImage(30, 30, QImage.Format.Format_ARGB32)
     custom.fill(QColor("red"))
     assert custom.save(str(tmp_path / "Supply Depot.png"))
     mixed = Pack(str(tmp_path))

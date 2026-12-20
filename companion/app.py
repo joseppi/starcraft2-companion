@@ -83,9 +83,9 @@ class ReloadShortcut(QObject):
 
     def eventFilter(self, obj, event):
         if (
-            event.type() != QEvent.KeyPress
-            or event.key() != Qt.Key_R
-            or event.modifiers() != Qt.ControlModifier
+            event.type() != QEvent.Type.KeyPress
+            or event.key() != Qt.Key.Key_R
+            or event.modifiers() != Qt.KeyboardModifier.ControlModifier
             or isinstance(QApplication.focusWidget(), QKeySequenceEdit)
         ):
             return False
@@ -114,10 +114,10 @@ class ReloadShortcut(QObject):
                 parent,
                 "Reload Companion?",
                 " ".join(warnings) + "\n\nReload now?",
-                QMessageBox.Yes | QMessageBox.Cancel,
-                QMessageBox.Cancel,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
             )
-            != QMessageBox.Yes
+            != QMessageBox.StandardButton.Yes
         ):
             return
         frozen = getattr(sys, "frozen", False)
@@ -506,7 +506,7 @@ def run(app, folder, output=None):
             smoke(app, window, api, token, output)
             return 0
         listener = QLocalServer()
-        listener.setSocketOptions(QLocalServer.UserAccessOption)
+        listener.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
 
         def restore():
             socket = listener.nextPendingConnection()
@@ -558,7 +558,7 @@ def main():
                 return run(app, Path(temp), output)
         folder = Path(
             os.environ.get("SC2_COMPANION_HOME")
-            or QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation)
+            or QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
         )
         if not folder.is_absolute():
             raise ValueError("Choose an absolute SC2_COMPANION_HOME folder.")
@@ -575,7 +575,7 @@ def main():
                     f"Could not reload Companion. {app.restart_process.errorString()}"
                 )
             return result
-        if guard.error() == QLockFile.PermissionError:
+        if guard.error() == QLockFile.LockError.PermissionError:
             raise PermissionError(
                 "The data folder is read-only. Choose a writable SC2_COMPANION_HOME folder."
             )

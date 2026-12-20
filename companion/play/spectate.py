@@ -168,7 +168,7 @@ class WatchStatus(QFrame):
         self.setObjectName("card")
         self.title = label("", "good")
         self.note = label("", "hint", True)
-        self.note.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.note.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.live = button("Watch live in SC2", play.launch_watch, "primary")
         self.focus = button("Return to SC2", self.focus_game, "primary")
         self.dismiss = button("Cancel", self.reset)

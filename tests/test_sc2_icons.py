@@ -119,7 +119,7 @@ def test_large_strip_preserves_layout_and_originals(app, service, archive):
         assert rect == native_rect and enhanced.width() == native.width() * 4
         dialog = Preferences(w)
         page = dialog.icon_page
-        app.sendEvent(page.tiles["Marine"], QEvent(QEvent.Enter))
+        app.sendEvent(page.tiles["Marine"], QEvent(QEvent.Type.Enter))
         assert page.sample.accessibleName() == "Marine"
         assert not unsaved(dialog)
         page.upscale.click()
@@ -143,7 +143,7 @@ def test_repair_updates_preview_in_place_without_network(app, service, archive):
         game.check()
         settle(app, game)
         path = game.folder / "barracks.png"
-        bad = QImage(76, 76, QImage.Format_ARGB32)
+        bad = QImage(76, 76, QImage.Format.Format_ARGB32)
         bad.fill(QColor("blue"))
         assert bad.save(str(path))
         dialog = Preferences(w)

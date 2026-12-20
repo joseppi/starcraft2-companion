@@ -76,10 +76,10 @@ def test_release_notes_are_bounded_plain_text_and_require_an_explicit_action(
         return result
 
     monkeypatch.setattr(QDialog, "exec", show)
-    result = QDialog.Rejected
+    result = QDialog.DialogCode.Rejected
     updater.show_notes(None)
     assert not opened
-    result = QDialog.Accepted
+    result = QDialog.DialogCode.Accepted
     updater.show_notes(None)
     assert [url.toString() for url in opened] == [available.page]
 

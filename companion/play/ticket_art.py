@@ -49,7 +49,7 @@ def symbol(name, color="#b9cde3"):
         f"{SYMBOLS[name]}</svg>"
     )
     pixmap = QPixmap(48, 48)
-    pixmap.fill(Qt.transparent)
+    pixmap.fill(Qt.GlobalColor.transparent)
     with QPainter(pixmap) as painter:
         QSvgRenderer(data.encode("ascii")).render(painter)
     return QIcon(pixmap)
@@ -80,7 +80,7 @@ def draw_time(p, bounds, side, scale=1):
     center = bounds.center().y()
     icon = QRect(bounds.x(), center - size // 2, size, size)
     p.save()
-    p.setBrush(Qt.NoBrush)
+    p.setBrush(Qt.BrushStyle.NoBrush)
     p.setPen(QPen(QColor(light), max(1, scale)))
     p.drawEllipse(icon.adjusted(1, 1, -1, -1))
     p.drawLine(icon.center().x(), center - size // 4, icon.center().x(), center)
@@ -118,19 +118,19 @@ def font(size, bold=False):
     f = QFont("Segoe UI")
     f.setPixelSize(size)
     if bold:
-        f.setWeight(QFont.DemiBold)
+        f.setWeight(QFont.Weight.DemiBold)
     return f
 
 
-def line(p, location, value, size=13, color=INK, bold=False, align=Qt.AlignLeft):
+def line(p, location, value, size=13, color=INK, bold=False, align=Qt.AlignmentFlag.AlignLeft):
     if not value or location.width() < 5:
         return
     p.setFont(font(size, bold))
     p.setPen(QColor(color))
     p.drawText(
         location,
-        align | Qt.AlignVCenter,
-        p.fontMetrics().elidedText(value, Qt.ElideRight, location.width()),
+        align | Qt.AlignmentFlag.AlignVCenter,
+        p.fontMetrics().elidedText(value, Qt.TextElideMode.ElideRight, location.width()),
     )
 
 
@@ -151,15 +151,15 @@ def badge(p, bounds, tag, scale, *, styles=TAGS):
     width = p.fontMetrics().horizontalAdvance(tag) + 14
     r = QRect(bounds.right() - width, bounds.top(), width, round(21 * scale))
     p.setBrush(QColor(bg))
-    p.setPen(Qt.NoPen)
+    p.setPen(Qt.PenStyle.NoPen)
     p.drawRoundedRect(r, 5, 5)
-    line(p, r, tag, round(11 * scale), fg, True, Qt.AlignCenter)
+    line(p, r, tag, round(11 * scale), fg, True, Qt.AlignmentFlag.AlignCenter)
     return width + 6
 
 
 def image_at(p, bounds, image):
     target = QRect()
-    target.setSize(image.size().scaled(bounds.size(), Qt.KeepAspectRatio))
+    target.setSize(image.size().scaled(bounds.size(), Qt.AspectRatioMode.KeepAspectRatio))
     target.moveCenter(bounds.center())
     p.drawImage(target, image)
 
@@ -202,9 +202,9 @@ def army(p, bounds, side, art, *, names=False, scale=1):
                 QPen(
                     QColor("#091526"),
                     max(2, number_size * 0.16),
-                    Qt.SolidLine,
-                    Qt.RoundCap,
-                    Qt.RoundJoin,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
                 )
             )
             p.setBrush(QColor(INK))
@@ -218,7 +218,7 @@ def army(p, bounds, side, art, *, names=False, scale=1):
                 round(12 * scale),
                 INK,
                 True,
-                Qt.AlignCenter,
+                Qt.AlignmentFlag.AlignCenter,
             )
 
 
@@ -279,13 +279,13 @@ def replay_ticket(p, rect, game, art, scale, selected, hover):
             round(12 * scale),
             "#bbd6ec",
             True,
-            Qt.AlignRight,
+            Qt.AlignmentFlag.AlignRight,
         )
     y = bounds.top() + height * 2 + 5
     h = (bounds.bottom() - y - 5) // 2
     for side in game.sides:
         row = QRect(bounds.left(), y, bounds.width(), h)
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(COLORS[side.race][0]).darker(115))
         p.drawRoundedRect(row, 5, 5)
         p.fillRect(
@@ -302,7 +302,7 @@ class ArmyStrip(QFrame):
         self.names = names
         self.side = None
         self.setMinimumHeight(52 if names else 37)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
 
     def bind(self, side, art):
         self.side, self.art = side, art
@@ -316,7 +316,9 @@ class ArmyStrip(QFrame):
         if not self.side:
             return
         with QPainter(self) as p:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            p.setRenderHints(
+                QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+            )
             scale = art_scale(self)
             if self.names:
                 army(p, self.rect(), self.side, self.art, names=True, scale=scale)

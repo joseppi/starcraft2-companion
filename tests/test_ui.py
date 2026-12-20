@@ -35,8 +35,8 @@ def test_geometry():
 
 
 def test_icon_pack(tmp_path, app):
-    img = QImage(80, 80, QImage.Format_ARGB32)
-    img.fill(Qt.transparent)
+    img = QImage(80, 80, QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.transparent)
     assert trim(img).isNull()
     for x in range(13, 60):
         for y in range(21, 62):
@@ -64,17 +64,17 @@ def test_layout():
 
 def test_pixels(app, tmp_path):
     b = paste("1:00 Supply Depot")[0]
-    img = QImage(20, 20, QImage.Format_ARGB32)
-    img.fill(Qt.red)
+    img = QImage(20, 20, QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.red)
     img.save(str(tmp_path / "supplydepot.png"))
     w = Timeline(True)
     w.resize(408, 150)
     w.load(b, Pack(str(tmp_path)), Settings())
     assert (
-        w.windowFlags() & Qt.WindowTransparentForInput
-        and w.windowFlags() & Qt.WindowDoesNotAcceptFocus
+        w.windowFlags() & Qt.WindowType.WindowTransparentForInput
+        and w.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
     )
-    assert w.testAttribute(Qt.WA_ShowWithoutActivating)
+    assert w.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
     for t in (60, 30, 20, 54, 55, 100, 61):
         w.seek(t)
         pix = w.grab().toImage()
@@ -256,11 +256,11 @@ def test_historical_html_rows_are_isolated_by_player():
 
 
 def test_pack_variants(tmp_path, app):
-    img = QImage(20, 20, QImage.Format_ARGB32)
-    img.fill(Qt.red)
+    img = QImage(20, 20, QImage.Format.Format_ARGB32)
+    img.fill(Qt.GlobalColor.red)
     for name in ("Tech_Lab", "Supply Depot", "orbital-command", "barracksreactor"):
         img.save(str(tmp_path / (name + ".png")))
-    img.fill(Qt.blue)
+    img.fill(Qt.GlobalColor.blue)
     img.save(str(tmp_path / "surveillancestation.png"))
     pack = Pack(str(tmp_path))
     assert "Tech Lab" not in pack.missing and "Supply Depot" not in pack.missing

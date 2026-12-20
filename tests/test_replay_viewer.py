@@ -264,7 +264,7 @@ def test_old_version_prompts_before_download_and_unknown_version_stays_disabled(
     recording.game.release_string = "3.7.1.47484"
     recording.game.base_build = 47484
     monkeypatch.setattr(client, "has_build", Mock(return_value=False))
-    ask = Mock(return_value=QMessageBox.No)
+    ask = Mock(return_value=QMessageBox.StandardButton.No)
     monkeypatch.setattr(QMessageBox, "question", ask)
     with opened(app, service) as window:
         window.import_build(str(recording.path))
@@ -431,7 +431,7 @@ def test_accepting_download_fetches_client_then_plays_matching_build(
         "locate_build",
         lambda b: service.folder / f"Base{b}/SC2_x64.exe" if builds.get(b) else None,
     )
-    ask = Mock(return_value=QMessageBox.Yes)
+    ask = Mock(return_value=QMessageBox.StandardButton.Yes)
     monkeypatch.setattr(QMessageBox, "question", ask)
 
     calls = []
@@ -470,7 +470,7 @@ def test_installed_older_build_launches_without_prompt_and_prompts_on_data_misma
     dv = "11112222333344445555666677778888"
     monkeypatch.setattr(client, "has_build", lambda b: True)
     monkeypatch.setattr(client, "locate_build", lambda b: service.folder / f"Base{b}/SC2_x64.exe")
-    ask = Mock(return_value=QMessageBox.Yes)
+    ask = Mock(return_value=QMessageBox.StandardButton.Yes)
     monkeypatch.setattr(QMessageBox, "question", ask)
 
     calls = []
@@ -553,11 +553,15 @@ def test_settings_displays_and_cleans_up_older_replay_clients(app, service, tmp_
         older_row = prefs.replay_clients_box.itemAt(1).widget()
         assert [b.text() for b in older_row.findChildren(QPushButton)] == ["Remove"]
 
-        monkeypatch.setattr(QMessageBox, "question", Mock(return_value=QMessageBox.No))
+        monkeypatch.setattr(
+            QMessageBox, "question", Mock(return_value=QMessageBox.StandardButton.No)
+        )
         prefs.remove_replay_client(47484, 5 * 1024 * 1024)
         assert (root / "Versions" / "Base47484").exists()
 
-        monkeypatch.setattr(QMessageBox, "question", Mock(return_value=QMessageBox.Yes))
+        monkeypatch.setattr(
+            QMessageBox, "question", Mock(return_value=QMessageBox.StandardButton.Yes)
+        )
         prefs.remove_replay_client(47484, 5 * 1024 * 1024)
         assert not (root / "Versions" / "Base47484").exists()
         assert "1 older SC2 replay client" in prefs.replay_clients_summary.text()

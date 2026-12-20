@@ -247,7 +247,7 @@ def test_opening_after_cutoff_seeks_to_exact_loop_in_full_replay(
         preview = view.details.preview
         assert preview.goal.frame == 11500 > preview.track.maximum()
         assert "in replay" in preview.target.text()
-        assert view.side.list.currentItem().data(Qt.UserRole).key == ORIGIN + ":2"
+        assert view.side.list.currentItem().data(Qt.ItemDataRole.UserRole).key == ORIGIN + ":2"
         preview.target.click()
         selected(app, window, False, ORIGIN)
         assert view.details.comparison.axis.value() == 11500
@@ -290,9 +290,11 @@ def test_opening_before_background_scan_reaches_it_updates_the_visible_row(
         window.show_tickets(False, replays=replays, key=key)
         view = selected(app, window, False, key)
         row = view.side.list.currentItem()
-        assert row.data(Qt.UserRole) == view.selected == view.details.item
+        assert row.data(Qt.ItemDataRole.UserRole) == view.selected == view.details.item
         assert view.selected.card.engagement == a.card.engagement
-        assert "First order" in row.toolTip() and "First order" in row.data(Qt.AccessibleTextRole)
+        assert "First order" in row.toolTip() and "First order" in row.data(
+            Qt.ItemDataRole.AccessibleTextRole
+        )
         assert not store.pair(ORIGIN)[0].card.engagement
 
 
@@ -353,7 +355,7 @@ def test_paired_ticket_keeps_the_complete_order_time(app, width, scale, total, e
     class Painter(QPainter):
         def setFont(self, font):
             # Keep fractional glyph widths even on the offscreen test platform.
-            font.setHintingPreference(QFont.PreferVerticalHinting)
+            font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
             super().setFont(font)
 
         def drawText(self, rect, flags, text):
@@ -361,7 +363,7 @@ def test_paired_ticket_keeps_the_complete_order_time(app, width, scale, total, e
                 clocks.append(text)
             super().drawText(rect, flags, text)
 
-    image = QImage(width, round(81 * scale), QImage.Format_ARGB32_Premultiplied)
+    image = QImage(width, round(81 * scale), QImage.Format.Format_ARGB32_Premultiplied)
     with Painter(image) as p:
         ticket_art.draw_group(p, image.rect(), card, BrowseArt(Pack(""), "Zerg"), scale)
     assert clocks == [expected]
@@ -405,7 +407,7 @@ def test_paired_ticket_paints_every_opener_and_army_type(app, monkeypatch, width
         painted.append((name, n, rect))
 
     monkeypatch.setattr(opening_ticket, "paint_icon", icon)
-    img = QImage(width, 74, QImage.Format_ARGB32_Premultiplied)
+    img = QImage(width, 74, QImage.Format.Format_ARGB32_Premultiplied)
     with QPainter(img) as p:
         ticket_art.draw_group(p, bounds, rec.card, None, 1)
     assert [(k, n) for k, n, _ in painted] == list(early.counts + selection.counts)
@@ -460,7 +462,7 @@ def test_split_drop_is_one_opener_on_the_opening_and_replay_tickets(app, monkeyp
 
     monkeypatch.setattr(opening_ticket, "paint_icon", icon)
     height = opening_ticket.layout(rec.card, width, 1).height
-    img = QImage(width, height, QImage.Format_ARGB32_Premultiplied)
+    img = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
     expected = [("Widow Mine", 7), ("Medivac", 2), *order.counts]
     with QPainter(img) as p:
         ticket_art.draw_group(p, QRect(0, 0, width, 74), rec.card, None, 1)

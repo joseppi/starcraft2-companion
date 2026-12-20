@@ -9,12 +9,12 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 
 | Package | Modules | LOC |
 | --- | ---: | ---: |
-| [`companion/`](#companion) | 63 | 20740 |
-| [`companion/browsing/`](#companionbrowsing) | 37 | 12863 |
+| [`companion/`](#companion) | 63 | 20930 |
+| [`companion/browsing/`](#companionbrowsing) | 37 | 12960 |
 | [`companion/browsing/engagements/`](#companionbrowsingengagements) | 7 | 2328 |
 | [`companion/opponents/`](#companionopponents) | 22 | 5196 |
-| [`companion/planning/`](#companionplanning) | 21 | 5082 |
-| [`companion/play/`](#companionplay) | 37 | 11159 |
+| [`companion/planning/`](#companionplanning) | 21 | 5133 |
+| [`companion/play/`](#companionplay) | 37 | 11213 |
 | [`tools/`](#tools) | 24 | 5648 |
 | [`tools/bot_worker/`](#toolsbot_worker) | 3 | 634 |
 | [`tools/replay_bots/`](#toolsreplay_bots) | 32 | 11837 |
@@ -25,36 +25,36 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | --- | ---: | --- | --- | --- |
 | `api.py` | 211 | - | `Blob`, `Control`, `Server`, `protect`, `install_token` +2 | `test_integration.py`, `test_service.py` |
 | `app.py` | 593 | - | `ReloadShortcut`, `reload_command`, `unsaved`, `resume`, `instance_name` +8 | `test_distribution.py`, `test_getting_started.py`, `test_integration.py` +10 |
-| `artwork.py` | 368 | Original vector pictograms. Each design has a silhouette, lit panels and a dark inset. | `render_icon`, `default_icon` | `test_hotkey_icons.py`, `test_icons.py` |
-| `cards.py` | 570 | Canonical BuildCard and ReplayCard models and renderers shared across surfaces. | `CardChrome`, `BuildCard`, `ReplayCard`, `BuildCardView` | `test_cards.py` |
-| `cue_highlights.py` | 255 | Shared in-game strip. Ordinary matches supply a clock, Play adds observed starts. | `CueHighlights`, `draw_cursor`, `draw_upgrade`, `draw_icon`, `cue_badges` +1 | `test_play.py` |
+| `artwork.py` | 376 | Original vector pictograms. Each design has a silhouette, lit panels and a dark inset. | `render_icon`, `default_icon` | `test_hotkey_icons.py`, `test_icons.py` |
+| `cards.py` | 606 | Canonical BuildCard and ReplayCard models and renderers shared across surfaces. | `CardChrome`, `BuildCard`, `ReplayCard`, `BuildCardView` | `test_cards.py` |
+| `cue_highlights.py` | 263 | Shared in-game strip. Ordinary matches supply a clock, Play adds observed starts. | `CueHighlights`, `draw_cursor`, `draw_upgrade`, `draw_icon`, `cue_badges` +1 | `test_play.py` |
 | `dialogs.py` | 777 | - | `Preferences`, `format_bytes` | `test_distribution.py`, `test_getting_started.py`, `test_hotkey_icons.py` +9 |
 | `discover_ui.py` | 599 | Browse competitive openings independently of the active practice session. | `Cancelled`, `Discover`, `short_label` | - |
 | `discovery.py` | 393 | On-demand tournament downloads and offline, read-only catalogs for Discover. | `Event`, `cached`, `local_source`, `verified_replay`, `local_producers` +5 | `test_browsing.py`, `test_card_links.py`, `test_discovery.py` +5 |
 | `geometry.py` | 76 | Per-library desktop window geometry, independent of in-game overlay placement. | `WindowGeometry`, `desktop_settings`, `text_size` | `test_browsing_ui.py` |
-| `getting_started.py` | 742 | Local first-run objectives and the shared, resizable right-hand panel. | `GuideCue`, `Check`, `Handle`, `GuideSettings`, `GettingStarted` +2 | `test_browsing_ui.py`, `test_getting_started.py` |
+| `getting_started.py` | 752 | Local first-run objectives and the shared, resizable right-hand panel. | `GuideCue`, `Check`, `Handle`, `GuideSettings`, `GettingStarted` +2 | `test_browsing_ui.py`, `test_getting_started.py` |
 | `hotkey_icons.py` | 151 | Recognise the Terran Hotkeys screen and copy only the visible icon tiles. | `_Screen`, `check_size`, `read_screenshot`, `extract_icons` | `test_hotkey_icons.py` |
-| `icon_settings.py` | 243 | Game icon downloads, local PNGs and private screenshot imports. | `IconSettings` | - |
+| `icon_settings.py` | 249 | Game icon downloads, local PNGs and private screenshot imports. | `IconSettings` | - |
 | `imports.py` | 540 | - | `parse_rows`, `copied_table`, `paste`, `parse_page`, `replay_path` +6 | `test_browsing_ui.py`, `test_imports.py`, `test_integration.py` +13 |
 | `ladder.py` | 113 | Current 1v1 melee editions, with offline measurements from play.map_routes.MapReader. | `Edition`, `relative`, `map_medians`, `distance_label`, `characteristics` | `test_game_plan.py`, `test_map_hover.py`, `test_map_title.py` +1 |
-| `loading_preview.py` | 261 | A local, full-screen stand-in for SC2 loading. Never drawn during actual matches. | `LoadingPreview`, `frame`, `caption`, `progress`, `team` +3 | - |
+| `loading_preview.py` | 268 | A local, full-screen stand-in for SC2 loading. Never drawn during actual matches. | `LoadingPreview`, `frame`, `caption`, `progress`, `team` +3 | - |
 | `macro.py` | 73 | A compact, non-interactive Terran practice reminder. | `MacroPanel` | - |
 | `map_board.py` | 77 | Enlarge a static map inside the window being shared. | `MapBoard`, `open_board` | `test_game_plan.py`, `test_map_activation.py`, `test_map_drawing.py` |
 | `map_camera.py` | 126 | Aspect-preserving map projection for static terrain and battlefields. | `MapCamera` | - |
 | `map_depot.py` | 215 | Resolve melee maps by content hash. Only public map IDs reach Blizzard. | `MapCard`, `remember_map`, `resolve`, `cache_file`, `cached_archive` +1 | `test_bot_worker.py`, `test_card_links.py`, `test_map_activation.py` +3 |
-| `map_drawing.py` | 195 | Temporary freehand marks tied to a camera's map rectangle. | `InkLayer`, `DrawingTools`, `pencil` | `test_map_drawing.py` |
-| `map_hover.py` | 254 | Clickable map images and the single hover preview per browse pane. | `MapButton`, `MapHover` | `test_map_activation.py`, `test_map_hover.py` |
-| `map_preview.py` | 334 | Render playable terrain and landmarks from the map's own MPQ, off the UI thread. | `Preview`, `Landmarks`, `ReplayPreview`, `air_distance`, `terrain` +6 | `test_game_plan.py`, `test_map_activation.py`, `test_map_hover.py` +3 |
+| `map_drawing.py` | 212 | Temporary freehand marks tied to a camera's map rectangle. | `InkLayer`, `DrawingTools`, `pencil` | `test_map_drawing.py` |
+| `map_hover.py` | 264 | Clickable map images and the single hover preview per browse pane. | `MapButton`, `MapHover` | `test_map_activation.py`, `test_map_hover.py` |
+| `map_preview.py` | 336 | Render playable terrain and landmarks from the map's own MPQ, off the UI thread. | `Preview`, `Landmarks`, `ReplayPreview`, `air_distance`, `terrain` +6 | `test_game_plan.py`, `test_map_activation.py`, `test_map_hover.py` +3 |
 | `map_title.py` | 228 | Local, opt-in recognition of the map label on SC2's multiplayer loading screen. | `TitleReader`, `identify_map`, `title_rect`, `game_window`, `uncovered` +2 | `test_map_title.py`, `test_maps.py` |
 | `maps.py` | 147 | Ordered opening lists and transient choices for a single SC2 match. | `Presets`, `NextGame`, `Preparation`, `Match`, `groups_for` +2 | `test_game_plan.py`, `test_getting_started.py`, `test_macro.py` +6 |
-| `maps_ui.py` | 549 | Arrange references to saved Library openings. Editing never arms or replaces a build. | `PresetList`, `PlanSidebar`, `Maps`, `add_recording`, `add_build` | `test_game_plan.py`, `test_maps.py` |
+| `maps_ui.py` | 555 | Arrange references to saved Library openings. Editing never arms or replaces a build. | `PresetList`, `PlanSidebar`, `Maps`, `add_recording`, `add_build` | `test_game_plan.py`, `test_maps.py` |
 | `markers.py` | 122 | Desktop timeline labels. Keep names close to their markers, including on narrow grids. | `MarkerBar` | - |
-| `match_ui.py` | 745 | Foreground-only loading choices. | `PickerMap`, `PickerCard`, `PickerGrip`, `Picker`, `MatchOverlay` | `test_maps.py`, `test_transforms.py` |
+| `match_ui.py` | 750 | Foreground-only loading choices. | `PickerMap`, `PickerCard`, `PickerGrip`, `Picker`, `MatchOverlay` | `test_maps.py`, `test_transforms.py` |
 | `menu_check.py` | 153 | One local match's screen transitions and anonymous post-game fields. | `MenuCheck`, `end_fields` | `test_menu_check.py` |
 | `migrations.py` | 57 | Version each SQLite file independently. Never copy a live SQLite file with shutil. | `check_version`, `preflight`, `backup`, `migrate` | `test_migrations.py`, `test_replay_archive.py` |
 | `model.py` | 315 | - | `Model`, `Cue`, `Producer`, `ReplayTrack`, `Build` +9 | `test_benchmarks.py`, `test_card_links.py`, `test_card_readiness.py` +25 |
-| `opening_hover.py` | 259 | Visual opening-timeline hover popup for Game Plan Build Cards. | `OpeningTimelineHover` | - |
-| `overlay_preview.py` | 132 | A local gameplay still for desktop placement tests, underneath the live overlay. | `GameplayBackdrop`, `pin_settings` | - |
+| `opening_hover.py` | 261 | Visual opening-timeline hover popup for Game Plan Build Cards. | `OpeningTimelineHover` | - |
+| `overlay_preview.py` | 137 | A local gameplay still for desktop placement tests, underneath the live overlay. | `GameplayBackdrop`, `pin_settings` | - |
 | `plan_library.py` | 72 | Resolve saved participant references to independent, read-only coaching timelines. | `PlanLibrary`, `recorded_timing` | `test_replay_archive.py` |
 | `practice_replay.py` | 124 | Verify offline multiplayer recordings with no Battle.net map or lobby attributes. | `TrackerOnlyError`, `Player`, `load_local_details`, `load_local_players` | `test_local_replay.py` |
 | `producer_replay.py` | 48 | Preserve creator tags on the normal sc2reader events without patching global readers. | `ProducerReplay`, `birth` | `test_replay_timeline.py`, `test_zerg_waves.py` |
@@ -72,19 +72,19 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | `sc2_paths.py` | 157 | Windows locations shared by replay review and Play. | `_MetadataReader`, `documents`, `replay_directory` | `test_replay_picker.py`, `test_ticket_browser.py` |
 | `service.py` | 769 | - | `Service`, `library_v1`, `library_v2`, `library_v3`, `library_v4` +6 | `test_browsing_ui.py`, `test_card_readiness.py`, `test_discovery.py` +15 |
 | `session.py` | 237 | - | `Clock`, `Poller`, `macro_window` | `test_automatic.py`, `test_integration.py`, `test_macro.py` +3 |
-| `sidebar.py` | 873 | Shared desktop opening cards and independently resizable browse panes. | `Divider`, `SidebarSplit`, `PreviewSplit`, `OpeningCard`, `OpeningTitle` +3 | `test_card_links.py`, `test_desktop_layout.py`, `test_map_activation.py` +4 |
+| `sidebar.py` | 893 | Shared desktop opening cards and independently resizable browse panes. | `Divider`, `SidebarSplit`, `PreviewSplit`, `OpeningCard`, `OpeningTitle` +3 | `test_card_links.py`, `test_desktop_layout.py`, `test_map_activation.py` +4 |
 | `starters.py` | 32 | Reviewed timing sheets bundled with the desktop distribution. | `starter_openings`, `missing_from` | `test_card_links.py`, `test_cards.py`, `test_distribution.py` +3 |
-| `strategy_ui.py` | 727 | Game Plan's pinned matchup defaults and fixed live melee map pool. | `PlanSplit`, `MapCell`, `Slot`, `Strategy`, `traits_height` +2 | - |
-| `timeline.py` | 672 | - | `Pack`, `Timeline`, `expansion_numbers`, `emblem`, `trim` +3 | `test_benchmarks.py`, `test_browsing_ui.py`, `test_card_links.py` +19 |
+| `strategy_ui.py` | 744 | Game Plan's pinned matchup defaults and fixed live melee map pool. | `PlanSplit`, `MapCell`, `Slot`, `Strategy`, `traits_height` +2 | - |
+| `timeline.py` | 679 | - | `Pack`, `Timeline`, `expansion_numbers`, `emblem`, `trim` +3 | `test_benchmarks.py`, `test_browsing_ui.py`, `test_card_links.py` +19 |
 | `tournament_files.py` | 186 | Pinned tournament files from organizer folders and SC2Rep. | - | - |
 | `tournament_vods.py` | 574 | YouTube video IDs and map start offsets in seconds by replay SHA-256. | - | `test_card_links.py` |
-| `transforms.py` | 279 | Direct manipulation shared by the two desktop placement previews. | `Outline`, `Gizmo`, `PictureLayer`, `gameplay_image`, `clamp` +9 | `test_transforms.py` |
+| `transforms.py` | 283 | Direct manipulation shared by the two desktop placement previews. | `Outline`, `Gizmo`, `PictureLayer`, `gameplay_image`, `clamp` +9 | `test_transforms.py` |
 | `updates.py` | 195 | Read public release metadata. No file downloads or executable replacement. | `Release`, `Updates`, `latest` | `test_updates.py` |
 | `version.py` | 34 | Stable Windows releases use three non-negative, 16-bit integers. | `version_tuple`, `current_version` | `test_distribution.py`, `test_release_workflow.py`, `test_updates.py` |
-| `vod_ui.py` | 188 | Shared card artwork, browser action and optional per-game video editing. | `VideoEditor`, `video_icon`, `open_url`, `show_choices`, `activate_link` | `test_card_links.py` |
+| `vod_ui.py` | 192 | Shared card artwork, browser action and optional per-game video editing. | `VideoEditor`, `video_icon`, `open_url`, `show_choices`, `activate_link` | `test_card_links.py` |
 | `vods.py` | 178 | Exact replay destinations. No network access or player-name matching while browsing. | `Video`, `Destination`, `CardLink`, `recording_key`, `seconds` +2 | `test_card_links.py`, `test_cards.py`, `test_map_hover.py` |
-| `widgets.py` | 890 | - | `_ReplaySearch`, `Scrub`, `Toggle`, `Preview`, `art_scale` +11 | `test_benchmarks.py`, `test_card_links.py`, `test_discovery.py` +6 |
-| `window.py` | 1222 | - | `WorkflowArrow`, `Window` | `test_automatic.py`, `test_browsing_ui.py`, `test_card_links.py` +23 |
+| `widgets.py` | 892 | - | `_ReplaySearch`, `Scrub`, `Toggle`, `Preview`, `art_scale` +11 | `test_benchmarks.py`, `test_card_links.py`, `test_discovery.py` +6 |
+| `window.py` | 1236 | - | `WorkflowArrow`, `Window` | `test_automatic.py`, `test_browsing_ui.py`, `test_card_links.py` +23 |
 | `windows.py` | 168 | - | `Hotkeys`, `owns`, `find_game`, `client_geometry`, `bounds` +1 | `test_integration.py`, `test_overlay_setup.py`, `test_queenbot_play.py` +1 |
 
 ## `companion/browsing/`
@@ -96,10 +96,10 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | `army_groups.py` | 219 | Screen layout for replay armies. Keep the replay's individual positions intact. | `Symbol`, `is_army`, `squads`, `formations`, `separate` +2 | `test_army_groups.py` |
 | `attack_orders.py` | 325 | One bounded, private read of both players' orders and active selections. | `Command`, `AttackOrders` | `test_attack_stream.py`, `test_zerg_waves.py` |
 | `battle_reports.py` | 262 | Playback-aware live tallies, temporary battle reports and seekable history. | `ReportList`, `BattleReports` | - |
-| `battlefield.py` | 480 | Local replay terrain and the recorded layer of the Watch camera. | `ReplayCamera`, `local_terrain`, `prepare`, `marker_pixels`, `icon_tile` +2 | `test_army_groups.py`, `test_replay_map.py`, `test_replay_terrain.py` +1 |
+| `battlefield.py` | 501 | Local replay terrain and the recorded layer of the Watch camera. | `ReplayCamera`, `local_terrain`, `prepare`, `marker_pixels`, `icon_tile` +2 | `test_army_groups.py`, `test_replay_map.py`, `test_replay_terrain.py` +1 |
 | `benchmarks.py` | 118 | Short, auditable subtitles and benchmark evidence for both ticket sizes. | `benchmark`, `short_title`, `match_label`, `facts`, `label_evidence` +1 | `test_card_readiness.py`, `test_engagement_tickets.py`, `test_engagements.py` +4 |
 | `collection.py` | 656 | Two independent views over the same match and player identities. | `TicketSplit`, `Collection` | `test_ticket_browser.py` |
-| `comparison.py` | 587 | Full-game production and losses for two participants on a single game-loop clock. | `Position`, `MatchAxis`, `LivePanel`, `Comparison`, `marker_size` +2 | `test_opening_preview.py`, `test_overview_resize.py`, `test_ticket_browser.py` |
+| `comparison.py` | 593 | Full-game production and losses for two participants on a single game-loop clock. | `Position`, `MatchAxis`, `LivePanel`, `Comparison`, `marker_size` +2 | `test_opening_preview.py`, `test_overview_resize.py`, `test_ticket_browser.py` |
 | `details.py` | 444 | One selected match or one player's recording. Never change the practice selection. | `Detail`, `OrderEvidence`, `Videos`, `Details`, `resolve` | `test_engagement_tickets.py`, `test_ticket_browser.py` |
 | `discover.py` | 464 | Bind verified local replay sides to Discover's existing filters, cards and pager. | `RaceDiscovery` | `test_browsing_ui.py` |
 | `estimates.py` | 165 | Production checkpoints for replay sides without a reviewed army. | `estimate`, `wave_card`, `needs_estimate`, `from_history` | `test_card_readiness.py`, `test_zerg_waves.py` |
@@ -109,22 +109,22 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | `installed_icons.py` | 199 | Optional, read-only local SC2 icons. No installer, external tools or network access. | `installation`, `records`, `read_icons` | `test_browsing_ui.py`, `test_opening_preview.py` |
 | `intent.py` | 527 | Infer a build plan from investments. Keep the actual order and fight independent. | `Pace`, `Plan`, `disrupted`, `pulled_workers`, `reactive_all_in` +13 | `test_opening_intent.py` |
 | `jobs.py` | 56 | Per-window offline jobs. Only the most recent request on a channel can update Qt. | `Jobs` | `test_game_plan.py` |
-| `library.py` | 450 | Shared race selection and the Library's saved replay references. | `SavedPanel`, `Browser`, `matchups`, `reviewed_event`, `practice_source` +5 | - |
+| `library.py` | 452 | Shared race selection and the Library's saved replay references. | `SavedPanel`, `Browser`, `matchups`, `reviewed_event`, `practice_source` +5 | - |
 | `match_data.py` | 215 | One checked match, two opening recordings and seekable full-game evidence. | `Match`, `decode`, `with_battlefield`, `import_file`, `load_match` +1 | `test_engagement_tickets.py`, `test_local_replay.py`, `test_map_drawing.py` +8 |
-| `opening_axis.py` | 462 | Opening-only landmarks. Match timelines have different filtering and counting rules. | `Group`, `Track`, `opening_steps`, `clock`, `time_text` +8 | `test_opening_preview.py` |
-| `opening_history.py` | 467 | Completions for one opening, independent of surviving army and practice selection. | `Row`, `ScrollCanvas`, `Roster`, `OpeningHistory`, `production_rows` | `test_opening_preview.py` |
-| `opening_ticket.py` | 199 | Responsive opening ticket shared by Discover, Library, Play and Game Plan. | `Layout`, `measure`, `fit`, `group_boxes`, `group` +4 | `test_engagement_tickets.py` |
+| `opening_axis.py` | 469 | Opening-only landmarks. Match timelines have different filtering and counting rules. | `Group`, `Track`, `opening_steps`, `clock`, `time_text` +8 | `test_opening_preview.py` |
+| `opening_history.py` | 476 | Completions for one opening, independent of surviving army and practice selection. | `Row`, `ScrollCanvas`, `Roster`, `OpeningHistory`, `production_rows` | `test_opening_preview.py` |
+| `opening_ticket.py` | 211 | Responsive opening ticket shared by Discover, Library, Play and Game Plan. | `Layout`, `measure`, `fit`, `group_boxes`, `group` +4 | `test_engagement_tickets.py` |
 | `openings.py` | 388 | Read-only, player-perspective cards and their observed opening events. | `Record`, `Step`, `Estimate`, `ResearchOrder`, `Card` +10 | `test_browsing.py`, `test_browsing_ui.py`, `test_card_readiness.py` +9 |
 | `plan_card.py` | 284 | One opening benchmark shared by Multiplayer, Strategy and their default choices. | `PlanItem`, `PlanCard`, `benchmark_columns`, `draw_plan_panel`, `draw_opening` | `test_card_readiness.py`, `test_cards.py`, `test_engagement_tickets.py` +1 |
 | `practice.py` | 31 | Link replay sides to integer practice keys only through verified identities. | `candidates`, `practice_build` | `test_local_replay.py` |
-| `preview.py` | 529 | Shared opening detail for Discover, Library and the read-only Play preview. | `Table`, `ProductionTable`, `ReplayPreview`, `lane`, `description` +3 | `test_engagement_tickets.py`, `test_opening_preview.py` |
+| `preview.py` | 531 | Shared opening detail for Discover, Library and the read-only Play preview. | `Table`, `ProductionTable`, `ReplayPreview`, `lane`, `description` +3 | `test_engagement_tickets.py`, `test_opening_preview.py` |
 | `replay_controls.py` | 308 | Playback transport painted over the bottom of the replay without taking map height. | `CombatTrack`, `Transport`, `glyph`, `name_button` | `test_ticket_browser.py` |
 | `replay_landings.py` | 96 | Fill confirmed gaps after a lift or uproot using local replay evidence. | `placement`, `restore` | `test_replay_map.py` |
 | `replay_map.py` | 327 | Playback for the selected match, sharing the comparison's exact game-loop cursor. | `ReplayMap`, `spawn_order` | `test_replay_battles.py`, `test_replay_map.py` |
-| `replay_panels.py` | 1166 | VOD-style left data area (2-row comparison header + P1 \| P2 \| Battles) and full-height map. | `UnitIcon`, `IconGrid`, `ComparisonHeader`, `_AliveCard`, `_LostCard` +2 | `test_replay_map.py` |
-| `report_cards.py` | 289 | One replay engagement per list row, from a narrow roster to a full map margin. | `Report`, `ReportCard`, `location`, `units`, `report` +4 | `test_replay_battles.py` |
+| `replay_panels.py` | 1192 | VOD-style left data area (2-row comparison header + P1 \| P2 \| Battles) and full-height map. | `UnitIcon`, `IconGrid`, `ComparisonHeader`, `_AliveCard`, `_LostCard` +2 | `test_replay_map.py` |
+| `report_cards.py` | 299 | One replay engagement per list row, from a narrow roster to a full map margin. | `Report`, `ReportCard`, `location`, `units`, `report` +4 | `test_replay_battles.py` |
 | `store.py` | 675 | SQLite cache and saved references, separate from the practice library and its IDs. | `Page`, `BrowseStore`, `search_text`, `schema`, `library_evidence` +8 | `test_browsing.py`, `test_browsing_ui.py`, `test_card_readiness.py` +11 |
-| `ticket_art.py` | 384 | Race cards for the paired match list, opening list and comparison canvas. | `TicketDelegate`, `OpeningButton`, `icons`, `compact_time`, `time_label` +6 | `test_engagement_tickets.py`, `test_game_plan.py` |
+| `ticket_art.py` | 386 | Race cards for the paired match list, opening list and comparison canvas. | `TicketDelegate`, `OpeningButton`, `icons`, `compact_time`, `time_label` +6 | `test_engagement_tickets.py`, `test_game_plan.py` |
 | `ticket_list.py` | 466 | One sidebar with independent replay and opening filter state. | `TicketResults`, `TicketList`, `selector` | - |
 | `tickets.py` | 252 | Directional opening searches and symmetric replay searches share player identities. | `Ticket`, `Filters`, `Results`, `Deck`, `ticket` | `test_card_readiness.py`, `test_cards.py`, `test_engagement_tickets.py` +4 |
 | `zerg_waves.py` | 89 | Estimate the first Zerg wave from completed units of one family. | `family`, `first_wave` | `test_zerg_waves.py` |
@@ -175,42 +175,42 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | `__init__.py` | 1 | Offline Terran planning, independent of the live game clock. | - | - |
 | `army.py` | 115 | Unit targets for opening cards. Only replay checkpoints supply unit names and counts. | `Composition`, `describe`, `force`, `supporting_units`, `composition` | - |
 | `benchmarks.py` | 89 | Reviewed practice milestones. Bind them to the recording and actual cue sequence. | `Milestone`, `fingerprint`, `observed`, `milestones` | `test_benchmarks.py`, `test_card_links.py`, `test_card_readiness.py` +6 |
-| `buildings.py` | 161 | Physical structure counts or listed construction starts at the playhead. | `Buildings` | - |
-| `cards.py` | 86 | Interaction shared by the two desktop count rows. | `CountCards`, `loss_tint` | `test_producers.py` |
+| `buildings.py` | 178 | Physical structure counts or listed construction starts at the playhead. | `Buildings` | - |
+| `cards.py` | 90 | Interaction shared by the two desktop count rows. | `CountCards`, `loss_tint` | `test_producers.py` |
 | `catalog.py` | 230 | One replay-based description for Discover, Library and Game Plan. | `Opening`, `reviewed`, `opening`, `timeline_goals`, `presentation` +2 | `test_card_readiness.py`, `test_cards.py`, `test_desktop_layout.py` +4 |
 | `counts.py` | 234 | Observed Terran counts and explicitly separate, partial build-sheet orders. | `GameFive`, `Recording`, `Sheet`, `unreplaced_losses`, `producers_for` +1 | `test_benchmarks.py`, `test_discovery.py`, `test_distribution.py` +5 |
 | `engine.py` | 687 | Faster-speed discrete-event forecast. Review can pin the unchanged prefix of an edit. | `Snapshot`, `Start`, `Forecast`, `Facility`, `Decision` +5 | `test_planning.py` |
 | `extract.py` | 64 | Construct offline preview tracks from replay tracker events. | `extract` | - |
-| `history.py` | 426 | Producer rows for the desktop playhead. The in-game roster is a separate widget. | `ProductionHistory`, `monochrome`, `state_at` | `test_planner_ui.py`, `test_producers.py` |
+| `history.py` | 433 | Producer rows for the desktop playhead. The in-game roster is a separate widget. | `ProductionHistory`, `monochrome`, `state_at` | `test_planner_ui.py`, `test_producers.py` |
 | `inspection.py` | 191 | Descriptive opening milestones. No attack or player intention inferred from a title. | `encounters`, `army_checkpoint`, `milestone`, `inspect_opening` | `test_card_links.py`, `test_card_readiness.py`, `test_discovery.py` +2 |
 | `producer_records.py` | 255 | Generated by tools.export_counts --production from hash-verified replay events. | - | `test_replay_references.py` |
 | `producers.py` | 140 | One timeline per physical production building. All times are replay frames. | `extract_producers` | `test_producers.py` |
-| `production.py` | 202 | One card per unit type for replay totals or documented sheet orders. | `Production`, `unit_cards` | `test_desktop_layout.py` |
+| `production.py` | 207 | One card per unit type for replay totals or documented sheet orders. | `Production`, `unit_cards` | `test_desktop_layout.py` |
 | `profiles.py` | 434 | Review index keyed by cue fingerprint. Values hold replay SHA-256, player and marks. | `PracticeTarget` | `test_card_links.py`, `test_library_counts.py`, `test_offline_catalog.py` +2 |
 | `readiness.py` | 180 | One army at one instant, independent of the practice duration and later targets. | `Benchmark`, `terran_estimate`, `build_benchmark` | `test_card_readiness.py`, `test_zerg_waves.py` |
 | `recordings.py` | 467 | Generated by tools.export_counts. Keys are (replay digest, player). Times are loops. | - | `test_card_links.py`, `test_opening_cards.py`, `test_replay_references.py` |
 | `reference.py` | 456 | ByuN vs Dark, Game 5. Frame observations are isolated from the editable simulation. | `Drop`, `Sample`, `structures_at`, `is_game5`, `try_order` +7 | `test_bot_worker.py`, `test_browsing.py`, `test_card_links.py` +13 |
 | `review.py` | 159 | Translate a manual opening into temporary priorities, without replacing the saved format. | `reference_steps`, `imported_steps`, `reorder` | - |
 | `spec.py` | 229 | Editable plan inputs. Times are outputs, never a property of a priority. | `Cost`, `Input`, `Order`, `Queue`, `Step` +1 | `test_benchmarks.py`, `test_discovery.py`, `test_hotkey_icons.py` +11 |
-| `tiles.py` | 276 | Read-only replay tiles for the build order and completed units. | `Tile`, `Tiles` | - |
+| `tiles.py` | 294 | Read-only replay tiles for the build order and completed units. | `Tile`, `Tiles` | - |
 
 ## `companion/play/`
 
 | Module | LOC | Summary | Key Symbols | Tests |
 | --- | ---: | --- | --- | --- |
 | `__init__.py` | 1 | Private real-time practice against a built-in or local opponent. | - | `test_adaptive.py`, `test_bot_runtime.py`, `test_bot_worker.py` +15 |
-| `arena.py` | 280 | Spectate a fresh local 1v1 without attaching to an SC2 client or sending input. | `Ledger`, `Camera`, `Arena` | `test_watch_map.py` |
-| `battle_camera.py` | 93 | Project observed units on the same terrain used by the drawing board. | `BattleCamera`, `scheme` | - |
+| `arena.py` | 288 | Spectate a fresh local 1v1 without attaching to an SC2 client or sending input. | `Ledger`, `Camera`, `Arena` | `test_watch_map.py` |
+| `battle_camera.py` | 101 | Project observed units on the same terrain used by the drawing board. | `BattleCamera`, `scheme` | - |
 | `bot_pipe.py` | 25 | Length-prefixed protobufs over the private QueenBot child's standard pipes. | `read`, `write` | `test_adaptive.py`, `test_play_paired.py`, `test_queenbot_play.py` +1 |
 | `bot_runtime.py` | 292 | Resolve and optionally download the isolated experimental bot worker runtime. | `BotRuntimeDownloader`, `MapDownloader`, `profile_dir`, `runtime_root`, `python_executable` +4 | `test_bot_runtime.py`, `test_release_workflow.py` |
-| `choices.py` | 671 | Copy-only opening cards and role-specific Play slots. | `TicketRows`, `TicketCard`, `Choices`, `Slot`, `Tray` +8 | `test_opening_intent.py`, `test_opponent_play.py` |
+| `choices.py` | 677 | Copy-only opening cards and role-specific Play slots. | `TicketRows`, `TicketCard`, `Choices`, `Slot`, `Tray` +8 | `test_opening_intent.py`, `test_opponent_play.py` |
 | `client.py` | 864 | Own retail SC2 processes and expose a read-only human participant. | `MatchSpec`, `LocalGame`, `participants`, `versions`, `custom_install_root` +22 | `test_adaptive.py`, `test_game5_practice.py`, `test_opponent_play.py` +7 |
 | `field.py` | 224 | A read-only spectator projection for Companion's own two-bot matches. | `Marker`, `Side`, `Perspective`, `Feed`, `kinds` | `test_watch_engine.py`, `test_watch_map.py` |
 | `guidance.py` | 63 | Guided pauses require proof of native input with the simulation frozen. | `Guidance` | `test_play_training.py` |
-| `hud.py` | 330 | Game-window-only rendering. No process access beyond the HWND owner check. | `Readout`, `PracticeHud`, `game_area`, `show_game`, `regions` +1 | `test_play.py`, `test_play_clock.py`, `test_play_session.py` +1 |
-| `importer.py` | 432 | Prepare one locally available replay side without blocking Play or starting SC2. | `Result`, `Job`, `ReplayRows`, `ImportOpponent` | `test_opponent_play.py` |
+| `hud.py` | 336 | Game-window-only rendering. No process access beyond the HWND owner check. | `Readout`, `PracticeHud`, `game_area`, `show_game`, `regions` +1 | `test_play.py`, `test_play_clock.py`, `test_play_session.py` +1 |
+| `importer.py` | 434 | Prepare one locally available replay side without blocking Play or starting SC2. | `Result`, `Job`, `ReplayRows`, `ImportOpponent` | `test_opponent_play.py` |
 | `jobs.py` | 46 | Serialize preparation per page and discard stale completions, including errors. | `Latest` | - |
-| `map_guide.py` | 286 | Map route overlays and their corresponding travel estimates in Custom Match. | `Reading`, `RouteSummary`, `stroke`, `plot`, `comparison` | `test_map_routes.py` |
+| `map_guide.py` | 294 | Map route overlays and their corresponding travel estimates in Custom Match. | `Reading`, `RouteSummary`, `stroke`, `plot`, `comparison` | `test_map_routes.py` |
 | `map_mode.py` | 186 | Session-local replay map selection. Only prepare the most recent request. | `Layout`, `MapMode`, `prepare` | `test_opponent_play.py`, `test_play_session.py` |
 | `map_routes.py` | 266 | Static travel estimates for the map selected in Custom Match. | `Leg`, `Routes`, `SpawnPair`, `MapReader`, `paths` +8 | `test_map_routes.py`, `test_play_session.py` |
 | `ownership.py` | 39 | Advertise a private game across Companion profiles in this Windows session. | `claim`, `active` | `test_play.py` |
@@ -222,14 +222,14 @@ Indexed **246** source modules across `companion/` and `tools/` (mapped against 
 | `replay_viewer.py` | 260 | Play one original recording in a fresh, offline SC2 spectator client. | `ClientDownloadRequired`, `ReplayViewer`, `parse_build`, `unsupported`, `replay_map` +3 | `test_replay_viewer.py` |
 | `roster.py` | 471 | Read the shared index and original replay sources without changing Library state. | `Catalog`, `Roster`, `ReadOnlyTickets`, `LocalGame`, `Preparation` +4 | `test_card_readiness.py`, `test_engagement_tickets.py`, `test_game5_practice.py` +6 |
 | `runner.py` | 135 | All game I/O lives in one worker. The UI sends control requests without accessing SC2. | `Worker` | `test_opponent_play.py`, `test_play.py`, `test_play_pacing.py` +1 |
-| `screen.py` | 1938 | Play a private match without changing Library, Discover or Game Plan selections. | `Practice`, `opening_summary` | `test_opponent_play.py`, `test_play.py`, `test_play_session.py` +1 |
+| `screen.py` | 1946 | Play a private match without changing Library, Discover or Game Plan selections. | `Practice`, `opening_summary` | `test_opponent_play.py`, `test_play.py`, `test_play_session.py` +1 |
 | `session.py` | 262 | Play selections are local to the window. No Library or Game Plan writes. | `Opening`, `Replay`, `Match`, `PlaySession`, `opening_seconds` +1 | `test_browsing.py`, `test_card_readiness.py`, `test_cards.py` +7 |
-| `setup.py` | 575 | The two setup layouts. Both report choices to the same practice controller. | `BotInfo`, `Duration`, `MapFacts`, `Terrain`, `LaunchPanel` +8 | `test_bot_runtime.py`, `test_map_activation.py`, `test_map_drawing.py` +1 |
+| `setup.py` | 581 | The two setup layouts. Both report choices to the same practice controller. | `BotInfo`, `Duration`, `MapFacts`, `Terrain`, `LaunchPanel` +8 | `test_bot_runtime.py`, `test_map_activation.py`, `test_map_drawing.py` +1 |
 | `shared.py` | 72 | Read-only boundary between practice sessions and the shared ticket browser. | `indexed`, `listing`, `preview`, `original` | `test_play_session.py` |
 | `simulation.py` | 82 | Wall-clock pacing for opted-in practice. Progress still comes exclusively from SC2. | `Simulation` | `test_play_pacing.py`, `test_play_training.py` |
 | `spectate.py` | 313 | Prepare both selected players and keep fresh bot games in Practice history. | `WatchWorker`, `WatchStatus`, `watch_sides`, `reason`, `prepare_pair` +1 | `test_play_session.py` |
 | `telemetry.py` | 362 | Turn observations into small, own-player-only values. Never expose a raw response. | `Event`, `Sample`, `UnitNames`, `Tracker`, `mineral_costs` +5 | `test_opponent_play.py`, `test_play.py`, `test_play_clock.py` +4 |
-| `ticket_art.py` | 334 | Race-colored views of the shared opening records at three ticket sizes. | `PlayArt`, `ArmyStrip`, `symbol`, `map_name`, `by_time` +11 | `test_map_routes.py` |
+| `ticket_art.py` | 336 | Race-colored views of the shared opening records at three ticket sizes. | `PlayArt`, `ArmyStrip`, `symbol`, `map_name`, `by_time` +11 | `test_map_routes.py` |
 | `timing.py` | 185 | Compare observed starts with the selected opening, keeping its saved copy intact. | `RecordedStart`, `SessionBuild`, `trainer_available`, `coaching_build`, `clock_text` +3 | `test_browsing.py`, `test_opponent_play.py`, `test_play.py` +2 |
 | `trainer.py` | 244 | Practice policy. All scoring stays in the player's original game-loop clock. | `Mode`, `Attempt`, `title`, `training_schedule` | `test_play.py`, `test_play_training.py` |
 | `training_data.py` | 196 | Additional, own-player-only observations for the Game 5 trainer. | `Production`, `TrainingData`, `Catalogue`, `TrainingTracker` | `test_play.py`, `test_play_training.py` |

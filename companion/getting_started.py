@@ -87,8 +87,8 @@ class GuideCue(QWidget):
 
     def __init__(self, target, source, *, item=None, spotlight=True):
         super().__init__(target.window())
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WA_NoSystemBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.target = target
         self.source = source
         self.spotlight = spotlight
@@ -100,7 +100,7 @@ class GuideCue(QWidget):
         self.animation = QVariantAnimation(self)
         self.animation.setStartValue(0.0)
         self.animation.setEndValue(1.0)
-        self.motion = target.style().styleHint(QStyle.SH_Widget_Animate, None, target)
+        self.motion = target.style().styleHint(QStyle.StyleHint.SH_Widget_Animate, None, target)
         # Distance and paint coordinates are logical pixels. Qt applies display scaling once.
         distance = QLineF(self.origin, self.landing(self.target_rect())).length()
         travel = min(1250 if spotlight else 950, 440 + round(distance * 0.30))
@@ -113,7 +113,7 @@ class GuideCue(QWidget):
 
     @classmethod
     def current(cls, host):
-        cues = host.findChildren(cls, options=Qt.FindDirectChildrenOnly)
+        cues = host.findChildren(cls, options=Qt.FindChildOption.FindDirectChildrenOnly)
         return next((cue for cue in cues if not cue.isHidden()), None)
 
     @classmethod
@@ -138,15 +138,15 @@ class GuideCue(QWidget):
     def eventFilter(self, obj, event):
         # A new command always wins over pending navigation. Never consume the input.
         kind = event.type()
-        if kind in (QEvent.MouseButtonPress, QEvent.KeyPress, QEvent.Shortcut) or (
-            kind == QEvent.Hide
+        if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress, QEvent.Type.Shortcut) or (
+            kind == QEvent.Type.Hide
             and (
                 obj in (self.target, self.parentWidget())
                 or (obj is self.source and not self.spotlight)
             )
         ):
             self.cancel()
-        elif kind == QEvent.Resize and obj is self.parentWidget():
+        elif kind == QEvent.Type.Resize and obj is self.parentWidget():
             self.setGeometry(obj.rect())
         return False
 
@@ -184,7 +184,7 @@ class GuideCue(QWidget):
     def paint_ball(self, p, rect, elapsed, gold, pulse):
         radius = max(10, min(18, self.width() / 175))
         end = pos = self.landing(rect)
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         if elapsed < self.travel:
             u = elapsed / self.travel
             u = u * u * (3 - 2 * u)
@@ -198,7 +198,7 @@ class GuideCue(QWidget):
                 normal = tail.normalVector().unitVector()
                 side = (normal.p2() - pos) * (radius * 0.75)
                 trail = QLinearGradient(tail.p2(), pos)
-                trail.setColorAt(0, Qt.transparent)
+                trail.setColorAt(0, Qt.GlobalColor.transparent)
                 trail.setColorAt(1, gold)
                 p.setBrush(trail)
                 p.drawPolygon(QPolygonF([tail.p2(), pos + side, pos - side]))
@@ -208,7 +208,7 @@ class GuideCue(QWidget):
         halo = radius * (2.1 + 0.6 * pulse)
         glow = QRadialGradient(pos, halo)
         glow.setColorAt(0.35, QColor(255, 190, 53, 175))
-        glow.setColorAt(1, Qt.transparent)
+        glow.setColorAt(1, Qt.GlobalColor.transparent)
         p.setBrush(glow)
         p.drawEllipse(pos, halo, halo)
         p.setPen(QPen(QColor("#0b1421"), 2))
@@ -225,7 +225,7 @@ class GuideCue(QWidget):
             return
         elapsed = self.animation.currentTime()
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             gold = QColor("#ffcf66")
             pulse = 0
             fade = 1
@@ -241,7 +241,7 @@ class GuideCue(QWidget):
                 p.fillPath(shade, QColor(3, 8, 15, 136))
                 pulse = sin(3 * pi * t) ** 2 if self.motion else 1
                 p.setOpacity((0.65 + 0.35 * pulse) * fade * arrival)
-                p.setBrush(Qt.NoBrush)
+                p.setBrush(Qt.BrushStyle.NoBrush)
             else:
                 p.setOpacity(arrival)
                 p.setBrush(QColor(255, 207, 102, 42))
@@ -261,13 +261,21 @@ class Check(QWidget):
 
     def paintEvent(self, event):
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
-            p.setPen(Qt.NoPen if self.checked else QPen(QColor("#66809d"), 1.2))
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setPen(Qt.PenStyle.NoPen if self.checked else QPen(QColor("#66809d"), 1.2))
             if self.checked:
                 p.setBrush(QColor("#76e3a8"))
             p.drawEllipse(QPointF(9, 9), 8, 8)
             if self.checked:
-                p.setPen(QPen(QColor("#0c2d22"), 2, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                p.setPen(
+                    QPen(
+                        QColor("#0c2d22"),
+                        2,
+                        Qt.PenStyle.SolidLine,
+                        Qt.PenCapStyle.RoundCap,
+                        Qt.PenJoinStyle.RoundJoin,
+                    )
+                )
                 p.drawPolyline([QPointF(5.2, 9), QPointF(8, 11.6), QPointF(12.8, 6.4)])
 
 
@@ -278,21 +286,21 @@ class Handle(QWidget):
         super().__init__(owner)
         self.owner = owner
         self.drag = None
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setCursor(Qt.SplitHCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setCursor(Qt.CursorShape.SplitHCursor)
         self.setAccessibleName("Resize Getting Started")
         self.setToolTip("Drag to resize or pull right to hide · Double-click to reset width")
         grip = QFrame()
         grip.setFixedSize(5, 50)
-        grip.setAttribute(Qt.WA_TransparentForMouseEvents)
-        box(self).addWidget(grip, 0, Qt.AlignCenter)
+        grip.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        box(self).addWidget(grip, 0, Qt.AlignmentFlag.AlignCenter)
         self.setStyleSheet("""
             Handle QFrame { background:#546e88; border-radius:2px; }
             Handle:hover QFrame, Handle:focus QFrame { background:#69e3cb; }
         """)
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.drag = (event.globalPosition().x(), self.owner.panel.width())
 
     def mouseMoveEvent(self, event):
@@ -301,7 +309,7 @@ class Handle(QWidget):
             self.owner.fit(round(width + start - event.globalPosition().x()))
 
     def mouseReleaseEvent(self, event):
-        if self.drag is not None and event.button() == Qt.LeftButton:
+        if self.drag is not None and event.button() == Qt.MouseButton.LeftButton:
             start, width = self.drag
             self.drag = None
             delta = round(start - event.globalPosition().x())
@@ -313,17 +321,17 @@ class Handle(QWidget):
                 self.owner.fit()
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.drag = None
             self.owner.resize_panel(DEFAULT_WIDTH)
 
     def keyPressEvent(self, event):
-        if event.key() in (Qt.Key_Left, Qt.Key_Right):
-            step = 16 if event.key() == Qt.Key_Left else -16
+        if event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right):
+            step = 16 if event.key() == Qt.Key.Key_Left else -16
             self.owner.resize_panel(self.owner.panel.width() + step)
-        elif event.key() == Qt.Key_Home:
+        elif event.key() == Qt.Key.Key_Home:
             self.owner.resize_panel(DEFAULT_WIDTH)
-        elif event.key() == Qt.Key_Escape:
+        elif event.key() == Qt.Key.Key_Escape:
             self.drag = None
             self.owner.fit()
         else:
@@ -449,7 +457,7 @@ class GettingStarted(QWidget):
     def __init__(self, service):
         super().__init__()
         self.service = service
-        self.memory = QSettings(str(service.folder / "windows.ini"), QSettings.IniFormat)
+        self.memory = QSettings(str(service.folder / "windows.ini"), QSettings.Format.IniFormat)
         self.memory.beginGroup("gettingStarted")
         self.first_show = service.new_profile
         self.enabled = self.memory.value("enabled", service.new_profile, type=bool)
@@ -480,8 +488,8 @@ class GettingStarted(QWidget):
         body.addLayout(row(self.progress, self.count))
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setStyleSheet(
             "QScrollArea, QScrollArea QWidget {background:transparent;} QFrame#line {background:#2b3c51;}"
         )
@@ -513,10 +521,10 @@ class GettingStarted(QWidget):
                 line.setToolTip(hint)
                 mark = Check()
                 name = label(text, wrap=True)
-                name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+                name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
                 if key in ("find", "default", "overlay", "picker"):
                     shortcut = button("", tip=hint)
-                    shortcut.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+                    shortcut.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
                     shortcut.setMinimumHeight(36)
                     shortcut.setAccessibleName(text)
                     shortcut.clicked.connect(
@@ -532,7 +540,7 @@ class GettingStarted(QWidget):
                     """)
                     arrow = label("↗")
                     for child in (name, arrow):
-                        child.setAttribute(Qt.WA_TransparentForMouseEvents)
+                        child.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
                     contents = row(name, arrow, gap=3)
                     contents.setStretch(0, 1)
                     contents.setContentsMargins(9, 7, 9, 7)
@@ -549,7 +557,7 @@ class GettingStarted(QWidget):
                     chips = row(28, gap=4)
                     for race in GROUPS[1:]:
                         chip = label(race)
-                        chip.setAlignment(Qt.AlignCenter)
+                        chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
                         self.groups[race] = chip
                         chips.addWidget(chip, 1)
                     layout.addLayout(chips)
@@ -564,7 +572,7 @@ class GettingStarted(QWidget):
         body.addWidget(scroll, 1)
         self.release = label("", "head", True)
         self.release.setParent(self)
-        self.release.setAlignment(Qt.AlignCenter)
+        self.release.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.release.hide()
         self.refresh()
 
@@ -705,7 +713,9 @@ class GettingStarted(QWidget):
         saved = bool(getattr(getattr(host, "browsing", None), "saved", None))
         available = saved or bool(self.service.plan_library.cards) or self.tank_drop is not None
         shortcut.setEnabled(available)
-        shortcut.setCursor(Qt.PointingHandCursor if available else Qt.ArrowCursor)
+        shortcut.setCursor(
+            Qt.CursorShape.PointingHandCursor if available else Qt.CursorShape.ArrowCursor
+        )
         hint = (
             FIRST_MATCH["default"][1]
             if available

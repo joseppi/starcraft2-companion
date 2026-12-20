@@ -21,11 +21,11 @@ ACCENT = "#71e5ce"
 def glyph(name):
     """Use vector geometry for the transport icons, including on high DPI monitors."""
     canvas = QPixmap(64, 64)
-    canvas.fill(Qt.transparent)
+    canvas.fill(Qt.GlobalColor.transparent)
     with QPainter(canvas) as p:
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.scale(2, 2)
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor("#f8fcff"))
         if name == "Play":
             p.drawPolygon(QPolygonF([QPointF(8, 4), QPointF(8, 28), QPointF(27, 16)]))
@@ -54,16 +54,16 @@ class CombatTrack(QSlider):
     """One overview bin per few pixels. Rebuild only on layout or match changes."""
 
     def __init__(self):
-        super().__init__(Qt.Horizontal)
+        super().__init__(Qt.Orientation.Horizontal)
         self.match = None
         self.bars = None
         self.upgrades = ()
         self.dragging = False
         self.setMouseTracking(True)
-        self.setCursor(Qt.PointingHandCursor)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSingleStep(round(FPS))
         self.setPageStep(round(10 * FPS))
-        self.setFocusPolicy(Qt.TabFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setAccessibleName(
             "Replay time, unit losses and upgrades. Arrows seek one second, Page Up and Page Down seek ten."
         )
@@ -110,7 +110,7 @@ class CombatTrack(QSlider):
         self.setValue(ticks[0].frame if ticks else self.frame_at(point.x()))
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.dragging = True
             self.sliderPressed.emit()
             self.seek_at(event.position())
@@ -162,7 +162,7 @@ class CombatTrack(QSlider):
             self.bars = tuple(self.histogram(w))
         x = w * self.value() / max(1, self.maximum())
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.translate(0, self.height() / 2)
             for rect, color in self.bars:
                 p.fillRect(rect, color)
@@ -187,7 +187,7 @@ class Transport(QWidget):
         self.speed = QComboBox()
         self.speed.setAccessibleName("Playback speed")
         self.speed.setToolTip("Playback speed")
-        self.speed.setFocusPolicy(Qt.TabFocus)
+        self.speed.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         for value in SPEEDS:
             self.speed.addItem(f"{value}×", value)
         self.speed.setCurrentIndex(SPEEDS.index(8))
@@ -243,10 +243,10 @@ class Transport(QWidget):
 
     def control(self, text, tip, boxed=False):
         b = QPushButton(text)
-        b.setFocusPolicy(Qt.TabFocus)
+        b.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         b.setAccessibleName(tip)
         b.setToolTip(tip)
-        b.setCursor(Qt.PointingHandCursor)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.setIconSize(QSize(25, 25))
         b.setFixedHeight(35)
         b.setMinimumWidth(34)

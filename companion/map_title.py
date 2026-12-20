@@ -141,8 +141,8 @@ foreach ($line in $result.Lines) { [Console]::WriteLine($line.Text) }
 
 def read_title(image):
     buffer = QBuffer()
-    buffer.open(QIODevice.WriteOnly)
-    if not image.scaledToWidth(800, Qt.SmoothTransformation).save(buffer, "PNG"):
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    if not image.scaledToWidth(800, Qt.TransformationMode.SmoothTransformation).save(buffer, "PNG"):
         return ""
     try:
         shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"

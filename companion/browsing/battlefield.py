@@ -159,7 +159,12 @@ def marker_pixels(mark, pixels_per_tile):
 def icon_tile(art, name, pixels):
     """Filter small icons once at the target pixel size, including fractional DPI."""
     art.prepare(name)
-    return art.pack.images[name].scaled(pixels, pixels, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    return art.pack.images[name].scaled(
+        pixels,
+        pixels,
+        Qt.AspectRatioMode.KeepAspectRatio,
+        Qt.TransformationMode.SmoothTransformation,
+    )
 
 
 def troop_centers(mobile, locate, scale):
@@ -283,7 +288,7 @@ class ReplayCamera(BattleCamera):
         self.update()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             for rect, number in self.report_hits:
                 if rect.contains(event.position().toPoint()) and any(
                     b.number == number for b in self.reports
@@ -373,14 +378,22 @@ class ReplayCamera(BattleCamera):
             p.setPen(QPen(QColor(color), 1))
             p.setBrush(QColor("#071220"))
             p.drawRoundedRect(badge, 6, 6)
-            line(p, badge, str(count), 16, "#ffffff", True, Qt.AlignCenter)
+            line(p, badge, str(count), 16, "#ffffff", True, Qt.AlignmentFlag.AlignCenter)
             self.labels.append((badge, tip))
         if self.tile is None:
             rect = QRect(6, 6, min(self.width() - 12, 208), 26)
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor("#101b2c"))
             p.drawRoundedRect(rect, 5, 5)
-            line(p, rect, "Schematic · Terrain unavailable", 12, "#dbe6f8", False, Qt.AlignCenter)
+            line(
+                p,
+                rect,
+                "Schematic · Terrain unavailable",
+                12,
+                "#dbe6f8",
+                False,
+                Qt.AlignmentFlag.AlignCenter,
+            )
 
     def paint_icon(self, p, mark, q, index, size, ratio):
         mobile = mark.role == "army"
@@ -394,7 +407,7 @@ class ReplayCamera(BattleCamera):
         border = 1 if size < 17 else 1.5 if size < 34 else 2
         pen = QPen(color, border / ratio)
         if not mark.ready:
-            pen.setStyle(Qt.DashLine)
+            pen.setStyle(Qt.PenStyle.DashLine)
         p.setPen(pen)
         p.setBrush(color.darker(500))
         if mobile:
@@ -419,8 +432,8 @@ class ReplayCamera(BattleCamera):
         if live and self.width() > 210:
             width += sum(20 + 8 * len(str(c.total())) for c in counts)
         color = QColor("#ffcf74" if live else "#71e5ce")
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(color, 2 if focused else 1.4, Qt.DashLine))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.setPen(QPen(color, 2 if focused else 1.4, Qt.PenStyle.DashLine))
         p.drawEllipse(center, 20 if focused else 11, 20 if focused else 11)
         # Prefer an empty callout beside the fight, trying the opposite side near edges.
         x, y = round(center.x()), round(center.y())
@@ -444,13 +457,13 @@ class ReplayCamera(BattleCamera):
                 continue
             break
         else:
-            p.setBrush(Qt.NoBrush)
+            p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(color, 2))
             p.drawEllipse(center, 7, 7)
             rect = QRect(x - 8, y - 8, 16, 16)
         if rect.width() == width:
             occupied.append(path)
-            p.setBrush(Qt.NoBrush)
+            p.setBrush(Qt.BrushStyle.NoBrush)
             for shade, weight in ((QColor("#141726"), 4), (color, 1.6)):
                 p.setPen(QPen(shade, weight))
                 p.drawPath(path)
@@ -464,9 +477,17 @@ class ReplayCamera(BattleCamera):
                 for i, losses in enumerate(counts):
                     n = losses.total()
                     box = QRect(left, rect.y(), 20 + 8 * len(str(n)), rect.height())
-                    line(p, box, f"−{n}" if n else "0", 14, self.colors[i], True, Qt.AlignCenter)
+                    line(
+                        p,
+                        box,
+                        f"−{n}" if n else "0",
+                        14,
+                        self.colors[i],
+                        True,
+                        Qt.AlignmentFlag.AlignCenter,
+                    )
                     left += box.width()
-            line(p, name, battle.label, 14, color, True, Qt.AlignCenter)
+            line(p, name, battle.label, 14, color, True, Qt.AlignmentFlag.AlignCenter)
         self.report_hits.append((rect, battle.number))
         occupied.append(QRectF(rect))
         status = "In progress" if live else "Battle report"

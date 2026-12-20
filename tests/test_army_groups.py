@@ -50,7 +50,7 @@ def test_zoom_reveals_squads_then_individuals_without_losing_or_moving_units():
     assert [len(s.members) for s in layout(units, 3)] == [2, 2]
     close = layout(units, 8)
     assert [s.members for s in close] == [[u] for u in units]
-    assert [s.center.x() for s in close] == [450 + (u.tag - 75) * 48 for u in units]
+    assert [s.center.x() for s in close] == [450 + (u.x - 75) * 48 for u in units]
     assert layout(units) == initial
     assert [u.x for u in units] == [70, 72, 78, 80]
 
@@ -124,8 +124,8 @@ def test_replay_camera_groups_only_army_and_updates_counts_on_death_and_rewind(a
     camera = ReplayCamera()
     camera.resize(900, 900)
     camera.bounds = (0, 0, 150, 150)
-    camera.tile = QImage(16, 16, QImage.Format_RGB32)
-    camera.tile.fill(Qt.black)
+    camera.tile = QImage(16, 16, QImage.Format.Format_RGB32)
+    camera.tile.fill(Qt.GlobalColor.black)
     camera.slots = {2: 0}
     camera.colors = ("#70bdff",)
     camera.sides = (SimpleNamespace(player="A", race="Terran", pid=2),)

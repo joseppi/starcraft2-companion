@@ -107,7 +107,7 @@ def draw_plan_panel(p, rect, race, selected, hover, inherited):
     panel(p, rect, race, selected, hover)
     if inherited:
         p.setBrush(QColor("#99142437"))
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 8, 8)
 
 
@@ -160,7 +160,7 @@ def draw_opening(
     tag = record.card.badge if record.card else page.info[record.key].tag
     if show_tag:
         badge(p, tag_box, tag, room, styles=STYLES if record.card else TAGS)
-    line(p, top, action, round(18 * room), color, True, Qt.AlignRight)
+    line(p, top, action, round(18 * room), color, True, Qt.AlignmentFlag.AlignRight)
     line(
         p,
         top.adjusted(left + round(74 * room) * show_tag, 0, -round(26 * room), 0),
@@ -168,7 +168,7 @@ def draw_opening(
         round(12 * room),
         ACCENT if first else INK,
         True,
-        Qt.AlignRight,
+        Qt.AlignmentFlag.AlignRight,
     )
     subtitle = f"vs {record.opponent}" if record.opponent else ""
     if not show_tag and not subtitle:
@@ -193,8 +193,8 @@ def draw_opening(
 
 
 class PlanCard(OpeningCard):
-    inherited = Qt.UserRole + 6
-    section = Qt.UserRole + 7
+    inherited = Qt.ItemDataRole.UserRole + 6
+    section = Qt.ItemDataRole.UserRole + 7
 
     def section_height(self):
         return round(32 * self.room() * self.text_percent() / 100)
@@ -210,7 +210,7 @@ class PlanCard(OpeningCard):
     def sizeHint(self, option, index):
         extra = self.section_height() if index.data(self.section) else 0
         view = self.parent()
-        key = index.data(Qt.UserRole)
+        key = index.data(Qt.ItemDataRole.UserRole)
         record = view.page.records.get(key)
         if record and record.card and record.card.engagement:
             position = ""
@@ -235,7 +235,7 @@ class PlanCard(OpeningCard):
             return
         view = self.parent()
         page = view.page
-        key = index.data(Qt.UserRole)
+        key = index.data(Qt.ItemDataRole.UserRole)
         record = page.records.get(key)
         if not record:
             super().paint(p, option, index)
@@ -245,16 +245,16 @@ class PlanCard(OpeningCard):
         scale = room * self.text_percent() / 100
         p.save()
         p.setClipRect(rect)
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         if index.data(self.section):
             height = self.section_height()
             header = QRect(rect.left() + 4, rect.top(), rect.width() - 9, height)
             line(p, header, "From Default", round(13 * scale), "#c4d5e8", True)
-            line(p, header, "Edit", round(13 * scale), "#96dafa", True, Qt.AlignRight)
+            line(p, header, "Edit", round(13 * scale), "#96dafa", True, Qt.AlignmentFlag.AlignRight)
             rect.adjust(0, height, 0, 0)
         queued = page.queued and page.queued.keys[0] == key and not view.group
         highlight = (
-            bool(option.state & QStyle.State_Selected)
+            bool(option.state & QStyle.StateFlag.State_Selected)
             or queued
             or key == page.focus_key
             and view.group == page.focus_group
@@ -264,7 +264,7 @@ class PlanCard(OpeningCard):
             rect,
             page.race,
             highlight,
-            bool(option.state & QStyle.State_MouseOver),
+            bool(option.state & QStyle.StateFlag.State_MouseOver),
             index.data(self.inherited),
         )
         position = ""

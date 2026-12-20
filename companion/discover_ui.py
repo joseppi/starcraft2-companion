@@ -37,7 +37,7 @@ class Cancelled(Exception):
 
 def short_label(style):
     field = label("", style)
-    field.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+    field.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
     return field
 
 
@@ -64,7 +64,7 @@ class Discover(QWidget):
         left.addLayout(heading)
         self.event_picker = combo(["All openings"])
         self.event_picker.setAccessibleName("Tournament")
-        self.event_picker.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.event_picker.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.event_picker.view().setMinimumWidth(310)
         self.fetch = button("Get replays", self.download)
         self.fetch.setToolTip(
@@ -138,7 +138,7 @@ class Discover(QWidget):
         inside.addWidget(self.preview, 1)
         right.addWidget(panel, 1)
         self.blank = label("", "head", True)
-        self.blank.setAlignment(Qt.AlignCenter)
+        self.blank.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.splitter = SidebarSplit(
             self.service.folder, "discover", self.sidebar, self.detail, self.blank, heading
         )
@@ -212,7 +212,7 @@ class Discover(QWidget):
         self.reset(find_tank=True)
 
     def highlight_result(self, source):
-        self.search.setFocus(Qt.ShortcutFocusReason)
+        self.search.setFocus(Qt.FocusReason.ShortcutFocusReason)
         if self.guided_id is not None:
             index = next(i for i, row in enumerate(self.rows) if row.id == self.guided_id)
             item = self.list.item(index)
@@ -476,7 +476,7 @@ class Discover(QWidget):
             if not self.existing():
                 self.add.setText("Review opening")
         if row_id == self.guided_id and is_tank_drop(b) and self.host.guide.enabled:
-            self.add.setFocus(Qt.ShortcutFocusReason)
+            self.add.setFocus(Qt.FocusReason.ShortcutFocusReason)
             GuideCue(self.add, self.list).start()
 
     def existing(self):

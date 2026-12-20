@@ -16,11 +16,11 @@ from companion.window import Window
 
 
 def terran_screen(*, selected=True, panel=True):
-    source = QImage(2560, 1440, QImage.Format_RGB32)
-    source.fill(Qt.black)
+    source = QImage(2560, 1440, QImage.Format.Format_RGB32)
+    source.fill(Qt.GlobalColor.black)
     source.setText("Description", "Private profile name")
     with QPainter(source) as p:
-        p.fillRect(500, 403, 180, 6, Qt.white)
+        p.fillRect(500, 403, 180, 6, Qt.GlobalColor.white)
         for row, y in enumerate((262, 358, 454, 814, 910, 1006)):
             for col in range(5 if row % 3 == 2 else 6):
                 x = 866 + col * 96
@@ -33,16 +33,23 @@ def terran_screen(*, selected=True, panel=True):
                 else:
                     p.fillRect(x - 40, y - 41, 80, 5, QColor(131, 165, 254))
         if panel:
-            for i, color in enumerate((Qt.red, Qt.green, Qt.yellow, Qt.magenta)):
+            for i, color in enumerate(
+                (
+                    Qt.GlobalColor.red,
+                    Qt.GlobalColor.green,
+                    Qt.GlobalColor.yellow,
+                    Qt.GlobalColor.magenta,
+                )
+            ):
                 x, y = 1461 + 72 * (i % 2), 250 + 72 * (i // 2)
                 p.fillRect(x - 28, y - 28, 56, 56, color)
-                p.fillRect(x - 28, y - 31, 56, 5, Qt.blue)
+                p.fillRect(x - 28, y - 31, 56, 5, Qt.GlobalColor.blue)
     return source
 
 
 @pytest.mark.parametrize("height", [720, 1080, 1440, 2160])
 def test_terran_tiles_and_engineering_bay(height):
-    source = terran_screen().scaledToHeight(height, Qt.SmoothTransformation)
+    source = terran_screen().scaledToHeight(height, Qt.TransformationMode.SmoothTransformation)
     icons = extract_icons(source)
     assert set(icons) == set(UNITS) | set(STRUCTURES) | {"MULE"} | set(UPGRADES)
     for name, color in (
@@ -52,10 +59,10 @@ def test_terran_tiles_and_engineering_bay(height):
         ("Banshee", QColor(60, 90, 64)),
         ("Engineering Bay", QColor(120, 0, 64)),
         ("Reactor", QColor(150, 120, 64)),
-        ("Infantry Weapons Level 1", QColor(Qt.red)),
-        ("Infantry Armor Level 1", QColor(Qt.green)),
-        ("Hi-Sec Auto Tracking", QColor(Qt.yellow)),
-        ("Neosteel Armor", QColor(Qt.magenta)),
+        ("Infantry Weapons Level 1", QColor(Qt.GlobalColor.red)),
+        ("Infantry Armor Level 1", QColor(Qt.GlobalColor.green)),
+        ("Hi-Sec Auto Tracking", QColor(Qt.GlobalColor.yellow)),
+        ("Neosteel Armor", QColor(Qt.GlobalColor.magenta)),
     ):
         icon = icons[name]
         assert icon.pixelColor(icon.rect().center()) == color
@@ -67,16 +74,16 @@ def test_never_assign_unrelated_commands_or_obscured_grids():
         assert set(extract_icons(source)) == set(UNITS) | set(STRUCTURES) | {"MULE"}
     source = terran_screen()
     with QPainter(source) as p:
-        p.fillRect(1580, 218, 54, 6, Qt.blue)  # unexpected third command
+        p.fillRect(1580, 218, 54, 6, Qt.GlobalColor.blue)  # unexpected third command
     assert len(extract_icons(source)) == 34
     with QPainter(source) as p:
-        p.fillRect(500, 315, 180, 6, Qt.white)  # another race highlighted
-        p.fillRect(500, 403, 180, 6, Qt.black)
+        p.fillRect(500, 315, 180, 6, Qt.GlobalColor.white)  # another race highlighted
+        p.fillRect(500, 403, 180, 6, Qt.GlobalColor.black)
     with pytest.raises(ValueError, match="Terran"):
         extract_icons(source)
     source = terran_screen()
     with QPainter(source) as p:
-        p.fillRect(800, 200, 400, 200, Qt.black)
+        p.fillRect(800, 200, 400, 200, Qt.GlobalColor.black)
     with pytest.raises(ValueError, match="Terran"):
         extract_icons(source)
 
@@ -109,7 +116,9 @@ def test_preview_cancel_apply_and_reopen(app, service, tmp_path):
         dialog.apply()
         saved = Pack(service.settings.icons)
         assert saved.images["Hellbat"].cacheKey() == saved.images["Hellion"].cacheKey()
-        assert saved.images["Infantry Weapons Level 1"].pixelColor(12, 12) == QColor(Qt.red)
+        assert saved.images["Infantry Weapons Level 1"].pixelColor(12, 12) == QColor(
+            Qt.GlobalColor.red
+        )
         for name in ("Infantry Weapons Level 2", "Stimpack"):
             assert saved.images[name] == artwork.default_icon(name)
         assert path.is_file()

@@ -163,7 +163,7 @@ class Practice(QWidget):
         self.coaching = CoachingOptions()
         self.message = OpeningTitle("hint")
         self.problem = label("", "warn", True)
-        self.problem.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.problem.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.check_button = button("Check again", self.refresh)
         self.original_button = button("Use original map", self.use_original)
         self.shorten_button = button("", self.accept_shorter)
@@ -191,7 +191,7 @@ class Practice(QWidget):
         self.use_ai = button("Use Built-in AI", self.practice_against_ai)
         self.use_ai.setToolTip("Keep your opening and use a ladder map in Custom Match.")
         self.issue_title = label("", "head", True)
-        self.issue_title.setAlignment(Qt.AlignCenter)
+        self.issue_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.issue_title.setStyleSheet("color:#ffcb84;")
         self.notice = QWidget()
         actions = box(self.notice, gap=6, h=True)
@@ -221,10 +221,10 @@ class Practice(QWidget):
         self.restart_button.hide()
         content = QWidget()
         content.setMaximumSize(3000, 1960)
-        content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         root = box(self, gap=0)
         root.addWidget(content)
-        root.setAlignment(Qt.AlignCenter)
+        root.setAlignment(Qt.AlignmentFlag.AlignCenter)
         inside = box(content, gap=10)
         inside.addLayout(
             row(
@@ -279,7 +279,7 @@ class Practice(QWidget):
         self.live, results = card(14, 8)
         panels.addWidget(self.live, 20)
         self.timeline = Timeline(fit=True)
-        self.timeline.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.timeline.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.timeline.ruler = True
         self.timeline.setMaximumHeight(160)
         self.timeline.hide()
@@ -306,17 +306,17 @@ class Practice(QWidget):
         self.table.setHorizontalHeaderLabels(["Action", "Supply", "Target", "Start", "Delta"])
         self.table.setAccessibleName("Opening start times compared with your selected opening")
         self.table.setShowGrid(False)
-        self.table.setSelectionMode(QAbstractItemView.NoSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(36)
         self.table.setMinimumSize(120, 105)
         header = self.table.horizontalHeader()
         header.setSectionsClickable(False)
-        header.setSectionResizeMode(QHeaderView.Fixed)
-        header.setSectionResizeMode(0, QHeaderView.Stretch)
-        header.setDefaultAlignment(Qt.AlignCenter)
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
+        header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        header.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
         for column, width in enumerate((68, 93, 93, 85), 1):
             self.table.setColumnWidth(column, round(width * host.text_percent / 100))
         results.addWidget(self.table, 2)
@@ -418,7 +418,7 @@ class Practice(QWidget):
             self.differences[key] = delta
             supply = label(str(cue.supply) if cue.supply is not None else "—", "hint")
             for column, widget in enumerate((supply, label(clock_text(target)), value, delta), 1):
-                widget.setAlignment(Qt.AlignCenter)
+                widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 self.table.setCellWidget(i, column, widget)
 
     def _setup_views(self, live):
@@ -472,7 +472,7 @@ class Practice(QWidget):
     def icon(self, name, size):
         image = label()
         image.setFixedSize(size, size)
-        image.setAlignment(Qt.AlignCenter)
+        image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.icons.append((name, image))
         return image
 
@@ -512,7 +512,9 @@ class Practice(QWidget):
             if source:
                 image.setPixmap(
                     QPixmap.fromImage(source).scaled(
-                        image.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation
+                        image.size(),
+                        Qt.AspectRatioMode.KeepAspectRatio,
+                        Qt.TransformationMode.SmoothTransformation,
                     )
                 )
         if (
@@ -1101,7 +1103,9 @@ class Practice(QWidget):
         if target.indexOf(self.notice) < 0:
             target.addWidget(self.notice)
         actions = self.notice.layout()
-        actions.setDirection(QBoxLayout.TopToBottom if inline else QBoxLayout.LeftToRight)
+        actions.setDirection(
+            QBoxLayout.Direction.TopToBottom if inline else QBoxLayout.Direction.LeftToRight
+        )
         # Center with spacers so the wrapped text receives its full height for this width.
         actions.setStretch(0, int(inline))
         actions.setStretch(actions.count() - 1, int(inline))
@@ -1109,7 +1113,11 @@ class Practice(QWidget):
         actions.setSpacing(12 if inline else 6)
         self.issue_title.setText(title)
         self.issue_title.setVisible(inline)
-        self.problem.setAlignment(Qt.AlignCenter if inline else Qt.AlignLeft | Qt.AlignVCenter)
+        self.problem.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+            if inline
+            else Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
         self.use_ai.setVisible(bool(unsupported and self.state.match.human))
         if title:
             self.start_button.setAccessibleDescription(f"{title}. {text}")
@@ -1847,10 +1855,10 @@ class Practice(QWidget):
                 "Stop the bot match and exit Companion?"
                 if watching
                 else "Close this practice match and exit Companion?",
-                QMessageBox.Yes | QMessageBox.Cancel,
-                QMessageBox.Cancel,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel,
             )
-            == QMessageBox.Yes
+            == QMessageBox.StandardButton.Yes
         ):
             self.close_after = True
             self.stop()

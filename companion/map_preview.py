@@ -82,8 +82,10 @@ def terrain(info, minimap, objects, *, archive=None):
             detail = detailed_tile(archive, info, tile)
         except Exception:  # noqa: BLE001 - optional MPQ layers may use unsupported compression.
             detail = None
-    tile = detail or tile.scaled(EDGE, EDGE, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-    image = tile.convertToFormat(QImage.Format_RGB32)
+    tile = detail or tile.scaled(
+        EDGE, EDGE, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+    )
+    image = tile.convertToFormat(QImage.Format.Format_RGB32)
     starts, towers, resources = [], [], []
     for obj in ElementTree.fromstring(objects):
         kind = obj.get("UnitType", "")
@@ -119,14 +121,14 @@ def terrain(info, minimap, objects, *, archive=None):
         info.camera_bottom,
     )
     with QPainter(image) as p:
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         # Lift the very dark in-game minimap while retaining terrain contrast.
-        p.setCompositionMode(QPainter.CompositionMode_Screen)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Screen)
         p.setOpacity(0.55)
         p.drawImage(0, 0, tile)
         if archive is None:
             p.setOpacity(1)
-            p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
             landmarks.paint(p, QRectF(image.rect()))
     if archive is not None:
         return ReplayPreview(image, *measurements, landmarks=landmarks)
@@ -173,8 +175,8 @@ class Landmarks:
             p.drawEllipse(center, 16, 16)
             p.setPen(QPen(QColor("#62ffdf"), 4))
             p.drawEllipse(center, 16, 16)
-            p.setBrush(Qt.white)
-            p.setPen(Qt.NoPen)
+            p.setBrush(Qt.GlobalColor.white)
+            p.setPen(Qt.PenStyle.NoPen)
             p.drawEllipse(center, 5, 5)
         p.restore()
 
@@ -274,7 +276,7 @@ def preview(folder, key):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         target = QSaveFile(str(path))
-        if target.open(QIODevice.WriteOnly) and result.image.save(target, "PNG"):
+        if target.open(QIODevice.OpenModeFlag.WriteOnly) and result.image.save(target, "PNG"):
             target.commit()
     except OSError:
         pass
@@ -287,7 +289,7 @@ def _save_preview_meta(path, result):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         target = QSaveFile(str(path))
-        if target.open(QIODevice.WriteOnly) and result.image.save(target, "PNG"):
+        if target.open(QIODevice.OpenModeFlag.WriteOnly) and result.image.save(target, "PNG"):
             target.commit()
     except OSError:
         pass

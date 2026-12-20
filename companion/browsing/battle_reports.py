@@ -30,12 +30,12 @@ class ReportList(QListWidget):
         self.camera = camera
         self.live_height = 0
         self.setItemDelegate(ReportCard(self))
-        self.setSelectionMode(QAbstractItemView.NoSelection)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        self.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setMouseTracking(True)
-        self.viewport().setCursor(Qt.PointingHandCursor)
+        self.viewport().setCursor(Qt.CursorShape.PointingHandCursor)
         self.setAccessibleName("Battle reports. Enter focuses a fight. R replays it.")
         self.setStyleSheet("QListWidget {background:transparent; border:0; outline:0;}")
         self.pressed_card = None
@@ -51,7 +51,7 @@ class ReportList(QListWidget):
         self.live_height = sum(expanded_height(card) for card in cards if card.live)
         for i, card in enumerate(cards):
             item = self.item(i)
-            if item and item.data(Qt.UserRole) == card:
+            if item and item.data(Qt.ItemDataRole.UserRole) == card:
                 continue
             if item is None:
                 item = QListWidgetItem()
@@ -59,7 +59,7 @@ class ReportList(QListWidget):
             hint = "Click the title to focus or fit the map."
             if not card.live:
                 hint += " Press R to replay."
-            item.setData(Qt.UserRole, card)
+            item.setData(Qt.ItemDataRole.UserRole, card)
             item.setText(description)
             item.setToolTip(description + "\n" + hint)
             if item.listWidget() is None:
@@ -72,7 +72,7 @@ class ReportList(QListWidget):
         item = self.itemAt(pos)
         if item is None:
             return None
-        card = item.data(Qt.UserRole)
+        card = item.data(Qt.ItemDataRole.UserRole)
         replay = not card.live and replay_rect(self.visualItemRect(item)).contains(pos)
         return card.battle.number, replay
 
@@ -96,20 +96,20 @@ class ReportList(QListWidget):
         pos = event.position().toPoint()
         hit = self.hit(pos)
         super().mouseReleaseEvent(event)
-        if event.button() == Qt.LeftButton and hit and hit == self.pressed_card:
+        if event.button() == Qt.MouseButton.LeftButton and hit and hit == self.pressed_card:
             if hit[1]:
-                self.replay_requested.emit(self.itemAt(pos).data(Qt.UserRole).battle)
+                self.replay_requested.emit(self.itemAt(pos).data(Qt.ItemDataRole.UserRole).battle)
             else:
                 self.focus_requested.emit(hit[0])
         self.pressed_card = None
 
     def keyPressEvent(self, event):
         if item := self.currentItem():
-            card = item.data(Qt.UserRole)
-            if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            card = item.data(Qt.ItemDataRole.UserRole)
+            if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
                 self.focus_requested.emit(card.battle.number)
                 return
-            if event.key() == Qt.Key_R and not card.live:
+            if event.key() == Qt.Key.Key_R and not card.live:
                 self.replay_requested.emit(card.battle)
                 return
         super().keyPressEvent(event)

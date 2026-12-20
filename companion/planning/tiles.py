@@ -43,10 +43,14 @@ class Tiles(QAbstractScrollArea):
         self.origin = -1
         self.empty = ""
         self.setMouseTracking(True)
-        self.setFrameShape(QFrame.NoFrame)
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if priority else Qt.ScrollBarAlwaysOff)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+            if priority
+            else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         self.setStyleSheet(
             "QAbstractScrollArea {background:transparent; border:0;} QAbstractScrollArea > QWidget > QWidget {background:transparent;}"
         )
@@ -156,7 +160,7 @@ class Tiles(QAbstractScrollArea):
             event.accept()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
+        if event.button() == Qt.MouseButton.LeftButton:
             self.origin = self.index_at(event.position().toPoint())
 
     def mouseMoveEvent(self, event):
@@ -165,7 +169,9 @@ class Tiles(QAbstractScrollArea):
         if self.hovered != i:
             self.hovered = i
             self.viewport().setToolTip(self.items[i].tip if i >= 0 else "")
-            self.viewport().setCursor(Qt.PointingHandCursor if i >= 0 else Qt.ArrowCursor)
+            self.viewport().setCursor(
+                Qt.CursorShape.PointingHandCursor if i >= 0 else Qt.CursorShape.ArrowCursor
+            )
             self.viewport().update()
 
     def leaveEvent(self, event):
@@ -176,7 +182,7 @@ class Tiles(QAbstractScrollArea):
     def mouseReleaseEvent(self, event):
         origin, self.origin = self.origin, -1
         if (
-            event.button() == Qt.LeftButton
+            event.button() == Qt.MouseButton.LeftButton
             and origin >= 0
             and origin == self.index_at(event.position().toPoint())
         ):
@@ -188,18 +194,18 @@ class Tiles(QAbstractScrollArea):
             return super().keyPressEvent(event)
         i = max(0, self.selected)
         moves = {
-            Qt.Key_Left: -1,
-            Qt.Key_Right: 1,
-            Qt.Key_Up: -self.columns,
-            Qt.Key_Down: self.columns,
-            Qt.Key_Home: -i,
-            Qt.Key_End: len(self.items) - 1 - i,
+            Qt.Key.Key_Left: -1,
+            Qt.Key.Key_Right: 1,
+            Qt.Key.Key_Up: -self.columns,
+            Qt.Key.Key_Down: self.columns,
+            Qt.Key.Key_Home: -i,
+            Qt.Key.Key_End: len(self.items) - 1 - i,
         }
         if key in moves:
             dest = max(0, min(len(self.items) - 1, i + moves[key]))
             self.picked.emit(dest)
             self.reveal(dest)
-        elif key in (Qt.Key_Space, Qt.Key_Return):
+        elif key in (Qt.Key.Key_Space, Qt.Key.Key_Return):
             self.picked.emit(i)
         else:
             super().keyPressEvent(event)
@@ -207,10 +213,16 @@ class Tiles(QAbstractScrollArea):
     def paintEvent(self, event):
         p = QPainter(self.viewport())
         try:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            p.setRenderHints(
+                QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+            )
             if not self.items:
                 p.setPen(QColor("#92a9c2"))
-                p.drawText(self.viewport().rect(), Qt.AlignVCenter | Qt.AlignLeft, self.empty)
+                p.drawText(
+                    self.viewport().rect(),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    self.empty,
+                )
                 return
             for i, tile in enumerate(self.items):
                 rect = self.rect_for(i)
@@ -236,7 +248,7 @@ class Tiles(QAbstractScrollArea):
         details = self.priority and rect.height() >= 104 and rect.width() >= 85
         footer = 40 if details else 20 if tile.time else 5
         side = min(rect.width() - 6, rect.height() - footer, 148)
-        size = icon.size().scaled(side, side, Qt.KeepAspectRatio)
+        size = icon.size().scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio)
         dst = QRect(QPoint(), size)
         dst.moveCenter(rect.center() - QPoint(0, footer // 2 - 2))
         p.drawImage(dst, icon)
@@ -252,13 +264,19 @@ class Tiles(QAbstractScrollArea):
                 if p.fontMetrics().horizontalAdvance(text + " supply") <= rect.width() - 6:
                     text += " supply"
             p.drawText(
-                QRect(rect.left(), rect.bottom() - 19, rect.width(), 18), Qt.AlignCenter, text
+                QRect(rect.left(), rect.bottom() - 19, rect.width(), 18),
+                Qt.AlignmentFlag.AlignCenter,
+                text,
             )
         if details:
             p.setPen(QColor("#edf5ff"))
-            name = p.fontMetrics().elidedText(tile.kind, Qt.ElideRight, rect.width() - 6)
+            name = p.fontMetrics().elidedText(
+                tile.kind, Qt.TextElideMode.ElideRight, rect.width() - 6
+            )
             p.drawText(
-                QRect(rect.left(), rect.bottom() - 38, rect.width(), 18), Qt.AlignCenter, name
+                QRect(rect.left(), rect.bottom() - 38, rect.width(), 18),
+                Qt.AlignmentFlag.AlignCenter,
+                name,
             )
         if tile.number:
             self.badge(
@@ -269,8 +287,8 @@ class Tiles(QAbstractScrollArea):
     @staticmethod
     def badge(p, x, y, text, color):
         p.setBrush(QColor("#0c1725"))
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         r = QRect(x, y, 17, 16)
         p.drawRoundedRect(r, 5, 5)
         p.setPen(QColor(color))
-        p.drawText(r, Qt.AlignCenter, text)
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)

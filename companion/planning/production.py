@@ -122,7 +122,9 @@ class Production(CountCards):
             return
         p = QPainter(self)
         try:
-            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            p.setRenderHints(
+                QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+            )
             font = p.font()
             for name, card in self.cards():
                 amount = self.alive.get(name, 0)
@@ -159,7 +161,8 @@ class Production(CountCards):
                         self.tinted[name] = loss_tint(icon)
                     icon = self.tinted[name]
                 dst = QRect(
-                    icon.rect().topLeft(), icon.size().scaled(side, side, Qt.KeepAspectRatio)
+                    icon.rect().topLeft(),
+                    icon.size().scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio),
                 )
                 dst.moveCenter(space.center())
                 if dst.right() >= limit:
@@ -167,12 +170,12 @@ class Production(CountCards):
                 p.setOpacity(1 if amount or lost else 0.35)
                 p.drawImage(dst, icon)
                 p.setOpacity(1)
-                p.setPen(Qt.NoPen)
+                p.setPen(Qt.PenStyle.NoPen)
                 badge_color = "#9fccff" if self.track.sheet else "#70ead1"
                 p.setBrush(QColor("#ff9095" if lost else badge_color if amount else "#62758b"))
                 p.drawRoundedRect(badge, 9, 9)
                 p.setPen(QColor("#071920"))
-                p.drawText(badge, Qt.AlignCenter, value)
+                p.drawText(badge, Qt.AlignmentFlag.AlignCenter, value)
                 if compact:
                     continue
                 font.setPixelSize(17 if large else 12)
@@ -180,8 +183,8 @@ class Production(CountCards):
                 p.setPen(QColor("#dae6f3"))
                 p.drawText(
                     card.adjusted(0, 0, 0, -28 if large else -4),
-                    Qt.AlignBottom | Qt.AlignHCenter,
-                    p.fontMetrics().elidedText(name, Qt.ElideRight, card.width() - 6),
+                    Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter,
+                    p.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, card.width() - 6),
                 )
                 if large:
                     subtitle = "Alive"
@@ -196,7 +199,9 @@ class Production(CountCards):
                     p.setFont(font)
                     p.setPen(QColor("#93acc6"))
                     p.drawText(
-                        card.adjusted(0, 0, 0, -7), Qt.AlignBottom | Qt.AlignHCenter, subtitle
+                        card.adjusted(0, 0, 0, -7),
+                        Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter,
+                        subtitle,
                     )
         finally:
             p.end()

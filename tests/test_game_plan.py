@@ -67,7 +67,7 @@ def saved_pair(service, number=1, *, save=True):
 
 
 def keys(view):
-    return [view.item(i).data(Qt.UserRole) for i in range(view.count())]
+    return [view.item(i).data(Qt.ItemDataRole.UserRole) for i in range(view.count())]
 
 
 def test_pool_only_and_no_performance_or_cache_bias(monkeypatch):
@@ -423,24 +423,30 @@ def test_strategy_drag_drop_and_inherited_delete_rules(app, plan):
                 def source(self):
                     return page.backlog
 
-            event = Drop(QPoint(9, 9), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+            event = Drop(
+                QPoint(9, 9),
+                Qt.DropAction.CopyAction,
+                mime,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
             if cls is QDragEnterEvent:
                 cell.dragEnterEvent(event)
             else:
                 cell.dropEvent(event)
             assert event.isAccepted()
         assert cell.primary == 2 and cell.backup == 5
-        QTest.mouseClick(cell, Qt.LeftButton, pos=QPoint(26, 3 * cell.height() // 4))
+        QTest.mouseClick(cell, Qt.MouseButton.LeftButton, pos=QPoint(26, 3 * cell.height() // 4))
         assert board.selected == (MAP, "TvZ", 5)
         page.next_button.click()
         assert plan.next_game.keys == (5, 2)
         assert page.banner.isVisible()
         page.cancel_next_game()
         assert not plan.next_game and not page.banner.isVisible()
-        QTest.keyClick(cell, Qt.Key_Delete)
+        QTest.keyClick(cell, Qt.Key.Key_Delete)
         assert cell.primary is None and cell.backup == 5
         assert board.slots[DEFAULT, 1].primary == 5
-        QTest.keyClick(cell, Qt.Key_Return)
+        QTest.keyClick(cell, Qt.Key.Key_Return)
         assert board.selected == (MAP, "TvZ", 5)
         page.next_button.click()
         assert plan.next_game.keys == (5,)
@@ -484,7 +490,7 @@ def test_strategy_draws_reviewed_forces_and_picks_the_clicked_card(app, service,
 
         def check_cards(slot, *keys):
             painted.clear()
-            slot.render(QImage(slot.size(), QImage.Format_RGB32))
+            slot.render(QImage(slot.size(), QImage.Format.Format_RGB32))
             expected = [entry for key in keys for entry in page.records[key].counts]
             assert [(name, count) for name, count, _ in painted] == expected
             bounds = [box for _, _, box in painted]
@@ -498,7 +504,7 @@ def test_strategy_draws_reviewed_forces_and_picks_the_clicked_card(app, service,
         check_cards(board.slots[LADDER_MAPS[0], 1], backup)
         boxes = check_cards(cell, 1, backup)
         for key, box in ((backup, boxes[-1]), (1, boxes[1])):
-            QTest.mouseClick(cell, Qt.LeftButton, pos=box.center())
+            QTest.mouseClick(cell, Qt.MouseButton.LeftButton, pos=box.center())
             assert board.selected == (MAP, "TvZ", key)
         w.resize(900, 680)
         w.set_text_size(120)
@@ -519,13 +525,13 @@ def test_terrain_fills_the_row_behind_outlined_title_and_traits(app, plan, monke
         for _ in range(4):
             app.processEvents()
         cell = board.maps[LADDER_MAPS[0]]
-        image = QImage(400, 800, QImage.Format_RGB32)
-        image.fill(Qt.red)
+        image = QImage(400, 800, QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.red)
         terrain = QColor("#54d491")
         with QPainter(image) as painter:
             painter.fillRect(0, 200, 400, 400, terrain)
         cell.image = image
-        pixels = QImage(cell.size(), QImage.Format_RGB32)
+        pixels = QImage(cell.size(), QImage.Format.Format_RGB32)
         cell.render(pixels)
         banner = cell.banner_rect()
         assert banner.width() == board.table.columnWidth(0) == pixels.width()
@@ -560,8 +566,8 @@ def test_terrain_fills_the_row_behind_outlined_title_and_traits(app, plan, monke
 def test_strategy_banner_opens_the_uncropped_map_without_changing_selection(
     app, service, monkeypatch
 ):
-    preview = Preview(QImage(160, 80, QImage.Format_RGB32), 160, 80, 2, 0, "120")
-    preview.image.fill(Qt.black)
+    preview = Preview(QImage(160, 80, QImage.Format.Format_RGB32), 160, 80, 2, 0, "120")
+    preview.image.fill(Qt.GlobalColor.black)
     monkeypatch.setattr("companion.strategy_ui.thumbnail", lambda *_: None)
     with opened(app, service) as window:
         window.guide.enable(False)
@@ -574,13 +580,13 @@ def test_strategy_banner_opens_the_uncropped_map_without_changing_selection(
         cell = list(strategy.maps.values())[-1]
         app.processEvents()
         thumbnail = cell.banner_rect().center()
-        QTest.mouseClick(cell, Qt.LeftButton, pos=thumbnail)
+        QTest.mouseClick(cell, Qt.MouseButton.LeftButton, pos=thumbnail)
         cell.loaded(preview)
-        QTest.mouseClick(cell, Qt.LeftButton, pos=cell.rect().bottomRight())
-        QTest.mouseClick(cell, Qt.RightButton, pos=thumbnail)
+        QTest.mouseClick(cell, Qt.MouseButton.LeftButton, pos=cell.rect().bottomRight())
+        QTest.mouseClick(cell, Qt.MouseButton.RightButton, pos=thumbnail)
         assert not window.findChild(MapBoard)
         before = scroll.value()
-        QTest.mouseClick(cell, Qt.LeftButton, pos=thumbnail)
+        QTest.mouseClick(cell, Qt.MouseButton.LeftButton, pos=thumbnail)
         board = window.findChild(MapBoard)
         assert board.camera.tile == preview.image and board.isVisible()
         board.done.click()
@@ -588,8 +594,8 @@ def test_strategy_banner_opens_the_uncropped_map_without_changing_selection(
 
 
 def test_strategy_retries_missing_terrain_without_reloading_other_maps(app, plan, monkeypatch):
-    preview = Preview(QImage(100, 100, QImage.Format_RGB32), 100, 100, 2, 0, "100")
-    preview.image.fill(Qt.black)
+    preview = Preview(QImage(100, 100, QImage.Format.Format_RGB32), 100, 100, 2, 0, "100")
+    preview.image.fill(Qt.GlobalColor.black)
     calls = []
 
     from companion.browsing.jobs import Jobs
@@ -636,7 +642,7 @@ def test_responsive_map_board_preserves_matchup_pinned_defaults_and_sizes(app, p
         assert not board.compact
         handle = board.split.handle(1)
         initial = board.split.sizes()[0]
-        QTest.keyClick(handle, Qt.Key_Right)
+        QTest.keyClick(handle, Qt.Key.Key_Right)
         assert board.split.sizes()[0] > initial
         stored = board.split.sizes()[0]
         for width, height, percent in [
@@ -677,7 +683,7 @@ def test_responsive_map_board_preserves_matchup_pinned_defaults_and_sizes(app, p
         for _ in range(4):
             app.processEvents()
         assert abs(board.split.sizes()[0] - stored) <= 1
-        QTest.keyClick(handle, Qt.Key_Home)
+        QTest.keyClick(handle, Qt.Key.Key_Home)
         assert abs(board.split.sizes()[0] - initial) <= 1
 
 
@@ -803,7 +809,7 @@ def test_game_plan_hover_shows_opening_timeline_popup(app, plan, monkeypatch):
         app.processEvents()
 
         item = page.backlog.item(0)
-        item_key = item.data(Qt.UserRole)
+        item_key = item.data(Qt.ItemDataRole.UserRole)
         item_rect = page.backlog.visualItemRect(item)
         global_pos = page.backlog.viewport().mapToGlobal(item_rect.center())
         monkeypatch.setattr("companion.maps_ui.QCursor.pos", lambda: global_pos)
@@ -817,7 +823,7 @@ def test_game_plan_hover_shows_opening_timeline_popup(app, plan, monkeypatch):
         assert hover.stack.currentIndex() == 0
         assert not hover.track.interactive
         assert hover.track.maximum() > 0 and len(hover.track.groups) > 0
-        hover.track.render(QImage(hover.track.size(), QImage.Format_RGB32))
+        hover.track.render(QImage(hover.track.size(), QImage.Format.Format_RGB32))
 
         page.backlog.cancel_summary()
         assert not hover.isVisible()

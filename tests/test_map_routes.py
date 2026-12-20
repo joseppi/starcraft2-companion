@@ -149,7 +149,7 @@ def test_estimates_follow_the_opening_and_use_race_specific_examples(race, army,
 
 
 def test_preview_coordinates_follow_fitted_map_and_preserve_spawn_markers(app):
-    image = QImage(240, 160, QImage.Format_ARGB32)
+    image = QImage(240, 160, QImage.Format.Format_ARGB32)
     image.fill(0)
     start, end = (15, 25), (45, 25)
     line = maps.Leg(30, (start, end))
@@ -164,7 +164,7 @@ def test_preview_coordinates_follow_fitted_map_and_preserve_spawn_markers(app):
 
 def test_custom_map_switches_routes_without_affecting_the_match(app):
     panel = LaunchPanel()
-    image = QImage(128, 128, QImage.Format_RGB32)
+    image = QImage(128, 128, QImage.Format.Format_RGB32)
     image.fill(0)
     info = Preview(image, 148, 148, 2, 2, "151")
     side = Opening(

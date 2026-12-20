@@ -11,29 +11,33 @@ from .vods import DEFAULTS, parse_video
 
 def video_icon(platform):
     pixmap = QPixmap(48, 48)
-    pixmap.fill(Qt.transparent)
+    pixmap.fill(Qt.GlobalColor.transparent)
     with QPainter(pixmap) as painter:
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
         if platform == "YouTube":
             painter.setBrush(QColor("#ff163c"))
             painter.drawRoundedRect(1, 8, 46, 32, 8, 8)
-            painter.setBrush(Qt.white)
+            painter.setBrush(Qt.GlobalColor.white)
             painter.drawPolygon(QPolygonF([QPointF(19, 16), QPointF(33, 24), QPointF(19, 32)]))
         elif platform == "SC2Links":
             # Two interlocking links remain legible on dark cards at 16 logical pixels.
             painter.translate(24, 24)
             painter.rotate(-45)
-            painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(QColor("#63c8ff"), 5, Qt.SolidLine, Qt.RoundCap))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(
+                QPen(QColor("#63c8ff"), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            )
             for x in (-22, 3):
                 painter.drawRoundedRect(QRectF(x, -10, 19, 20), 8, 8)
-            painter.setPen(QPen(QColor("#eaf6ff"), 4, Qt.SolidLine, Qt.RoundCap))
+            painter.setPen(
+                QPen(QColor("#eaf6ff"), 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+            )
             painter.drawLine(-10, 0, 10, 0)
         elif platform == "Bilibili":
             pink = QColor("#ff89b4")
-            painter.setPen(QPen(pink, 4, Qt.SolidLine, Qt.RoundCap))
-            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(pink, 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawRoundedRect(QRectF(4, 12, 40, 30), 7, 7)
             painter.drawLine(13, 4, 21, 12)
             painter.drawLine(35, 4, 27, 12)
@@ -59,7 +63,7 @@ def video_icon(platform):
                     ]
                 )
             )
-            painter.setBrush(Qt.white)
+            painter.setBrush(Qt.GlobalColor.white)
             painter.drawRect(11, 8, 28, 22)
             painter.setBrush(QColor("#4b218b"))
             painter.drawRect(20, 13, 4, 12)
@@ -71,12 +75,12 @@ def video_icon(platform):
 def open_url(parent, url):
     if not QDesktopServices.openUrl(QUrl(url)):
         warning = QMessageBox(
-            QMessageBox.Warning,
+            QMessageBox.Icon.Warning,
             "Could not open browser",
             f"Open this link manually:\n{url}",
             parent=parent,
         )
-        warning.setAttribute(Qt.WA_DeleteOnClose)
+        warning.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         warning.open()
 
 

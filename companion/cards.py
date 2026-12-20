@@ -306,13 +306,15 @@ class BuildCard:
 
         p.save()
         p.setClipRect(rect)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.setRenderHints(
+            QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+        )
 
         if chrome.show_panel:
             panel(p, rect, self.race, chrome.selected, chrome.hovered)
             if chrome.inherited:
                 p.setBrush(QColor("#99142437"))
-                p.setPen(Qt.NoPen)
+                p.setPen(Qt.PenStyle.NoPen)
                 p.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 8, 8)
 
         p.translate(rect.left() + dx, rect.top() + dy)
@@ -322,7 +324,13 @@ class BuildCard:
         top = QRect(12, 7, width - 22 - action_width, 21)
         if chrome.action_label:
             line(
-                p, QRect(width - 34, 5, 23, 23), chrome.action_label, 18, tint, True, Qt.AlignRight
+                p,
+                QRect(width - 34, 5, 23, 23),
+                chrome.action_label,
+                18,
+                tint,
+                True,
+                Qt.AlignmentFlag.AlignRight,
             )
 
         if chrome.links:
@@ -358,7 +366,7 @@ class BuildCard:
                 11,
                 tint,
                 False,
-                Qt.AlignRight,
+                Qt.AlignmentFlag.AlignRight,
             )
 
         line(p, QRect(12, 51, text_w, 18), self.meta, fit(self.meta, 12, text_w, False), tint)
@@ -372,7 +380,7 @@ class BuildCard:
                 11 if stacked else 12,
                 tint,
                 True,
-                Qt.AlignCenter if stacked else Qt.AlignLeft,
+                Qt.AlignmentFlag.AlignCenter if stacked else Qt.AlignmentFlag.AlignLeft,
             )
             area = QRect(opener_icons)
             if height > BUILD_CARD_HEIGHT:
@@ -393,20 +401,46 @@ class BuildCard:
             right = right.replace("  ·  ", " · ")
 
         line(p, left, self.left_stat, fit(self.left_stat, 13, left.width()), INK, True)
-        line(p, middle, self.clock, fit(self.clock, 20, middle.width()), GOLD, True, Qt.AlignCenter)
+        line(
+            p,
+            middle,
+            self.clock,
+            fit(self.clock, 20, middle.width()),
+            GOLD,
+            True,
+            Qt.AlignmentFlag.AlignCenter,
+        )
         if self.opener_counts and measure(right, 11) > end.width() and " · " in right:
             upper, lower = right.split(" · ", 1)
             half = QRect(end.x(), end.y(), end.width(), end.height() // 2)
-            line(p, half, upper, 11, tint, True, Qt.AlignRight)
-            line(p, half.translated(0, half.height()), lower, 11, tint, True, Qt.AlignRight)
+            line(p, half, upper, 11, tint, True, Qt.AlignmentFlag.AlignRight)
+            line(
+                p,
+                half.translated(0, half.height()),
+                lower,
+                11,
+                tint,
+                True,
+                Qt.AlignmentFlag.AlignRight,
+            )
         else:
-            line(p, end, right, fit(right, 13, end.width()), tint, True, Qt.AlignRight)
+            line(
+                p, end, right, fit(right, 13, end.width()), tint, True, Qt.AlignmentFlag.AlignRight
+            )
 
         area = QRect(16, footer_top + 29, width - 32, 50)
         if self.counts:
             _draw_counts(p, art, self.race, area, self.counts, 50)
         else:
-            line(p, area, "No army recorded by this time", 12, tint, False, Qt.AlignCenter)
+            line(
+                p,
+                area,
+                "No army recorded by this time",
+                12,
+                tint,
+                False,
+                Qt.AlignmentFlag.AlignCenter,
+            )
 
         p.restore()
 
@@ -414,7 +448,7 @@ class BuildCard:
         """Render this BuildCard as one player row inside a ReplayCard."""
         color = COLORS[self.race][2]
         p.setBrush(QColor(DARK[self.race]))
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.drawRoundedRect(rect, 6, 6)
         p.fillRect(rect.x(), rect.y() + 4, 3, rect.height() - 8, QColor(color))
 
@@ -501,7 +535,9 @@ class ReplayCard:
         chrome = chrome or CardChrome()
         p.save()
         p.setClipRect(rect)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.setRenderHints(
+            QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform
+        )
 
         if chrome.show_panel:
             panel(p, rect, "", chrome.selected, chrome.hovered)
@@ -511,7 +547,7 @@ class ReplayCard:
         top = QRect(body.x(), body.y(), body.width(), h)
         links_width = len(self.links) * round(23 * scale)
 
-        line(p, top, self.duration, round(14 * scale), MUTED, True, Qt.AlignRight)
+        line(p, top, self.duration, round(14 * scale), MUTED, True, Qt.AlignmentFlag.AlignRight)
         line(
             p,
             top.adjusted(0, 0, -round(59 * scale), 0),
@@ -548,8 +584,8 @@ class BuildCardView(QWidget):
         self._card: BuildCard | None = None
         self._art = None
         self._chrome = CardChrome(show_panel=False)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMinimumHeight(BUILD_CARD_HEIGHT)
 
     def bind(self, card: BuildCard | None, art, chrome: CardChrome | None = None):

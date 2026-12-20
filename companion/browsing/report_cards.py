@@ -137,7 +137,7 @@ def _draw_unit_badge(p, art, tile, kind, n, *, font_size=10):
     p.setPen(QColor("#39536c"))
     p.setBrush(QColor("#e80a141f"))
     p.drawRoundedRect(badge, 3, 3)
-    line(p, badge, text, font_size, "#f3f9ff", True, Qt.AlignCenter)
+    line(p, badge, text, font_size, "#f3f9ff", True, Qt.AlignmentFlag.AlignCenter)
 
 
 class ReportCard(QStyledItemDelegate):
@@ -146,7 +146,7 @@ class ReportCard(QStyledItemDelegate):
         return card.live and width >= 177 and view.live_height > view.viewport().height()
 
     def sizeHint(self, option, index):
-        card = index.data(Qt.UserRole)
+        card = index.data(Qt.ItemDataRole.UserRole)
         width = self.parent().viewport().width()
         crowded = self.crowded(card, width)
         if width < 242 or crowded:
@@ -156,7 +156,7 @@ class ReportCard(QStyledItemDelegate):
         return QSize(width, expanded_height(card, width))
 
     def paint(self, p, option, index):
-        card = index.data(Qt.UserRole)
+        card = index.data(Qt.ItemDataRole.UserRole)
         if not card:
             return
         view = self.parent()
@@ -165,11 +165,11 @@ class ReportCard(QStyledItemDelegate):
         w = r.width()
         crowded = self.crowded(card, option.rect.width())
         focused = card.battle.number == camera.focused
-        hover = option.state & (QStyle.State_MouseOver | QStyle.State_HasFocus)
+        hover = option.state & (QStyle.StateFlag.State_MouseOver | QStyle.StateFlag.State_HasFocus)
         tint = LIVE if card.live else ACCENT
         p.save()
         p.setClipRect(r.adjusted(-1, -1, 1, 1))
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setOpacity(view.alpha(card))
         p.setPen(QPen(QColor(ACCENT if focused or hover else "#33495e"), 1.5 if focused else 1))
         p.setBrush(QColor("#143039" if focused else "#1a2c3f" if hover else "#132132"))
@@ -191,7 +191,7 @@ class ReportCard(QStyledItemDelegate):
             round(10 * s),
             "#0a1927" if focused else tint,
             True,
-            Qt.AlignCenter,
+            Qt.AlignmentFlag.AlignCenter,
         )
         bottom = replay_rect(option.rect)
         if w >= 239:
@@ -200,7 +200,7 @@ class ReportCard(QStyledItemDelegate):
             rad = round(6 * s)
             arm = round(9 * s)
             p.setPen(QPen(QColor(ACCENT if focused or hover else MUTED), 1.4))
-            p.setBrush(Qt.NoBrush)
+            p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(target - rad, cy - rad, 2 * rad, 2 * rad)
             p.drawLine(target - arm, cy, target + arm, cy)
             p.drawLine(target, cy - arm, target, cy + arm)
@@ -213,15 +213,23 @@ class ReportCard(QStyledItemDelegate):
             )
             line(p, time_rect, card.time, round(11 * s), MUTED, False)
             if card.live:
-                line(p, bottom, "Live", round(11 * s), LIVE, True, Qt.AlignCenter)
+                line(p, bottom, "Live", round(11 * s), LIVE, True, Qt.AlignmentFlag.AlignCenter)
             else:
                 p.setPen(QColor("#39776f"))
                 p.setBrush(QColor("#193e41"))
                 p.drawRoundedRect(bottom, 5, 5)
-                line(p, bottom, "Replay", round(11 * s), ACCENT, True, Qt.AlignCenter)
+                line(p, bottom, "Replay", round(11 * s), ACCENT, True, Qt.AlignmentFlag.AlignCenter)
         elif w < 86:
             start = QRect(inside.x(), r.y() + 24, inside.width(), 15)
-            line(p, start, stamp(card.battle.start / FPS), 10, MUTED, False, Qt.AlignCenter)
+            line(
+                p,
+                start,
+                stamp(card.battle.start / FPS),
+                10,
+                MUTED,
+                False,
+                Qt.AlignmentFlag.AlignCenter,
+            )
         else:
             time_rect = QRect(
                 badge.right() + 5,
@@ -261,7 +269,7 @@ class ReportCard(QStyledItemDelegate):
                 camera.colors[i],
                 True,
             )
-            line(p, header, cost_txt, round(13 * s), color, True, Qt.AlignRight)
+            line(p, header, cost_txt, round(13 * s), color, True, Qt.AlignmentFlag.AlignRight)
             for j, (kind, n) in enumerate(counts.most_common()):
                 dy, dx = divmod(j, cols)
                 tile = QRect(x + dx * pitch, y + head_h + 2 + dy * pitch, tile_sz, tile_sz)
@@ -280,7 +288,9 @@ class ReportCard(QStyledItemDelegate):
             line(p, row.adjusted(0, 0, -28, 0), name, 11, color, True)
             m, g = battle_cost(counts)
             cost_txt = format_res(m + g) if (m or g) else "0"
-            line(p, row, cost_txt, 11, color if counts else MUTED, True, Qt.AlignRight)
+            line(
+                p, row, cost_txt, 11, color if counts else MUTED, True, Qt.AlignmentFlag.AlignRight
+            )
             top = y if offset else y + 21
             for j, (kind, n) in enumerate(counts.most_common()):
                 dy, col = divmod(j, columns)

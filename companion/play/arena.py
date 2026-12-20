@@ -34,7 +34,7 @@ class Ledger(QWidget):
             return
         self.hits.clear()
         with QPainter(self) as p:
-            p.setRenderHint(QPainter.Antialiasing)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
             p.setPen(QPen(QColor("#26394f"), 1))
             p.setBrush(QColor("#121e2c"))
             p.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 10, 10)
@@ -45,7 +45,7 @@ class Ledger(QWidget):
             y = pad
             band = QRect(pad, y, w, round(32 * scale))
             p.setBrush(QColor(self.color))
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.drawRoundedRect(QRect(pad, y + 4, 5, band.height() - 8), 2, 2)
             line(
                 p, band.adjusted(14, 0, 0, 0), self.side.player, round(20 * scale), self.color, True
@@ -95,7 +95,15 @@ class Ledger(QWidget):
                 header = QRect(pad, y, w, round(41 * scale))
                 line(p, header, title, round(15 * scale), "#e9f2ff", True)
                 if count:
-                    line(p, header, count, round(13 * scale), self.color, True, Qt.AlignRight)
+                    line(
+                        p,
+                        header,
+                        count,
+                        round(13 * scale),
+                        self.color,
+                        True,
+                        Qt.AlignmentFlag.AlignRight,
+                    )
                 area = QRect(
                     pad, y + header.height(), w, height - header.height() - round(9 * scale)
                 )
@@ -109,7 +117,7 @@ class Ledger(QWidget):
                         round(13 * scale),
                         MUTED,
                         False,
-                        Qt.AlignCenter,
+                        Qt.AlignmentFlag.AlignCenter,
                     )
                 y += height
 
@@ -203,7 +211,7 @@ class Arena(QWidget):
         self.feed = None
         self.clock = label("0:00", "clock")
         self.name = label("", "head")
-        self.name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.camera = Camera()
         self.ledgers = Ledger(), Ledger()
         self.zoom = label("1×", "hint")

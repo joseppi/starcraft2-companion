@@ -92,7 +92,7 @@ class MapMode(QComboBox):
     def __init__(self):
         super().__init__()
         self.setAccessibleName("Companion Bot map")
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.setStyleSheet("QComboBox { combobox-popup: 0; }")
         self.setMaxVisibleItems(12)
         self.setPlaceholderText("Choose a map")
