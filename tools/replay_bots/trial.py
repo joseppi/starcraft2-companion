@@ -277,6 +277,7 @@ def play(
     host_slot=1,
     orientation=None,
     through=None,
+    require_pass=False,
 ):
     if not all(re.fullmatch(r"[a-z0-9-]{1,48}", s) for s in (pair, attempt)):
         raise ValueError("Invalid trial ID.")
@@ -531,12 +532,22 @@ def play(
         )
     if not result["clients_exited"] or not result["unchanged"]:
         raise RuntimeError("Check local game cleanup before another trial.")
+    score_attempt(here, passive, require_pass)
+
+
+def score_attempt(here, passive, require_pass):
+    """Keep both scores even when the first active participant fails the gate."""
+    rejected = []
     for slot in (1, 2):
         if slot == passive:
             continue
         score = assess(here, slot)
         write(here / str(slot) / "score.json", score)
-        print(pair, attempt, slot, score["status"], score["issues"], flush=True)
+        print(here.parent.name, here.name, slot, score["status"], score["issues"], flush=True)
+        if score["status"] != "Passed":
+            rejected.append(f"slot {slot}: {score['status']}")
+    if require_pass and rejected:
+        raise RuntimeError("Trial did not pass: " + ", ".join(rejected))
 
 
 if __name__ == "__main__":
@@ -553,6 +564,9 @@ if __name__ == "__main__":
         help="Test both continuations through this many game seconds. No opening certification.",
     )
     parser.add_argument("--seed", type=int)
+    parser.add_argument(
+        "--require-pass", action="store_true", help="Fail unless every active opening passes."
+    )
     parser.add_argument("--host-slot", type=int, choices=(1, 2), default=1)
     parser.add_argument(
         "--orientation",

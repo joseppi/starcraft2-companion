@@ -64,6 +64,25 @@ ORIGIN = tickets.digest(b"replay")
 PATCH = "5.0.14.94137"
 
 
+@pytest.mark.parametrize("status", ["Failed", "Disrupted"])
+def test_trial_gate_keeps_both_scores_and_rejects_nonpasses(tmp_path, monkeypatch, status):
+    for slot in ("1", "2"):
+        (tmp_path / slot).mkdir()
+    scores = {1: status, 2: "Passed"}
+    monkeypatch.setattr(trial, "assess", lambda path, n: {"status": scores[n], "issues": []})
+    with pytest.raises(RuntimeError, match=f"slot 1: {status}"):
+        trial.score_attempt(tmp_path, passive=0, require_pass=True)
+    for n, expected in scores.items():
+        assert json.loads((tmp_path / str(n) / "score.json").read_bytes())["status"] == expected
+    trial.score_attempt(tmp_path, passive=0, require_pass=False)
+    trial.score_attempt(tmp_path, passive=1, require_pass=True)
+    scores[1], scores[2] = "Passed", status
+    with pytest.raises(RuntimeError, match=f"slot 2: {status}"):
+        trial.score_attempt(tmp_path, passive=0, require_pass=True)
+    scores[2] = "Passed"
+    trial.score_attempt(tmp_path, passive=0, require_pass=True)
+
+
 def test_trial_participants_are_isolated_from_later_edits(tmp_path):
     root = tmp_path / "source"
     hashes = dict(checkpoint_worker(root))

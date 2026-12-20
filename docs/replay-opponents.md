@@ -137,6 +137,8 @@ Layouts are keyed by mode, format, source plan, target map digest, spawn coordin
 
 ## Private verification
 
+For [regression checks](testing.md#offline-bot-experiments), append `--require-pass` to the trial command. The runner saves each active side's score and exits unsuccessfully if any active opening failed or was disrupted. Default exploratory runs still print scores without requiring a pass.
+
 Keep maps, replay files, trial output and the bot installation local. Use a separate `SC2_COMPANION_HOME` and trial folder outside the checkout. The following example assumes a compatible original 1v1 and its exact map. Only the trial command launches SC2.
 
 ```powershell

@@ -19,8 +19,12 @@ WINDOWS = (WORKFLOWS / "windows.yml").read_text(encoding="utf-8")
 COMMIT = "e8" * 20
 
 
-def test_direct_main_push_runs_all_windows_checks():
+def test_main_push_and_develop_pr_run_all_windows_checks():
     assert "  push:\n    branches: [main]" in WINDOWS
+    assert "  pull_request:\n    branches: [develop]" in WINDOWS
+    assert "pull_request_target:" not in WINDOWS
+    assert "group: windows-${{ github.event.pull_request.number || github.run_id }}" in WINDOWS
+    assert "cancel-in-progress: ${{ github.event_name == 'pull_request' }}" in WINDOWS
     steps = WINDOWS.split("\n      - ")[1:]
     for setup in ("uses: astral-sh/setup-uv@", "run: uv sync --locked"):
         step = next(s for s in steps if s.startswith(setup))
@@ -28,11 +32,17 @@ def test_direct_main_push_runs_all_windows_checks():
     for command in (
         "ruff check",
         "ruff format --check",
+        "python tools/codebase_index.py check",
         "pytest -q",
         "python -m tools.check_map_depot",
     ):
         step = next(s for s in steps if s.startswith(f"run: uv run --locked {command}"))
-        assert step.splitlines()[1].strip() == "if: github.event_name == 'push'"
+        assert step.splitlines()[1].strip() == (
+            "if: github.event_name == 'push' || github.event_name == 'pull_request'"
+        )
+    for action in ("Validate release request", "Pass verified files to the release job"):
+        step = next(s for s in steps if s.startswith(f"name: {action}"))
+        assert "if: github.event_name == 'workflow_dispatch'" in step
     pkg_step = next(s for s in steps if "./package.ps1" in s and "tools.bot_worker" in s)
     assert "\n        if:" not in pkg_step
     assert "pull-requests:" not in WINDOWS + RELEASE
