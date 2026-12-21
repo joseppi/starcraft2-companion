@@ -43,6 +43,12 @@ Run `uv run --locked python -m tools.planner_check` for the offline reconstructi
 
 Run `.\tools\check_ci.ps1` during development. It isolates the profile, checks lint, formatting and the index, then runs affected tests. Add `-PlanOnly` to see the decision without running checks. The default comparison includes commits since the merge base with `origin/develop`, staged and unstaged edits, and non-ignored new files. Fetch the base first or use `-Base HEAD` for working changes alone.
 
+Before opening a PR to `develop` or promoting `develop` to `main`, run `.\tools\pre_main_check.ps1` locally:
+
+- Default (PR to `develop`): runs lint, formatting, index check, missing-dependency tests (`tests/test_missing_dependencies.py`), and replay/Play/Watch tests in an isolated `SC2_COMPANION_HOME`.
+- `-Full` (push to `main`): runs full `pytest --cov=companion`, map depot check, app packaging, bot worker ZIP smoke test, and standalone verification.
+- `-LiveSC2` (opt-in, requires idle local SC2): runs `python -m tools.live_smoke` against the local client. Pass `-Replay <path>` (and optional `-MapPath <path>`) to verify offline Watch playback in SC2.
+
 The selector follows reverse Python imports, including sibling test helpers. An empty diff, missing base, broken graph, shared Service fixture dependency, tooling, deleted module or unmapped code triggers the full suite. Static imports cannot capture every runtime dependency. Use `.\tools\check_ci.ps1 -Full` for indirect behavior and before pushing a review candidate. Neither mode launches SC2 or packages the app. Regenerate a stale index with `uv run --locked python tools/codebase_index.py build`. The index includes new, non-ignored sources and tests.
 
 - Batch local iterations into one reviewed push. Windows CI cancels obsolete runs for the same PR. Check the selection in the plan log. Application changes require map and packaging smoke tests. Local pytest alone cannot prove the packaged app works.
