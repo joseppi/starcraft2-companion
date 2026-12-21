@@ -7,6 +7,7 @@ from candidate_roles import OpeningRoles
 
 from companion.opponents.rules import point_for
 from companion.opponents.tracker import FPS
+from tools.replay_bots.ling_roach import keep_queens_home
 
 
 class Roles(OpeningRoles):
@@ -20,6 +21,11 @@ class Roles(OpeningRoles):
 
     def update(self, creep_queens, defensive_queens, inject_queens, offensive_queens, aggressive):
         ai = self.ai
+        motion = getattr(ai, "motion", None)
+        if keep_queens_home(motion) and ai.opening.end_reason:
+            for queen in offensive_queens:
+                ai.mediator.assign_role(tag=queen.tag, role=UnitRole.QUEEN_DEFENCE)
+            return self.continue_injects(creep_queens, defensive_queens, inject_queens)
         if ai.build_order_runner.build_completed and getattr(ai, "director", None):
             return self.continue_injects(creep_queens, defensive_queens, inject_queens)
         adapted = getattr(ai, "adaptive", None)

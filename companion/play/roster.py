@@ -441,11 +441,16 @@ class Originals:
 
         if not side.origin or not side.pid or spec.plan.get("custom"):
             return spec
+        if side.opening_only:
+            spec = replace(spec, opening_only=True)
         try:
             local = self.for_side(side, tickets)
         except MissingReplay:
             # A previously prepared opening still works without the source pack.
             return spec
+        if not side.card and not side.recording:
+            recorded = next(s for s in local.game.sides if s.identity == side.identity)
+            spec = replace(spec, opening_only=recorded.opening_only)
         data = compile_strategy(local.loaded, spec.plan)
         return replace(spec, continuation=data) if data else spec
 

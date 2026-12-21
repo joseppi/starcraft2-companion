@@ -204,6 +204,7 @@ class ReplayArchive:
                     updated = pair
                 except (
                     zlib.error,
+                    RecursionError,
                     ValueError,
                     KeyError,
                     TypeError,
@@ -271,7 +272,7 @@ class ReplayArchive:
         cards = check_cards(CARDS.validate_json(row[0]), origin)
         try:
             snapshot = json.loads(zlib.decompress(row[1]))
-        except (zlib.error, ValueError, TypeError) as exc:
+        except (zlib.error, ValueError, TypeError, RecursionError) as exc:
             raise ValueError("Unreadable saved timeline. Rebuild from the saved replay.") from exc
         return check_snapshot(snapshot, cards)
 

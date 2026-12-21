@@ -3,6 +3,7 @@
 One Windows process owns the desktop, a practice clock and a small local HTTP server.
 Everything needed to start practicing ships in the extracted folder.
 The program never needs a hosted database, a domain or a separate Uvicorn deployment.
+The [UML guide](architecture/README.md) traces the process boundaries, stores and runtime paths in more detail.
 
 ```mermaid
 flowchart LR
@@ -17,31 +18,34 @@ flowchart LR
     D -->|Original replay and comparison| L
     D -->|Practice catalog| C[(catalog.sqlite)]
     Packs[Local replays and verified packs] -->|Parse locally| R
-    P[Play] -->|Read only| R
-    P -->|Read saved matches| L
+    P[Play] -->|Read indexed choices| R
+    P -->|Read saved matches and save Watch Bots history| L
     UI -->|Optional update check| GH[GitHub Releases]
 ```
 
 ## From double-click to the first cue
 
 1. [launch.pyw](../launch.pyw) starts [app.py](../companion/app.py). Qt resolves a profile folder and takes a per-profile lock. A second launch brings the existing window forward.
-2. The app checks both database schema versions before opening the library. [Service](../companion/service.py) loads saved builds and preferences. A new profile starts with ByuN vs Dark selected, armed and assigned to **Multiplayer → Default** for Terran. The Getting Started panel stores visibility, width and progress separately in `windows.ini`. Existing profiles keep their own library, including an intentionally empty one.
+2. The app checks the Personal Library and Legacy Practice Catalog schema versions before opening either for writes. [Service](../companion/service.py) loads Build Cards and preferences. A Plan Reference to a saved Opening can trigger an early [Replay Index refresh](../companion/plan_library.py) if the file exists. A new profile starts with ByuN vs Dark selected, armed and assigned to **Multiplayer → Default** for Terran. The Getting Started panel stores visibility, width and progress separately in `windows.ini`. Existing profiles keep their own library, including an intentionally empty one.
 3. [Window](../companion/window.py) owns the library, preview and floating overlay. A Qt timer asks the service for clock state. [Timeline](../companion/timeline.py) paints the visible icons using a precomputed layout and the current time. No HTTP request runs in that paint loop.
 4. [Poller](../companion/session.py) runs on a separate thread. It reads SC2's local game and UI clocks. Manual practice uses a monotonic timer. Starting manual practice pauses polling and keeps the automatic selection for later.
 5. The optional [local API](api.md) shares the same service instance. The UI calls that instance directly. A reentrant lock protects shared state across Qt, polling and API threads. Quitting from the tray closes the server and releases the profile lock.
 
 ## Memory and disk
 
-A saved build is a validated [Pydantic model](../companion/model.py) serialized as JSON in one SQLite row. Think of the in-memory library as a dictionary keyed by integer IDs. The full **personal library** stays in RAM while the process runs. This includes any replay tracks explicitly saved with those builds. A save commits its SQLite transaction before updating the dictionary.
+A Build Card is a validated [Pydantic model](../companion/model.py) serialized as JSON in one SQLite row. The service keeps Build Cards and their embedded replay tracks in a dictionary keyed by integer IDs. A save commits its SQLite transaction before updating the dictionary. Archived originals and Practice history are read separately.
 
 The [paired index](../companion/browsing/store.py) groups a match by the SHA-256 of the original bytes. An opening adds the participant ID. Discovery publishes both players in the same transaction after checking their starts. The browser reads summaries first and resolves full evidence for the selected game on a worker. Late selections cannot replace a newer result. Each page retains at most three decoded games. The [archive](../companion/browsing/archive.py) checks the source again when saving a match. Saved player snapshots remain independent of that match and of the derived index.
 
 The earlier [practice catalog](../companion/replay_store.py) contains one-sided timing data. Existing profiles keep their catalogues. Requesting the Tank Drop shortcut can add missing groups without replacing local events, legacy JSON or saved video links. New paired tickets require replay evidence for both players.
 
+Play [reads saved and indexed choices](../companion/play/roster.py). Watch Bots [writes the replay file](../companion/play/watch.py) before [saving it to Practice history](../companion/play/spectate.py). If the history save fails, the file remains available on disk. This operation leaves the study archive and Replay Index alone. **Watch in SC2** plays an existing recording.
+
 | Location | Role |
 | --- | --- |
 | Extracted `SC2Companion/` | Executable, Qt and Python runtime, bundled data, licenses |
-| `library.sqlite` | Saved practice builds, selected and armed IDs, preferences, presets, shortcuts and archived original replays with their comparison snapshots |
+| `library.sqlite` | Build Cards, selected and armed IDs, preferences, Game Plan assignments, shortcuts, archived replays and separate Practice history |
+| `practice/bot-matches/` | Watch Bots recordings and local copies of their maps |
 | `discover/races.sqlite` | Indexed games, private source locations, player recordings, independently saved openings, favorites and production history. Include this database in backups. |
 | `windows.ini` | Window geometry, sidebar widths, Discover ordering, last edited map, picker and Reference placement, and both test images’ framing |
 | `menu-check.json` | Optional, single-match diagnostic of screen transitions and end-of-game fields |
@@ -66,6 +70,7 @@ All rows except the first live under `%LOCALAPPDATA%\SC2 Companion`. To test wit
 | Missing game icons at launch or manual check | [Download only pinned byte ranges](../companion/sc2_icons.py) from Blizzard’s HTTPS CDN. Verify SHA-256 before decoding. Refresh bypasses the cache. No game installation, account or replay is sent. |
 | Import Hotkeys icons | [Read the chosen image locally](../companion/hotkey_icons.py). [Settings](../companion/icon_settings.py) keeps the preview folder on Apply and removes it on Cancel. |
 | Import a replay | Read the file locally. Saving an opening stores one side. Saving a replay stores the original file locally. |
+| Watch in SC2 | [ReplayViewer](../companion/play/replay_viewer.py) passes the recording to a local SC2 client. With approval, that client can request a matching build and game data. Availability depends on the replay version. |
 | Hover over a Library or Discover card | Read cached terrain or request a missing map by SHA-256 from Blizzard’s HTTPS depot. Only the map identifier is sent. |
 | Get replays | Download selected files from the configured event source and verify their digests before parsing |
 | Check for updates | GET public release metadata for this repository on GitHub, with the application version in the user agent |
@@ -97,7 +102,9 @@ The [loading preview](../companion/loading_preview.py) hosts the same picker as 
 
 Application versions and database versions are independent. Each SQLite file records an integer in `PRAGMA user_version`. Append a callable to its migration tuple for each new schema version. [The migration runner](../companion/migrations.py) takes a write reservation, backs up an existing populated database with SQLite's backup API, verifies the copy and executes all pending steps for that file in one transaction. Each step must leave commit and rollback to the runner.
 
-A failed step leaves the previous schema and data intact. A newer schema blocks startup before either file is upgraded. Discover upgrades its own catalogue when opened. Its second migration recalculates search and card information while preserving the original replay timelines and IDs. Legacy event JSON files remain available after import.
+A failed step rolls back changes to that file. A newer `library.sqlite` or `discover/catalog.sqlite` blocks profile startup before either is upgraded. [Service](../companion/service.py) migrates the library. [ReplayStore](../companion/replay_store.py) migrates the legacy catalog when it opens, including during setup of a new profile. Its second migration recalculates search and card information while preserving replay timelines and IDs. Legacy event JSON files remain available after import.
+
+[BrowseStore](../companion/browsing/store.py) checks and migrates `discover/races.sqlite` independently whenever the store opens. This can happen during startup for a saved Opening or later when browsing. A failure there cannot roll back a completed migration of another file.
 
 Library v3 and catalog v6 reserve producer rows in existing replay tracks. New imports retain creator tags while decoding each game and store chronological completions, deaths, upgrades, flights and add-on changes against the physical producer. The preview first uses matching embedded data or the reviewed recordings. An older tournament entry can recover its rows in memory on a worker thread from a hash-verified local game. A stale response is ignored when the selection changes. Opening the production timeline never triggers a network request.
 

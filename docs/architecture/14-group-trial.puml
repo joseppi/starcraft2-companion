@@ -1,0 +1,49 @@
+@startuml
+' Private attack trials
+' A stepped trial can opt into a reviewed strategy per active slot. The original fighters define the measurement cohort. Dispatch, movement and local effects answer different questions.
+' tools/replay_bots/trial.py:group_end tools/replay_bots/trial.py:write_inputs tools/replay_bots/player.py:group_strategy tools/replay_bots/field_strategy.py:compatible tools/replay_bots/tactics.py:Movement.__init__ tools/replay_bots/group_dispatch.py:GroupDispatch.release tools/replay_bots/ground_exits.py:GroundExits.allows tools/replay_bots/expansion_transfer.py:ExpansionTransfer.update tools/replay_bots/ling_roach.py:army_options tools/replay_bots/committed_swarm.py:CommittedSwarm.release tools/replay_bots/committed_swarm.py:ForwardRegroup.assemble tools/replay_bots/committed_swarm.py:ReinforcementGroup.reinforce tools/replay_bots/field_wave.py:FieldWave.launch tools/replay_bots/field_wave.py:FieldWave.observe tools/replay_bots/field_wave.py:FieldWave.finish tools/replay_bots/verify.py:install tools/replay_bots/trial.py:Side.stop_worker tools/replay_bots/trial.py:drain_workers tools/replay_bots/player.py:finish_trial tools/replay_bots/group_dispatch.py:home_threats tools/replay_bots/reviewed_army.py:bio_research
+!include style.iuml
+participant "Private trial" as Trial
+participant "Stepped worker" as Bot
+participant "Movement" as Move
+participant "FieldWave" as Wave
+participant "Local evidence" as Log
+
+Trial -> Trial : Match active slot, ticket, plan digest and strategy
+Trial -> Bot : Write plan and reviewed slot marker
+Bot -> Bot : Reject incompatible modes and mismatched plans
+Bot -> Move : Select the reviewed tactic
+note right of Move
+  Macro and Standard gather an army.
+  Timing waits for strength and research.
+  Pressure reproduces the build and defends.
+  All-in uses a specific swarm or Prism plan.
+end note
+loop While the exercise is active
+  Bot -> Wave : Observe own roster, visible targets and deaths
+  opt Original fighter reaches a local fight
+    Wave -> Log : First contact on the enemy half
+  end
+  Bot -> Move : Filter visible threats, then advance, assemble or defend
+  opt Committed swarm falls back
+    Move -> Move : Check survivors, route and arriving reinforcements
+    Move -> Log : Record regroup, cancellation or another launch
+  end
+  opt Ready group or reinforcements
+    Move -> Wave : Register fighters, keep the original roster
+    Move -> Log : Record dispatch or squad event
+  end
+  Bot -> Log : Record position and economy samples
+end
+Trial -> Bot : Send the stop reason and any known result for this side
+opt Worker receives the stop
+  Bot -> Wave : Close the active encounter once
+  Wave -> Log : Arrival, cooldown observations and local effects
+  Bot -> Log : Record ended at the last processed loop
+end
+Trial -> Log : Save both replays, then wait up to two seconds for workers
+Trial -> Log : Record exit status and any failed stop delivery
+note over Trial, Log
+  An unknown result stays unknown. The experiment cannot certify either Opening.
+end note
+@enduml

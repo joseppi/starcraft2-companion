@@ -301,7 +301,7 @@ class LaunchPanel(QFrame):
     def set_status(self, status, note=""):
         self.verification.setText(status)
         self.verification.setToolTip(note)
-        color = "#ffcb84" if status == "Experimental" else ACCENT
+        color = "#ffcb84" if status.startswith("Experimental") else ACCENT
         self.verification.setStyleSheet(f"font-weight:600; color:{color};")
 
 

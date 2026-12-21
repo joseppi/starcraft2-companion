@@ -1034,10 +1034,13 @@ class Practice(QWidget):
         self.show_options()
         self.panel.watch.setVisible(not ai)
         self.panel.watch_badge.setVisible(not ai)
-        self.panel.watch.setToolTip(
-            spectate.reason(self.state.match)
-            or "Watch the left bot in SC2 or record both bots at full speed."
-        )
+        watch_note = spectate.reason(self.state.match)
+        if not watch_note:
+            watch_note = "Watch the left bot in SC2 or record both bots at full speed."
+            for side in (human, bot):
+                if side.opening_only:
+                    watch_note += f"\n{side.player} · Pressure opening only. No early raid."
+        self.panel.watch.setToolTip(watch_note)
         race = self.state.ai.opponent if ai else bot.race if bot else ""
         details = f"{human.race} vs {race}" if human and race else ""
         self.enemies.map_changed(self.state.custom.map_id)
@@ -1066,7 +1069,14 @@ class Practice(QWidget):
             )
         elif not ai and bot and bot.preset:
             status = "Custom"
-        self.panel.set_status(status, describe(view, bot.point if bot else None) if view else "")
+        note = describe(view, bot.point if bot else None) if view else ""
+        if ticket and ticket.status != "Custom" and bot and bot.opening_only:
+            status += " · Opening only"
+            note = (
+                "Pressure opening only. The bot follows the build, defends and gathers "
+                "for a later army attack. No early raid.\n" + note
+            )
+        self.panel.set_status(status, note)
         self.overlay_toggled(self.overlay.isChecked())
 
     def checking(self, note):

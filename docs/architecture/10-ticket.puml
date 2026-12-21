@@ -1,0 +1,22 @@
+@startuml
+' Preparing an Opponent Ticket from a replay
+' Preparation checks whether an Opening can run. Verified also requires passing evidence for the current controller. A prepared Opening can survive a missing replay even when its continuation cannot be rebuilt.
+' companion/play/roster.py:Originals.opponent companion/opponents/sources.py:prepare companion/opponents/compiler.py:compile_player companion/opponents/sources.py:shorter_cutoff companion/opponents/tickets.py:Catalog.read companion/play/roster.py:Catalog.resolve companion/play/screen.py:Practice.match_spec companion/play/roster.py:Originals.strategy companion/play/replay_match.py:check
+!include style.iuml
+[*] --> Selected
+Selected --> Prepared : same duration, existing Opponent Ticket,\nno map file supplied
+Selected --> Checking : load original replay
+Checking --> Prepared : valid non-custom cache hit
+Checking --> Compiling : player, duration and map valid,\nno reusable entry
+Compiling --> Prepared : validate, save and reread
+Compiling --> Shorter : earlier cutoff validates
+Shorter --> Checking : accept suggestion
+Checking --> Blocked : missing or unsupported data
+Compiling --> Blocked : no valid Opening
+Prepared --> Resolved : reread Opponent Ticket, map and starts
+Prepared --> Blocked : changed or unavailable
+Resolved --> Launchable : participant, map and\nruntime checks pass
+Resolved --> Blocked : selection or adaptation mismatch
+Blocked --> Selected : revise setup
+Launchable --> [*]
+@enduml

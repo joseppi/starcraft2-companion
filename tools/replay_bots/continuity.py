@@ -1,6 +1,6 @@
 """Limits and priorities for Zerg after the opening releases control.
 
-Only previously observed tech is restored. The Pool is always essential. These
+Recovery restores previously observed tech. The Pool is always essential. These
 decisions use our own units and completed structures, never the opponent's build.
 """
 
@@ -10,6 +10,45 @@ from companion.opponents.tracker import FPS
 
 TECH = ("SPAWNINGPOOL", "ROACHWARREN", "BANELINGNEST", "HYDRALISKDEN", "SPIRE")
 ARMY = (("HYDRALISKDEN", "HYDRALISK"), ("ROACHWARREN", "ROACH"), ("SPIRE", "MUTALISK"))
+
+
+def mature_macro(ai):
+    """Only the reviewed economy, after opening ownership and initial buildup."""
+    motion = getattr(ai, "motion", None)
+    return bool(
+        getattr(getattr(motion, "groups", None), "strategy", None) == "Macro"
+        and not motion.all_in
+        and not motion.committed_swarm
+        and not getattr(ai, "director", None)
+        and ai.opening.end_reason
+        and ai.time >= 420
+        and ai.supply_workers >= 60
+        and len(ai.townhalls.ready) >= 3
+    )
+
+
+def larva_limit(ai, grow, saving, expand):
+    """Protect worker recovery, pending construction and the next Overlord."""
+    if grow or saving or expand or not mature_macro(ai):
+        return 1
+    if ai.supply_cap < 200 and ai.supply_left < 4 * len(ai.townhalls.ready) + 6:
+        return 1
+    return 3
+
+
+def ling_bane_macro(plan, strategy):
+    """Continue reviewed Ling openings against Terran without replacing other tech paths."""
+    if strategy != "Macro" or plan["race"] != "Zerg" or plan["against"] != "Terran":
+        return False
+    kinds = {goal["kind"] for goal in plan["goals"]}
+    return {"ZERGLING", "SPAWNINGPOOL"} <= kinds and not kinds.intersection(
+        {"ROACHWARREN", "HYDRALISKDEN", "SPIRE", "NYDUSNETWORK"}
+    )
+
+
+def macro_bane(lings, banes, minerals, gas):
+    """Keep an escort and a resource reserve. Include cocoons in the existing count."""
+    return lings >= 8 and banes < min(16, lings // 4) and minerals >= 175 and gas >= 75
 
 
 def missing_tech(seen, ready, pending):

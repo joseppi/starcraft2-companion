@@ -1,0 +1,40 @@
+@startuml
+' From Game Plan to the Overlay
+' Each slot holds at most one Plan Reference to a Terran Build Card or a saved Opening of the chosen race. Only a running 1v1 consumes a queued choice. Without map detection, the matchup Default can still apply.
+' companion/maps_ui.py:Maps.assign companion/maps.py:Presets.choices companion/service.py:Service.use_next_game companion/session.py:Clock.update companion/match_ui.py:MatchOverlay.update_picker companion/map_title.py:TitleReader.update companion/service.py:Service.pick companion/service.py:Service.opening_choices companion/service.py:Service.match_opening companion/window.py:Window.tick
+!include style.iuml
+hide footbox
+participant "Game Plan / Window" as UI
+participant "Service" as S
+participant "MatchOverlay" as Picker
+participant "TitleReader" as OCR
+participant "Overlay" as O
+
+UI -> S : Save Game Plan or queue\nNextGame in memory
+loop Window.tick outside private practice
+  UI -> S : snapshot()
+  S --> UI : Selection and clock state
+  UI -> Picker : update_picker(state, now)
+  opt Eligible loading screen, map detection on, no pending pick
+    Picker -> OCR : Require an explicit, fresh\nloading screen at zero
+    OCR ->> OCR : Read the foreground map title locally
+    OCR -> OCR : Recheck match and window on a later tick\nthen set the map if recognized
+  end
+  opt Player picks during loading
+    Picker -> S : pick(match, key)
+    S -> S : Check match, race and queued options
+  end
+  UI -> S : snapshot() again
+  alt Selection frozen
+    S -> S : Return the key if present, else no target
+  else Resolve for this match
+    S -> S : Prefer usable queued choices
+    S -> S : In automatic mode, try map then Default
+    S -> S : Fall back to the usable active key
+    S -> S : Use an eligible pick or the first option
+    S -> S : Freeze after loading and the player wait
+  end
+  S --> UI : Key, elapsed time, visibility\nand macro cycle
+  UI -> O : Update the timing strip or macro reminder
+end
+@enduml

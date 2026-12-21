@@ -133,7 +133,11 @@ def test_one_loop_per_side_and_close_mid_batch(monkeypatch, tmp_path, scenario):
             finished.set()
 
     match = replay_match.ReplayMatch(
-        {"map_name": "Test", "race": "Protoss"}, b"map", False, paced=True
+        {"map_name": "Test", "race": "Protoss"},
+        b"map",
+        False,
+        paced=True,
+        opening_only=scenario == "end",
     )
     together = Barrier(2, timeout=2)
     human, bot = Socket(1, together), Socket(2, together)
@@ -161,7 +165,10 @@ def test_one_loop_per_side_and_close_mid_batch(monkeypatch, tmp_path, scenario):
     @contextmanager
     def launch(args, folder, **kwargs):
         config = json.loads((folder / "session.json").read_bytes())
-        assert config == {"step": 4, "stepped": False, "paced": True}
+        expected = {"step": 4, "stepped": False, "paced": True}
+        if scenario == "end":
+            expected["opening_only"] = True
+        assert config == expected
         assert args[-1] == str(replay_match.SCRIPT.resolve())
         yield process
 
@@ -266,6 +273,18 @@ def test_pacing_needs_explicit_bool_and_a_practice_worker(monkeypatch, tmp_path)
             replay_match.worker(tmp_path, {}, None, None, paced=True, **params),
         ):
             pytest.fail("launched")
+
+
+def test_opening_only_cannot_be_a_verification_worker(monkeypatch, tmp_path):
+    monkeypatch.setattr(replay_match, "check", lambda *args: None)
+    with pytest.raises(ValueError):
+        replay_match.ReplayMatch({}, b"map", opening_only=1)
+    with (
+        pytest.raises(ValueError, match="Opening-only"),
+        replay_match.worker(tmp_path, {}, None, None, opening_only=True, stepped=True),
+    ):
+        pytest.fail("launched")
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize("failure", ["clock", "stamp", "disconnect"])

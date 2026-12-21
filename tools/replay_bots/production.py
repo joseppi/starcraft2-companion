@@ -1,18 +1,24 @@
 """Observed-completion scheduling for the private Terran and Protoss participants."""
 
+from collections import Counter
 from math import dist
 
 from ares.behaviors.macro import (
     AutoSupply,
+    BuildStructure,
     BuildWorkers,
     ExpansionController,
     GasBuildingController,
+    MacroPlan,
     ProductionController,
     RestorePower,
     SpawnController,
+    TechUp,
     UpgradeCCs,
+    UpgradeController,
 )
 from ares.consts import TARGET, UnitRole
+from sc2.constants import abilityid_to_unittypeid
 from sc2.data import warpgate_abilities
 from sc2.game_data import Cost
 from sc2.ids.ability_id import AbilityId as A
@@ -32,7 +38,18 @@ from companion.opponents.rules import (
 )
 from companion.opponents.tracker import BASES, FPS, structure_kind
 from tools.replay_bots.battle_support import scan_reserve
+from tools.replay_bots.field_economy import expansion_site, growth, mineral_bases, next_facility
 from tools.replay_bots.placement import Placement, nearby
+from tools.replay_bots.reviewed_army import (
+    Saving,
+    addon_goal,
+    allow_expansion,
+    bio_research,
+    hall_orders,
+    investment,
+    research,
+    terran_choices,
+)
 from tools.replay_bots.schedule import (
     Order,
     archon_donors,
@@ -58,6 +75,7 @@ from tools.replay_bots.schedule import (
     waiting_for_power,
     warp_tiles,
 )
+from tools.replay_bots.terran_wall import NaturalWall, RampWall
 
 
 def canonical(kind):
@@ -66,8 +84,104 @@ def canonical(kind):
     return structure_kind(kind)
 
 
+class FieldExpansion(ExpansionController):
+    """Keep Ares worker selection, payment and pending checks."""
+
+    def _get_next_expansion_location(self, ai, mediator):
+        return expansion_site(ai, mediator)
+
+
+class TerranHalls:
+    """Share one charged order per available hall with army production."""
+
+    def __init__(self, workers):
+        self.workers = workers
+
+    def execute(self, ai, config, mediator):
+        missing = self.workers - ai.supply_workers - int(ai.already_pending(U.SCV))
+        orders = hall_orders(
+            ai.townhalls.ready.idle,
+            ai.unit_tags_received_action,
+            missing,
+            ai.supply_left,
+            ai.tech_requirement_progress(U.ORBITALCOMMAND) == 1,
+        )
+        ordered = False
+        for hall, kind in orders:
+            if not ai.can_afford(U[kind]):
+                break
+            train = kind == "SCV"
+            ability = A.COMMANDCENTERTRAIN_SCV if train else A.UPGRADETOORBITAL_ORBITALCOMMAND
+            if hall(ability, subtract_cost=True, subtract_supply=train, can_afford_check=True):
+                ordered = True
+        return ordered
+
+
+class TerranBatch:
+    """One order per free producer per macro tick, with a shared Burny ledger."""
+
+    def __init__(self, relocations):
+        self.relocations = relocations
+
+    def execute(self, ai, config, mediator):
+        counts = Counter(unit.type_id.name for unit in ai.units)
+        for kind in ("MARINE", "MARAUDER", "MEDIVAC", "HELLION", "VIKINGFIGHTER"):
+            counts[kind] += int(ai.already_pending(U[kind]))
+        air = sum(
+            u.is_visible
+            and not u.is_memory
+            and not u.is_snapshot
+            and not u.is_hallucination
+            and u.is_flying
+            and (u.can_attack or u.type_id == U.MEDIVAC)
+            for u in ai.enemy_units
+        )
+        ordered = False
+        # Leave the last few supply points to the bio line before support.
+        order = (U.FACTORY, U.STARPORT, U.BARRACKS)
+        if ai.supply_left < 6 or ai.minerals < 250:
+            order = (U.BARRACKS, U.FACTORY, U.STARPORT)
+        for kind in order:
+            producers = ai.structures(kind).ready
+            for actor in sorted(
+                producers,
+                key=lambda u: (not u.has_techlab if kind == U.FACTORY else u.has_techlab, u.tag),
+            ):
+                if (
+                    actor.tag in ai.unit_tags_received_action
+                    or actor.tag in self.relocations
+                    or actor.is_flying
+                    or len(actor.orders) >= 1 + int(actor.has_reactor)
+                    or (actor.orders and actor.orders[0].ability.id not in abilityid_to_unittypeid)
+                ):
+                    continue
+                if actor.add_on_tag:
+                    addon = ai.unit_tag_dict.get(actor.add_on_tag)
+                    if not addon or not addon.is_ready:
+                        continue
+                for name in terran_choices(kind.name, actor.has_techlab, counts, air):
+                    unit = U[name]
+                    supply = ai.calculate_supply_cost(unit)
+                    if supply > ai.supply_left or not ai.can_afford(unit):
+                        continue
+                    ability = ai.game_data.units[unit.value].creation_ability.id
+                    if actor(
+                        ability,
+                        queue=bool(actor.orders),
+                        subtract_cost=True,
+                        subtract_supply=True,
+                        can_afford_check=True,
+                    ):
+                        counts[name] += 1
+                        ordered = True
+                    break
+        return ordered
+
+
 class Production:
-    def __init__(self, ai, plan, emit):
+    def __init__(self, ai, plan, emit, *, raised_wall=False, natural_wall=False):
+        if raised_wall and natural_wall:
+            raise ValueError("Choose only one wall experiment.")
         self.ai = ai
         self.emit = emit
         self.jobs = [
@@ -91,6 +205,22 @@ class Production:
         self.supply = SUPPLIERS[plan["race"]]
         self.extra_supply = None
         self.terran = plan["race"] == "Terran"
+        self.bio_upgrades = bio_research(plan)
+        self.wall = None
+        if self.terran and raised_wall:
+            try:
+                self.wall = RampWall(ai.main_base_ramp)
+            except (ValueError, ZeroDivisionError, AssertionError):
+                # Burny cannot derive two corner positions on every map.
+                self.wall = RampWall(None)
+            self.emit("ramp_wall", sites=sorted(map(tuple, self.wall.sites)))
+        elif self.terran and natural_wall:
+            try:
+                own, enemy = ai.mediator.get_own_nat, ai.mediator.get_enemy_nat
+            except (AttributeError, IndexError, ValueError):
+                # The terrain manager can have an empty expansion list.
+                own = enemy = None
+            self.wall = NaturalWall(own, enemy, emit=self.emit)
         self.ready_at = 0
         self.end_reason = None
         self.end_loop = None
@@ -101,9 +231,12 @@ class Production:
         self.seen = {(u.tag, canonical(u.type_id.name)) for u in ai.all_own_units}
         self.workers_per_gas = 3
         self.next_macro = 0
+        self.saving = Saving()
         self.cutoff = plan["cutoff"]
         self.training = False
         self.next_lab = 0
+        self.pad_retry = {}
+        self.facility_retry = {}
         self.next_supply = 0
         self.next_boost = 0
         self.relocations = {}
@@ -330,6 +463,8 @@ class Production:
                                 )
                                 or pos
                             )
+                        elif not adaptive and j.kind == "FACTORY":
+                            pos = await self.placement.swap_site(j, pos) or pos
                         j.target = tuple(pos)
                         u(A["LAND_" + j.kind], pos)
                         j.retry = loop + 24
@@ -385,8 +520,23 @@ class Production:
     def economy(self, loop):
         ai = self.ai
         if self.terran:
-            for d in ai.structures(U.SUPPLYDEPOT).ready:
-                d(A.MORPH_SUPPLYDEPOT_LOWER)
+            if self.wall is None:
+                for d in ai.structures(U.SUPPLYDEPOT).ready:
+                    d(A.MORPH_SUPPLYDEPOT_LOWER)
+            else:
+                for depot, raise_depot in self.wall.orders(loop, ai.structures, ai.enemy_units):
+                    ability = (
+                        A.MORPH_SUPPLYDEPOT_RAISE if raise_depot else A.MORPH_SUPPLYDEPOT_LOWER
+                    )
+                    if depot(ability):
+                        self.emit(
+                            "depot_order",
+                            tag=depot.tag,
+                            site=tuple(depot.position),
+                            action="raise" if raise_depot else "lower",
+                            wall=depot.tag in self.wall.wall_tags,
+                            last_threat=self.wall.last_threat,
+                        )
             orbitals = ai.structures(U.ORBITALCOMMAND).ready
             scanner = (
                 scan_reserve(orbitals)
@@ -592,6 +742,8 @@ class Production:
                 tiles = self.placement.warp_sites(j, ai.units)
             else:
                 tiles = warp_tiles(site, nearby(site, 3), ai.units)
+            if ai.motion.exits:
+                tiles = [p for p in tiles if ai.motion.exits.reachable(p)]
             if tiles:
                 legal = await ai.can_place(ability, tiles)
                 for spot, valid in zip(tiles, legal, strict=True):
@@ -745,6 +897,126 @@ class Production:
                     break
         return False
 
+    def invest(self, loop, groups):
+        """Schedule reviewed purchases before freeflow can spend the entire bank."""
+        ai = self.ai
+        goals = (
+            self.bio_upgrades
+            if groups.strategy == "Macro"
+            else research(self.terran, groups.strategy)
+        )
+        upgrades = [
+            UpgradeId[name] for name in goals if not ai.pending_or_complete_upgrade(UpgradeId[name])
+        ]
+        save = False
+        if upgrades and groups.strategy == "Timing":
+            ai.register_behavior(
+                UpgradeController(upgrades, ai.start_location, auto_tech_up_enabled=False)
+            )
+            lab = (
+                U.BARRACKSTECHLAB
+                if self.terran
+                else (
+                    U.TWILIGHTCOUNCIL if upgrades[0] == UpgradeId.BLINKTECH else U.CYBERNETICSCORE
+                )
+            )
+            save = bool(ai.structures(lab).ready.idle) and not ai.can_afford(upgrades[0])
+
+        counts = Counter(unit.type_id.name for unit in ai.units)
+        name, producer, deficit = investment(self.terran, counts)
+        kind, facility = U[name], U[producer]
+        deficit -= int(ai.already_pending(kind))
+        needs_tech = not ai.structure_present_or_pending(facility)
+        if needs_tech:
+            # TechUp follows the actual Barracks → Factory → Starport or
+            # Gateway → Core → Robotics Facility chain, including pending sites.
+            ai.register_behavior(TechUp(desired_tech=kind, base_location=ai.start_location))
+            if ai.tech_requirement_progress(facility) == 1:
+                save |= not ai.can_afford(facility)
+        elif deficit > 0 and ai.structures(facility).ready.idle and ai.tech_ready_for_unit(kind):
+            ai.register_behavior(
+                SpawnController(
+                    army_composition_dict={kind: {"proportion": 1.0, "priority": 0}},
+                    maximum=deficit,
+                    freeflow_mode=True,
+                )
+            )
+            save |= ai.supply_left >= ai.calculate_supply_cost(kind) and not ai.can_afford(kind)
+        # Ares spends in registration order. Preserve the Starport or Medivac
+        # purchase and use the remaining bank for opportunistic bio research.
+        if upgrades and groups.strategy == "Macro" and not needs_tech and not save:
+            ai.register_behavior(
+                UpgradeController(upgrades, ai.start_location, auto_tech_up_enabled=False)
+            )
+        return kind, needs_tech, self.saving.hold(loop, save)
+
+    async def scale_addons(self, loop):
+        ai = self.ai
+        if loop < self.next_lab or ai.minerals < 400 or ai.vespene < 150:
+            return
+        for kind in (U.FACTORY, U.BARRACKS, U.STARPORT):
+            producers = ai.structures(kind).ready
+            target = addon_goal(
+                kind.name,
+                len(producers),
+                sum(p.has_techlab for p in producers),
+                sum(p.has_reactor for p in producers),
+            )
+            if not target:
+                continue
+            ability = A["BUILD_" + target + "_" + kind.name]
+            if any(any(o.ability.id == ability for o in p.orders) for p in producers):
+                continue
+            for actor in producers:
+                if (
+                    actor.has_add_on
+                    or not actor.is_idle
+                    or actor.is_flying
+                    or actor.tag in self.relocations
+                    or actor.tag in ai.unit_tags_received_action
+                    or loop < self.pad_retry.get(actor.tag, 0)
+                ):
+                    continue
+                self.pad_retry[actor.tag] = loop + round(8 * FPS)
+                if await self.placement.pad_available(actor):
+                    self.next_lab = loop + round(2 * FPS)
+                    actor(ability, subtract_cost=True, can_afford_check=True)
+                    return
+
+    async def terran_capacity(self, loop, lines):
+        ai = self.ai
+        await self.scale_addons(loop)
+        ai.register_behavior(GasBuildingController(to_count=min(6, 2 * len(ai.townhalls))))
+        # At most one successful builder assignment for research or capacity.
+        construction = MacroPlan()
+        goals = list(self.bio_upgrades)
+        if goals:
+            if not ai.structure_present_or_pending(U.ENGINEERINGBAY):
+                construction.add(BuildStructure(ai.start_location, U.ENGINEERINGBAY))
+            elif (
+                not ai.structure_present_or_pending(U.ARMORY)
+                and ai.minerals >= 500
+                and ai.vespene >= 200
+            ):
+                construction.add(BuildStructure(ai.start_location, U.ARMORY))
+            for level in (1, 2, 3):
+                for part in ("WEAPONS", "ARMORS"):
+                    goal = f"TERRANINFANTRY{part}LEVEL{level}"
+                    if goal not in goals:
+                        goals.append(goal)
+            ai.register_behavior(
+                UpgradeController(
+                    [UpgradeId[g] for g in goals], ai.start_location, auto_tech_up_enabled=False
+                )
+            )
+        ai.register_behavior(TerranBatch(self.relocations))
+        waiting = {k for k, retry in self.facility_retry.items() if loop < retry}
+        facility = next_facility(True, lines, ai.structures, scaled=True, waiting=waiting)
+        if facility and ai.minerals >= 400 and ai.can_afford(U[facility]):
+            self.facility_retry[facility] = loop + round(3 * FPS)
+            construction.add(BuildStructure(ai.start_location, U[facility], production=True))
+        ai.register_behavior(construction)
+
     async def follow_up(self, loop, *, training_only=False):
         if getattr(self.ai, "director", None):
             await self.ai.replay_production.update(self.ai.director.update(self.ai))
@@ -754,17 +1026,47 @@ class Production:
         self.next_macro = loop + 8
         ai = self.ai
         ai.register_behavior(AutoSupply(base_location=ai.start_location))
-        ai.register_behavior(BuildWorkers(to_count=min(66, 22 * max(1, len(ai.townhalls)))))
+        groups = None if training_only else getattr(ai.motion, "groups", None)
+        macro = groups and groups.strategy == "Macro"
+        scaled = (
+            macro
+            and self.terran
+            and self.end_reason
+            and loop >= 420 * FPS
+            and ai.minerals >= 400
+            and ai.townhalls
+            and ai.structure_present_or_pending(U.BARRACKS)
+            and ai.structure_present_or_pending(U.FACTORY)
+            and ai.structure_present_or_pending(U.STARPORT)
+        )
+        if groups and ai.townhalls and not scaled:
+            priority, needs_tech, saving = self.invest(loop, groups)
+        committed = not training_only and getattr(ai.motion, "ground_commitment", False)
+        if macro or committed:
+            lines = len(mineral_bases(ai))
+            workers, expansion = growth(ai, lines, limit=2 if committed else None)
+        else:
+            workers = min(66, 22 * max(1, len(ai.townhalls)))
+            expansion = (
+                3 if len(ai.workers) > 15 * len(ai.townhalls) or len(ai.townhalls) < 2 else 0
+            )
+        ai.register_behavior(TerranHalls(workers) if scaled else BuildWorkers(to_count=workers))
         if (
             not training_only
+            and expansion
+            and not getattr(ai.motion, "prism_commitment", False)
+            and (not ai.townhalls or not groups or allow_expansion(groups, loop - self.end_loop))
             and ai.minerals >= 400
-            and (len(ai.workers) > 15 * len(ai.townhalls) or len(ai.townhalls) < 2)
         ):
-            ai.register_behavior(ExpansionController(to_count=3))
+            controller = FieldExpansion if macro or committed else ExpansionController
+            ai.register_behavior(controller(to_count=expansion))
         if not ai.townhalls:
             return
+        if scaled:
+            await self.terran_capacity(loop, lines)
+            return
         if self.terran:
-            if training_only:
+            if training_only or (groups and saving):
                 lab = any(f.has_techlab for f in ai.structures(U.FACTORY).ready)
             else:
                 ai.register_behavior(UpgradeCCs(to=U.ORBITALCOMMAND))
@@ -784,9 +1086,32 @@ class Production:
             }
         if not training_only:
             ai.register_behavior(GasBuildingController(to_count=min(5, 2 * len(ai.townhalls))))
-        ai.register_behavior(SpawnController(army_composition_dict=army, freeflow_mode=True))
-        if training_only:
+        exits = getattr(ai.motion, "exits", None)
+        target = exits.rally() if exits else None
+        spawns = army
+        if groups:
+            if saving:
+                return
+            # Freeflow ignores fractions. Only invest() may order these units.
+            spawns = {kind: info for kind, info in army.items() if kind != priority}
+            army[priority]["priority"] = 0
+            if not self.terran:
+                army[priority]["proportion"] = 0.25
+                army[U.STALKER]["proportion"] = 0.40
+                if len(ai.units(U.STALKER)) > max(4, 2 * len(ai.units(U.ZEALOT))):
+                    spawns[U.ZEALOT]["priority"] = 0
+        ai.register_behavior(
+            SpawnController(army_composition_dict=spawns, freeflow_mode=True, spawn_target=target)
+        )
+        if training_only or (groups and needs_tech):
             return
+        if macro or committed:
+            facility = next_facility(self.terran, lines, ai.structures)
+            if facility and ai.can_afford(U[facility]):
+                # BuildStructure checks prerequisite progress and permits just
+                # one worker travelling to start this type of building at a time.
+                ai.register_behavior(BuildStructure(ai.start_location, U[facility]))
+                return
         if self.terran and U.SIEGETANK in army:
             # Scale the same Factory infrastructure without asking TechUp to
             # queue labs on every other Factory that has a blocked footprint.
@@ -853,6 +1178,7 @@ class Production:
             loop,
             lambda kind: ai.calculate_supply_cost(U[kind]),
             continuation=bool(getattr(ai, "director", None)),
+            bases=ai.townhalls,
         )
         self.placement.move_out(loop, supply)
         if (

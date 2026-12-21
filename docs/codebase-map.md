@@ -1,6 +1,6 @@
 # Codebase Map & Agent Checkpoints
 
-Compact navigation guide for the ~50k LOC `companion/` + `tools/` codebase.
+Use this guide to find files and tests. The [UML guide](architecture/README.md) traces ownership, stored data and runtime calls across packages.
 
 ## Fast-Start Agent Workflow
 
@@ -20,7 +20,7 @@ Compact navigation guide for the ~50k LOC `companion/` + `tools/` codebase.
 | `companion/browsing/` | Replay Index storage, Discover/Library Replay Cards, replay decoding, battle reports, opening comparisons | `store.py`, `tickets.py`, `openings.py`, `collection.py`, `discover.py`, `library.py`, `archive.py`, `preview.py` | Replay Index (`discover/races.sqlite`), Legacy Catalog (`discover/catalog.sqlite`) | `test_browsing.py`, `test_browsing_ui.py`, `test_ticket_browser.py`, `test_discovery.py`, `test_replay_archive.py` |
 | `companion/browsing/engagements/` | Detecting and presenting mid-game engagement waves and opener comparisons | `detect.py`, `tracker.py`, `waves.py`, `openers.py`, `evidence.py`, `presentation.py` | Derived into Replay Index | `test_engagement_tickets.py`, `test_engagements.py`, `test_zerg_waves.py` |
 | `companion/planning/` | Plan specs, producer records, unit counts, coaching profiles, review engine | `spec.py`, `engine.py`, `reference.py`, `catalog.py`, `profiles.py`, `recordings.py`, `review.py` | Embedded tracks in Personal Library / Replay Index | `test_planning.py`, `test_planner_ui.py`, `test_card_readiness.py`, `test_plan_decisions.py` |
-| `companion/play/` | Local SC2 match launcher, Built-in AI & Companion Bot sessions, Watch Bots, ByuN trainer | `screen.py`, `client.py`, `session.py`, `setup.py`, `choices.py`, `watch.py`, `replay_viewer.py`, `hud.py` | Read-only reads from Personal Library & Replay Index | `test_play.py`, `test_play_session.py`, `test_opponent_play.py`, `test_replay_viewer.py` |
+| `companion/play/` | Local SC2 match launcher, Built-in AI & Companion Bot sessions, Watch Bots, ByuN trainer | `screen.py`, `client.py`, `session.py`, `setup.py`, `choices.py`, `roster.py`, `spectate.py`, `watch.py`, `replay_viewer.py`, `hud.py` | Selection reads the Personal Library and Replay Index. Watch Bots can write a recording to `practice_history` in the Personal Library. | `test_play.py`, `test_play_session.py`, `test_opponent_play.py`, `test_replay_viewer.py` |
 | `companion/opponents/` | Opponent Ticket compilation, verification status, adaptive/map placement rules, bot controller | `tickets.py`, `compiler.py`, `controller.py`, `rules.py`, `tracker.py`, `zerg.py`, `sites.py` | Local ticket/trial cache under profile | `test_replay_opponents.py`, `test_adaptive.py`, `test_production_lanes.py` |
 | `tools/` & `tools/replay_bots/` | Packaging, visual/replay benchmarks, bot runtime, AST index CLI | `bundle.py`, `codebase_index.py`, `queenbot_*.py`, `replay_bots/player.py` | N/A (dev & bot tooling) | `test_codebase_index.py`, `test_release_workflow.py`, `test_repository_privacy.py` |
 

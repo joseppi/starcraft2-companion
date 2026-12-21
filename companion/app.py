@@ -250,6 +250,78 @@ def wait_for_tickets(app, page):
     app.processEvents()
 
 
+def smoke_openings(app, page, match):
+    """Game 5 shows ByuN by default and adds Dark when defenses are included."""
+    attack, defense = (recording.card for recording in match.pair)
+    assert not attack.defending and defense.defending
+    side, preview = page.side, page.details.preview
+    side.openings.click()
+    wait_for_tickets(app, page)
+    assert side.defenses.isVisible() and not side.defenses.isChecked()
+    assert side.list.count() == 1 and page.selected.key == attack.id
+    assert preview.isVisible() and preview.timeline.id == attack.id
+
+    side.defenses.click()
+    wait_for_tickets(app, page)
+    assert side.defenses.isChecked() and side.list.count() == 2
+    shown = set()
+    for row in range(side.list.count()):
+        side.list.setCurrentRow(row)
+        wait_for_tickets(app, page)
+        assert preview.isVisible() and preview.track.value() == preview.goal.frame
+        assert preview.recording.card.id == preview.timeline.id == page.selected.key
+        shown.add(page.selected.key)
+    assert shown == {attack.id, defense.id}
+
+
+def smoke_practice(app, window, output, folder):
+    """Render a local Watch Bots recording in the disposable smoke profile."""
+    import json
+
+    from . import map_depot
+    from .browsing.installed_icons import installation, read_icons
+    from .opponents.tickets import bounded
+    from .play.spectate import keep_match
+    from .play.watch import _replay_map
+
+    service = window.service
+    samples = json.loads(bounded(folder / "samples.json", 32 * 1024 * 1024))
+    origin = keep_match(
+        service.practice_history, folder / "practice_match.SC2Replay", positions=samples
+    )
+    terrain = folder / "practice_match.SC2Map"
+    if terrain.is_file():
+        data = bounded(terrain, map_depot.MAX_MAP)
+        _replay_map(service.folder / "practice/bot-matches", data)
+        map_depot.remember_map(service.folder, origin, hashlib.sha256(data).hexdigest())
+    icons = folder / "icons"
+    if icons.is_dir():
+        window.use_game_icons(str(icons))
+        window.browsing.images_ready.emit(read_icons(installation(), lambda: False))
+    window.guide.enable(False)
+    window.resize(2080, 1040)
+    window.show()
+    page = window.show_tickets(True, history=True, key=origin)
+    wait_for_tickets(app, page)
+    page.details.map_button.click()
+    wait_for_tickets(app, page)
+    replay = page.details.replay_map
+    camera = replay.camera
+    assert replay.isVisible() and replay.match.origin == origin and camera.field.recorded
+    assert not terrain.is_file() or camera.tile is not None
+    frame = int(os.getenv("SC2_SMOKE_FRAME", "0"))
+    if not 0 <= frame <= replay.axis.maximum():
+        raise ValueError("SC2_SMOKE_FRAME is outside the replay.")
+    replay.scrub(frame)
+    assert camera.frame == frame
+    app.processEvents()
+    assert replay.stage.grab().save(str(output / "practice.png"))
+    marks = [*camera.scene.structures, *(m for m in camera.mobile if m.sampled)]
+    rows = [[m.owner, m.tag, m.name, m.x, m.y, m.estimated] for m in marks]
+    (output / "practice.json").write_text(json.dumps(rows), encoding="utf-8")
+    window.hide()
+
+
 def smoke(app, window, api, token, output):
     output.mkdir(exist_ok=True, parents=True)
     window.scan_replays = False  # Never read a developer's replay collection during smoke.
@@ -453,9 +525,7 @@ def smoke(app, window, api, token, output):
                 assert not discover.side.list.count() and discover.retry.isVisible()
             assert window.grab().save(str(output / "import.png"))
             if match:
-                discover.side.openings.click()
-                wait_for_tickets(app, discover)
-                assert discover.side.list.count() == 2 and discover.details.preview.isVisible()
+                smoke_openings(app, discover, match)
             saved = window.show_tickets(True, replays=True)
             wait_for_tickets(app, saved)
             assert saved.isVisible() and not window.service.replays.cards()
@@ -468,6 +538,8 @@ def smoke(app, window, api, token, output):
             assert window.play.replays.isChecked() and not window.play.start_button.isEnabled()
             assert not window.play.busy
             window.hide()
+    if practice := os.getenv("SC2_SMOKE_PRACTICE"):
+        smoke_practice(app, window, output, Path(practice))
     (output / "result.txt").write_text("PASS")
 
 
@@ -533,6 +605,10 @@ def run(app, folder, output=None):
         return result
     finally:
         window.shutdown()
+        if output:
+            # A failed smoke check can leave the offscreen window visible.
+            window.close()
+            window.deleteLater()
         poller.stop_event.set()
         if poller.is_alive():
             poller.join(2)

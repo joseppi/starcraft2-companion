@@ -1,0 +1,45 @@
+@startuml
+' Desktop startup, threads and shutdown
+' The profile lock protects one desktop instance. Only the Personal Library and Legacy Practice Catalog get the initial preflight. Loading a saved Opening can open an existing Replay Index before the window appears.
+' companion/app.py:main companion/app.py:open_profile companion/app.py:run companion/service.py:Service.__init__ companion/plan_library.py:PlanLibrary.refresh companion/browsing/store.py:BrowseStore.__init__ companion/api.py:Server companion/session.py:Poller.run companion/window.py:Window.shutdown
+!include style.iuml
+hide footbox
+participant "Qt main" as Q
+participant "Profile lock" as Lock
+participant "Service" as S
+participant "API thread" as API
+participant "Poller thread" as Poll
+participant "Window" as W
+
+Q -> Lock : Try to lock the profile
+alt Profile busy
+  Q -> Q : Ask existing instance to restore via local socket
+else Lock held
+  Q -> Q : Check library and catalog versions
+  Q -> S : Migrate library and load preferences
+  opt New profile
+    S -> S : Seed library and prepare bundled catalog
+  end
+  opt Saved Opening referenced and index exists
+    S -> S : Refresh timings through BrowseStore
+  end
+  Q -> W : Construct
+  Q -> API : Try starting loopback server
+  Q -> Q : Register local listener
+  Q -> Poll : Start
+  Q -> W : Show window and enter event loop
+  par API available
+    API -> S : Handle requests
+  else SC2 samples
+    Poll -> S : Update clock under lock
+  else GUI timer
+    W -> S : Snapshot under lock
+  end
+  Q -> W : Shut down after event loop exits
+  Q -> Poll : Set stop event and wait up to two seconds
+  Q -> API : Close if running
+  Q -> Q : Remove port file
+  Q -> S : Dispose database engine
+  Q -> Lock : Unlock in finally
+end
+@enduml

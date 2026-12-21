@@ -527,6 +527,36 @@ def independent_sites(first, second, lifts):
     )
 
 
+def future_pads(job, orders, lifts):
+    """Reserve a later landing and add-on if this foundation would still be there."""
+    departure = lifts.get(job.tag)
+    for landing in orders:
+        if (
+            landing.op != "land"
+            or landing.kind not in PRODUCTION
+            or landing.start <= job.start
+            or landing.site == job.site
+            or landing.done is not None
+            or (departure and departure.start <= landing.start)
+        ):
+            continue
+        x, y = landing.target or landing.site
+        yield (x, y), 1.5
+        if requires_pad(landing, orders):
+            yield (x + 2.5, y - 0.5), 1
+
+
+def blocks_landing(site, needs_pad, future, *, half_size=1.5):
+    """Check the proposed foundation and any required add-on."""
+    x, y = site
+    for (px, py), radius in future:
+        if abs(x - px) < half_size + radius and abs(y - py) < half_size + radius:
+            return True
+        if needs_pad and abs(x + 2.5 - px) < 1 + radius and abs(y - 0.5 - py) < 1 + radius:
+            return True
+    return False
+
+
 def incoming_pads(job, orders, loop):
     """Keep a worker from building across a landing or its imminent add-on."""
     for other in orders:
@@ -617,8 +647,8 @@ def departing_footprint(job, orders, link, units, loop):
     return False
 
 
-def awaiting_lift(job, orders, loop):
-    """Allow the previous occupant's scheduled lift before trying nearby tiles."""
+def awaiting_lift(job, orders, loop, *, relocating=False):
+    """Allow a scheduled lift. Retry the original pad briefly before relocating."""
     if job.kind not in PRODUCTION or loop > job.start + 18 * FPS:
         return False
     occupant = next(
@@ -634,8 +664,8 @@ def awaiting_lift(job, orders, loop):
         and k.producer == occupant.tag
         and k.site != job.site
         and occupant.start < k.start <= job.start + FPS
-        and k.started is None
         and k.done is None
+        and (k.started is None or (relocating and loop < k.started + 2 * FPS))
         for k in orders
     )
 
@@ -658,7 +688,7 @@ def archon_donors(order, links, roster, busy):
     return pair
 
 
-def supply_priority(orders, kind, left, cap, loop, cost, *, continuation=False):
+def supply_priority(orders, kind, left, cap, loop, cost, *, continuation=False, bases=()):
     """Advance at most one supply provider, including a partial supply block."""
     if cap >= 200 or any(
         j.kind == kind and j.issued is not None and j.done is None for j in orders
@@ -676,12 +706,15 @@ def supply_priority(orders, kind, left, cap, loop, cost, *, continuation=False):
     # In the last fifth of construction the base will finish before a
     # newly started Pylon or Depot. Keep a distant supply order in place.
     imminent = 0.8 if continuation and supply and supply.start > loop + 24 * FPS else 0.9
+    # The stall watchdog deliberately ignores changes below one percentage
+    # point. A small change can still cross the supply threshold this frame.
+    observed = {base.tag: base.build_progress for base in bases}
     if any(
         j.kind in BASES
         and j.op == "build"
         and j.started is not None
         and j.done is None
-        and j.progress >= imminent
+        and observed.get(j.actual, j.progress) >= imminent
         and loop < j.end + 12 * FPS
         for j in orders
     ):

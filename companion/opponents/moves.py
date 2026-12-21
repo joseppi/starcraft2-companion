@@ -26,6 +26,7 @@ CONTROL_GROUPS = {
     "SetControlGroupEvent",
     "GetControlGroupEvent",
     "AddToControlGroupEvent",
+    "DeleteControlGroupEvent",
 }
 MOVE_EVENTS = {"TargetPointCommandEvent", "TargetUnitCommandEvent"}
 PRISM_CAPACITY = {"ADEPT": 4, "ZEALOT": 4, "SENTRY": 4, "STALKER": 4, "IMMORTAL": 2}
@@ -89,7 +90,7 @@ def selected_at(units, pid, frame):
 
 def selected_commands(replay, pid, limit):
     """Track a private copy of this player's selection. Yield None on a tracking error."""
-    from sc2reader.engine.plugins.selection import SelectionTracker
+    from .selection import SelectionTracker
 
     player = SimpleNamespace()
     tracker = SelectionTracker()
@@ -104,8 +105,6 @@ def selected_commands(replay, pid, limit):
             command = copy(event)
             command.player = player
             getattr(tracker, "handle" + name)(command, replay)
-        elif name == "DeleteControlGroupEvent":
-            player.selection[event.control_group] = []
         elif name.endswith("CommandEvent") or getattr(event, "ability_id", 0):
             yield event, None if player.selection_errors else player.selection[10]
 

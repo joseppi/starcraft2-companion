@@ -118,6 +118,7 @@ class ReplayMap(QWidget):
         if self.order != spawn_order(self.match):
             self.bind_art(self.art)
         self.camera.bind(self.match, terrain, self.art, self.order)
+        self.controls.set_recorded(self.match.battlefield.recorded is not None)
         self.reports.bind(index)
         caps = {r.card.pid: [] for r in self.match.pair}
         for frame, pid, cap in getattr(self.match.battlefield, "supply_caps", ()):
@@ -148,6 +149,7 @@ class ReplayMap(QWidget):
         self._caps = {}
         self._econ = {}
         self.controls.drawing.reset()
+        self.controls.set_recorded(False)
         self.controls.drawing.setEnabled(False)
         self.camera.clear()
         self.split.place_reports()

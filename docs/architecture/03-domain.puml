@@ -1,0 +1,49 @@
+@startuml
+' Practice objects and their identities
+' A Plan Reference selects a Build Card by integer ID or a saved Opening by replay digest and participant ID. A Replay Card summarizes one or two sides. Preparing a replay opponent requires separate evidence and map data.
+' companion/model.py:Build companion/model.py:Cue companion/maps.py:Presets.replace companion/browsing/openings.py:Card.id companion/browsing/openings.py:Recording companion/browsing/tickets.py:Ticket companion/opponents/tickets.py:Ticket companion/plan_library.py:recorded_timing companion/play/roster.py:Originals.opponent
+!include style.iuml
+hide empty methods
+hide circle
+skinparam ranksep 55
+class "Build Card\nmodel.Build" as Build {
+  cutoff
+  track [0..1]
+  plan [0..1]
+}
+class Cue {
+  at
+  order
+  enabled
+}
+class "Game Plan\nPresets" as Presets {
+  race
+  by_race
+}
+class "Plan Reference\nOpeningKey" as Key <<value>>
+class "Opening\nRecording" as Rec {
+  steps
+}
+class "Participant summary\nCard" as Card {
+  origin
+  pid
+  matchup
+}
+class "Replay Card\nbrowsing.tickets.Ticket" as Replay
+class "Opponent Ticket\nopponents.tickets.Ticket" as Bot {
+  key
+  map_id
+  duration
+  status
+  trial [0..1]
+}
+class "Original replay" as Raw
+Presets *-- "0..1" Key : per editable slot
+Key ..> Build : integer ID
+Key ..> Rec : digest + pid
+Build *-- "1..3000" Cue
+Rec *-- Card
+Replay o-- Card : 1 or 2 sides
+Raw ..> Rec : extract
+Raw ..> Bot : prepare with map
+@enduml

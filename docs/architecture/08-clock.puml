@@ -1,0 +1,40 @@
+@startuml
+' Practice Clock transitions
+' These states group clock reports. The Overlay waits for a confirmed live sample at cutoff. Afterward, only an eligible Terran target with macro reminders enabled can show the reminder panel.
+' companion/session.py:Poller.run companion/session.py:Clock.update companion/session.py:Clock.fail companion/session.py:Clock.elapsed companion/service.py:Service.control companion/service.py:Service.snapshot companion/session.py:macro_window companion/window.py:Window.tick
+!include style.iuml
+state "Automatic" as Auto {
+  [*] --> Waiting
+  Waiting --> Loading : loading or inferred zero
+  Waiting --> Running : already live
+  Loading --> Waiting : cancelled
+  Loading --> Running : live sample
+  Running --> Paused : time stalls
+  Paused --> Running : advances
+  Running --> Waiting : exit or replay
+  Running --> Disconnected : poll fails
+  Disconnected --> Running : live again
+  note right of Running
+    A backward sample holds the clock.
+    A second can confirm a rewind.
+    A match may wait up to five game
+    seconds for player details.
+  end note
+}
+
+state "Manual" as Manual {
+  [*] --> Ticking : start
+  Ticking --> Held : pause
+  Held --> Ticking : resume
+  Ticking --> Complete : cutoff
+  Complete --> Ticking : restart
+}
+[*] --> Auto
+Auto ---> Manual : start manual
+Manual ---> Auto : return to auto
+note bottom of Manual
+  Manual time uses a monotonic clock.
+  Polling stops during manual practice
+  and while Play owns the game.
+end note
+@enduml

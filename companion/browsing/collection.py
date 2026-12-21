@@ -1,6 +1,7 @@
 """Two independent views over the same match and player identities."""
 
 from collections import OrderedDict
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from threading import Event
@@ -25,10 +26,19 @@ from .details import Details, resolve
 from .icons import BrowseArt
 from .jobs import Jobs
 from .library import ERRORS
-from .openings import RACES
+from .openings import RACES, verified_side
 from .practice import candidates
 from .ticket_list import TicketList
 from .tickets import Deck, Filters, ticket
+
+
+@dataclass(frozen=True)
+class PlanAction:
+    opening: str
+    race: str
+    matchup: str
+    first: int | str | None
+    assigned: bool
 
 
 class TicketSplit(SidebarSplit):
@@ -57,6 +67,7 @@ class Collection(QWidget):
         self.deck = Deck([], [])
         self.ready = False
         self.selected = None
+        self.shown_plan = None
         self.art = {}
         self.cache = OrderedDict()
         self.positions = host.replay_positions
@@ -148,6 +159,7 @@ class Collection(QWidget):
     def empty(self, message, caption="", action=None):
         self.details.replay_map.clear()
         self.stack.setCurrentWidget(self.blank)
+        self.shown_plan = None
         self.side.plan.hide()
         self.message.setText(message)
         self.retry.setText(caption)
@@ -203,10 +215,11 @@ class Collection(QWidget):
                 return
             self.note(self.error)
         store, archive, saved, history = self.store, self.archive, self.saved, self.history
+        folder = self.service.folder
         videos = dict(self.host.custom_vods)
 
         def read():
-            deck = Deck.read(store, archive, videos, saved=saved, history=history)
+            deck = Deck.read(store, archive, videos, saved=saved, history=history, folder=folder)
             library = deck if saved else Deck.read(store, archive, {}, saved=True)
             return deck, {t.key for t in library.openings + library.replays}
 
@@ -598,25 +611,43 @@ class Collection(QWidget):
         self.waiting = (key, None)
         self.reload()
 
+    def plan_assignment(self, card):
+        """Check the assigned reference even when practice prefers a different copy."""
+        with self.service.lock:
+            keys = self.service.presets.entries(DEFAULT, card.matchup, race=card.race)
+            first = keys[0] if keys else None
+            build = self.service.builds.get(first)
+        assigned = first == card.id or (
+            card.practice_available
+            and build is not None
+            and build.matchup == card.matchup
+            and verified_side(build) == (card.origin, card.pid)
+        )
+        return first, assigned
+
+    def plan_action(self, card):
+        return PlanAction(card.id, card.race, card.matchup, *self.plan_assignment(card))
+
     def plan(self):
+        self.shown_plan = None
         item = self.selected
         visible = bool(self.saved and item and not item.replay and not item.card.practice_match)
         self.side.plan.setVisible(visible)
         if not visible:
             return
         c = item.card
-        first = self.service.presets.entries(DEFAULT, c.matchup, race=c.race)
-        selected = (
-            self.service.target(first[0])
-            if first and self.service.usable(first[0], c.race)
-            else None
-        )
+        with self.service.lock:
+            action = self.plan_action(c)
+            selected = (
+                self.service.target(action.first)
+                if action.first is not None and self.service.usable(action.first, c.race)
+                else None
+            )
         self.side.plan_group.setText(f"Default   ·   {c.matchup}")
         name = selected.name if selected else "No first choice"
         self.side.current.setText("First choice    " + name if selected else "No first choice yet")
         self.side.current.setToolTip(name)
-        options = candidates(self.service, c)
-        if not options and not self.service.usable(c.id, c.race):
+        if not self.service.usable(c.id, c.race) and not candidates(self.service, c):
             try:
                 recorded_timing(self.details.data.recording, self.service.settings.speed)
             except (ValueError, KeyError) as exc:
@@ -624,33 +655,44 @@ class Collection(QWidget):
                 self.side.use.setToolTip(str(exc))
                 self.side.use.setEnabled(False)
                 return
-        assigned = bool(first and first[0] in [c.id, *options])
         self.side.use.setText(
-            "Open Game Plan  →" if assigned else f"Use {c.player} for {c.matchup}  →"
+            "Open Game Plan  →" if action.assigned else f"Use {c.player} for {c.matchup}  →"
         )
         self.side.use.setEnabled(True)
         self.side.use.setToolTip(self.side.use.text())
+        self.shown_plan = action
+
+    def apply_plan_action(self, card, shown):
+        """Only perform the displayed action, even if an API edit changed the default."""
+        with self.service.lock:
+            if self.plan_action(card) != shown:
+                return None
+            if shown.assigned:
+                self.service.set_race(card.race)
+                return shown.first
+            self.service.refresh_plan_library()
+            # Refresh can remove an unavailable first choice.
+            if self.plan_action(card) != shown:
+                return None
+            self.service.promote_matchup(card.id, card.matchup)
+            return card.id
 
     def use_for_matchup(self):
-        card = self.selected.card
-        first = self.service.presets.entries(DEFAULT, card.matchup, race=card.race)
-        if first and first[0] == card.id:
-            self.open_plan(card, first[0])
-            return
-        self.service.refresh_plan_library()
-        self.promote(card, card.id)
-
-    def promote(self, card, key):
         from sqlalchemy.exc import SQLAlchemyError
 
+        if not self.selected or self.shown_plan is None:
+            return
+        card = self.selected.card
         try:
-            self.service.promote_matchup(key, card.matchup)
+            key = self.apply_plan_action(card, self.shown_plan)
         except (ValueError, KeyError, SQLAlchemyError) as exc:
             self.operation_failed(exc)
+            return
+        if key is None:
+            self.plan()
             return
         self.open_plan(card, key)
 
     def open_plan(self, card, key):
-        self.service.set_race(card.race)
         self.host.show_maps()
         self.host.maps.strategy.select(DEFAULT, card.matchup, key)

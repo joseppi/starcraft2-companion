@@ -20,6 +20,7 @@ from ..opponents.sources import ReplayUnavailable
 from ..opponents.tickets import MapUnavailable
 from ..play import client
 from ..play.replay_viewer import ClientDownloadRequired, parse_build, unsupported
+from ..play.ticket_art import map_name
 from ..sidebar import OpeningTitle
 from ..vod_ui import activate_link, video_icon
 from ..widgets import box, button, label, row, set_badge
@@ -29,6 +30,7 @@ from .comparison import Comparison
 from .engagements.presentation import ROLES, STYLES, exact, sections
 from .preview import ReplayPreview
 from .replay_map import ReplayMap
+from .review_bar import ReviewBar
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,8 @@ class Details(QWidget):
         self.info.setStyleSheet("padding:0 3px;")
         self.info.setFixedWidth(25)
         self.subtitle = OpeningTitle("hint")
+        self.second_side = OpeningTitle("hint")
+        self.second_side.hide()
         self.videos = Videos()
         self.command = button("", view.save, "primary")
         self.back = button("View replay", view.view_replay)
@@ -189,13 +193,17 @@ class Details(QWidget):
             gap=6,
         )
         self.actions.setStretch(0, 1)
-        self.meta = row(self.subtitle, self.videos)
+        captions = box(gap=0)
+        captions.addWidget(self.subtitle)
+        captions.addWidget(self.second_side)
+        self.meta = row(captions, self.videos)
         self.meta.setStretch(0, 1)
         self.stack = QStackedWidget()
         self.stack.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
         self.comparison = Comparison(view.host.service.folder)
         self.comparison.opening.connect(view.view_opening)
         self.replay_map = ReplayMap(view, self.comparison.axis)
+        self.review = ReviewBar(self.comparison.axis, self.replay_map.scrub)
         self.preview = ReplayPreview(
             view.host.service.folder,
             "saved" if view.saved else "discover",
@@ -218,6 +226,7 @@ class Details(QWidget):
         root.addLayout(self.actions)
         root.addLayout(self.meta)
         root.addWidget(self.notice)
+        root.addWidget(self.review)
         root.addWidget(self.stack, 1)
 
     def message(self, warning="", *, relink=False, map_needed=False):
@@ -370,6 +379,7 @@ class Details(QWidget):
         self.data, self.item, self.in_library = detail, item, member
         c = detail.recording.card
         saved = self.view.saved and member
+        review = item.review if item.replay and saved and c.practice_match else None
         self.back.setVisible(not item.replay)
         self.update_watch()
         self.command.setVisible(not saved)
@@ -388,7 +398,8 @@ class Details(QWidget):
             subtitle += "   ·   Practice history" if saved else "   ·   Preview • Not saved"
             self.command.setText("Keep in history")
         self.subtitle.setText(subtitle)
-        self.subtitle.setToolTip(subtitle + ("   ·   " + c.version if c.version else ""))
+        tip = subtitle + ("   ·   " + c.version if c.version else "")
+        self.subtitle.setToolTip(f"{review.title}\n{tip}" if review else tip)
         self.message(detail.warning, relink=bool(detail.warning))
         if self.view.saved and not member and not c.practice_match:
             self.message("Preview from Play. Save this replay to keep it in Library.")
@@ -396,6 +407,9 @@ class Details(QWidget):
             match = detail.match
             self.title.setText(f"{c.player} vs {c.opponent}")
             winner = next((r.card.player for r in match.pair if r.card.pid == match.winner), "")
+            if review:
+                self.title.setText(f"{map_name(c.map_name)} {review.trial} · Bots")
+                winner = next((s.race for s in review.sides if s.pid == match.winner), "")
             outcome = f"{winner} won" if winner else "Result unavailable"
             self.badge.setText(outcome)
             self.badge.setMinimumHeight(27)
@@ -413,7 +427,9 @@ class Details(QWidget):
             self.info.setToolTip(explain(detail.recording))
             self.stack.setCurrentWidget(self.preview)
             self.preview.load(detail.recording, art[c.race], detail.timeline)
-        self.title.setToolTip(self.title.text())
+        self.review.bind(review)
+        self.title.setToolTip(review.title if review else self.title.text())
+        self.title.setAccessibleName(self.title.toolTip())
         self.fit()
 
     def fit(self):
@@ -421,6 +437,16 @@ class Details(QWidget):
             return
         compact = self.width() < 680
         below = self.item.replay and self.width() < 930
+        review = self.item.review if self.in_library and self.view.saved else None
+        self.second_side.setVisible(bool(review and below))
+        if review:
+            left, right = review.sides
+            caption = f"{left.label}     vs     {right.label}"
+            if review.variant:
+                caption = f"{review.variant}   ·   {caption}"
+            self.subtitle.setText(left.label if below else caption)
+            self.second_side.setText(right.label)
+            self.second_side.setToolTip(self.subtitle.toolTip())
         if below != (self.meta.indexOf(self.switcher) >= 0):
             if below:
                 self.actions.removeWidget(self.switcher)

@@ -73,6 +73,11 @@
 !/docs/*.md
 !/docs/adr/
 !/docs/adr/*.md
+!/docs/architecture/
+!/docs/architecture/README.md
+!/docs/architecture/*.puml
+!/docs/architecture/style.iuml
+!/docs/architecture/render.py
 !/docs/images/
 !/docs/images/download.svg
 !/docs/images/game-plan.png

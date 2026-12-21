@@ -64,6 +64,12 @@ class Opening:
         return self.key == PRESET
 
     @property
+    def opening_only(self):
+        """A ticket's build style is not the selected participant's replay strategy."""
+        card = self.card or (self.recording.card if self.recording else None)
+        return card is not None and card.badge == "Pressure"
+
+    @property
     def can_play(self):
         return not self.preset and bool(self.build or self.recording or self.origin)
 

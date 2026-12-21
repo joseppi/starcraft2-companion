@@ -3,8 +3,7 @@
 from collections import defaultdict
 from math import dist
 
-from sc2reader.engine.plugins.selection import SelectionTracker
-
+from companion.opponents.selection import SelectionTracker
 from companion.planning.reference import Drop
 from companion.planning.spec import LOOPS
 
@@ -33,7 +32,8 @@ def first_drop(game, pid):
     flights = []
     landing = None
     for e in game.events:
-        if getattr(e, "pid", None) != pid:
+        # Game-event slots include observers. Birth owners use participant IDs.
+        if getattr(getattr(e, "player", None), "pid", None) != pid:
             continue
         handler = getattr(tracker, "handle" + e.name, None)
         if handler:
@@ -72,9 +72,10 @@ def first_drop(game, pid):
 if __name__ == "__main__":
     import sys
 
-    import sc2reader
+    from companion.imports import MAX_REPLAY, decode_replay
 
-    game = sc2reader.load_replay(sys.argv[1], load_map=False)
+    with open(sys.argv[1], "rb") as stream:
+        game = decode_replay(stream.read(MAX_REPLAY + 1))
     player = next(p for p in game.players if p.play_race == "Terran")
     result = first_drop(game, player.pid)
     print(result)

@@ -11,6 +11,8 @@ from tools.replay_bots.continuity import (
     Recovery,
     choose_larva,
     expansion_limit,
+    ling_bane_macro,
+    macro_bane,
     missing_tech,
     queen_room,
     reserved_tags,
@@ -38,6 +40,32 @@ DEN = "HYDRALISKDEN"
 )
 def test_follow_up_depends_on_actual_unlocked_tech(ready, expected):
     assert trained_units(ready, {"ROACH": 7, "HYDRALISK": 2}) == expected
+
+
+def test_only_reviewed_zvt_macro_with_a_ling_core_adds_banes():
+    plan = {
+        "race": "Zerg",
+        "against": "Terran",
+        "goals": [{"kind": t} for t in (POOL, "ZERGLING", "HATCHERY", "QUEEN")],
+    }
+    assert ling_bane_macro(plan, "Macro")
+    for mode in (None, "Pressure", "All-in", "Standard", "Timing"):
+        assert not ling_bane_macro(plan, mode)
+    assert not ling_bane_macro(dict(plan, against="Zerg"), "Macro")
+    assert not ling_bane_macro(dict(plan, race="Terran"), "Macro")
+    assert not ling_bane_macro(dict(plan, goals=plan["goals"][2:]), "Macro")
+    for tech in (WARREN, DEN, "SPIRE", "NYDUSNETWORK"):
+        assert not ling_bane_macro(dict(plan, goals=plan["goals"] + [{"kind": tech}]), "Macro")
+
+
+@pytest.mark.parametrize(
+    ("lings", "banes", "expected"),
+    [(5, 0, False), (48, 11, True), (48, 12, False), (150, 16, False)],
+)
+def test_macro_banes_respect_the_escort_and_resource_reserve(lings, banes, expected):
+    assert macro_bane(lings, banes, 350, 125) is expected
+    assert not macro_bane(lings, banes, 174, 125)
+    assert not macro_bane(lings, banes, 350, 74)
 
 
 def test_unlocked_nest_needs_lings_even_on_a_gas_rich_opening():

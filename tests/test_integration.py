@@ -44,6 +44,25 @@ def test_application(app, tmp_path, monkeypatch):
     }
 
 
+def test_failed_smoke_closes_its_window(app, tmp_path, monkeypatch):
+    shown = []
+
+    def fail_after_show(_app, window, *_):
+        window.show()
+        assert window.isVisible()
+        shown.append(window)
+        raise AssertionError("failed smoke check")
+
+    monkeypatch.setattr("companion.app.icon_folder", lambda: "")
+    monkeypatch.setattr("companion.app.smoke", fail_after_show)
+    folder = tmp_path / "test"
+    with pytest.raises(AssertionError, match="failed smoke check"):
+        run(app, folder, tmp_path / "screens")
+    (window,) = shown
+    assert not window.isVisible()
+    assert not (folder / "api.port").exists()
+
+
 def test_recall_uses_only_enabled_steps_before_cutoff(app, service):
     window = Window(service, False)
     try:

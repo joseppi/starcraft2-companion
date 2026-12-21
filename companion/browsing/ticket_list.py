@@ -306,7 +306,7 @@ class TicketList(QWidget):
         self.event.setVisible(not self.view.history)
         self.show_video_filter()
         self.query.setPlaceholderText(
-            "Players or map" if self.view.history else "Players, map or opening"
+            "Players, map, opening or trial" if self.view.history else "Players, map or opening"
         )
         active = self.history if self.view.history else self.matches if games else self.openings
         active.setChecked(True)

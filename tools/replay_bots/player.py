@@ -5,8 +5,143 @@ import json
 import os
 import sys
 import traceback
+from hashlib import sha256
 from math import dist
 from pathlib import Path
+
+WALL_TRIAL = "raised-wall"
+NATURAL_WALL_TRIAL = "natural-wall"
+NATURAL_BUST_TRIAL = "natural-bust"
+RAMP_ESCORT_TRIAL = "ramp-escort"
+GROUP_TRIAL = "group-dispatch.json"
+HOLD_RAID = "hold-early-hellions"
+
+
+def group_strategy(folder, session, plan):
+    marker = folder / GROUP_TRIAL
+    if not marker.exists():
+        return None
+    from tools.replay_bots.field_strategy import compatible
+
+    data = json.loads(marker.read_bytes())
+    encoded = json.dumps(plan, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    if (
+        session["stepped"] is not True
+        or session.get("paced")
+        or "continuation" in session
+        or "adaptive" in session
+        or data["slot"] != folder.name
+        or data["plan_sha256"] != sha256(encoded).hexdigest()
+        or not compatible(plan, data["strategy"])
+        or any(
+            (folder / name).exists()
+            for name in (NATURAL_BUST_TRIAL, NATURAL_WALL_TRIAL, RAMP_ESCORT_TRIAL, WALL_TRIAL)
+        )
+    ):
+        raise ValueError("Invalid group dispatch participant.")
+    return data["strategy"]
+
+
+def ramp_escort_enabled(folder, session, plan):
+    marker = folder / RAMP_ESCORT_TRIAL
+    if not marker.exists():
+        return False
+    if (
+        not marker.is_file()
+        or marker.stat().st_size
+        or session["stepped"] is not True
+        or session.get("paced")
+        or "adaptive" in session
+        or "continuation" in session
+        or plan["race"] != "Zerg"
+        or plan["against"] != "Terran"
+        or folder.name not in {"1", "2"}
+        or not (folder.parent / str(3 - int(folder.name)) / WALL_TRIAL).is_file()
+        or any(
+            (folder / name).exists()
+            for name in (NATURAL_BUST_TRIAL, NATURAL_WALL_TRIAL, WALL_TRIAL)
+        )
+    ):
+        raise ValueError("Invalid ramp-escort trial participant.")
+    return True
+
+
+def raised_wall_enabled(folder, session, plan):
+    """Only a private, stepped Terran participant can opt into this experiment."""
+    return (
+        session["stepped"] is True
+        and "continuation" not in session
+        and plan["race"] == "Terran"
+        and plan["against"] == "Zerg"
+        and (folder / WALL_TRIAL).is_file()
+    )
+
+
+def natural_wall_enabled(folder, session, plan):
+    """Keep the one-Depot control separate from the main ramp and the attacking seat."""
+    marker = folder / NATURAL_WALL_TRIAL
+    if not marker.exists():
+        return False
+    if (folder / WALL_TRIAL).exists() or (folder / NATURAL_BUST_TRIAL).exists():
+        raise ValueError("Conflicting private trial markers on the natural defender.")
+    if (
+        not marker.is_file()
+        or marker.stat().st_size
+        or session["stepped"] is not True
+        or session.get("paced")
+        or "adaptive" in session
+        or "continuation" in session
+        or plan["race"] != "Terran"
+        or plan["against"] != "Zerg"
+    ):
+        raise ValueError("Invalid natural-wall trial participant.")
+    return True
+
+
+def natural_bust_enabled(folder, session, plan):
+    """A private Zerg trial can request the additional natural attack objective."""
+    return (
+        session["stepped"] is True
+        and "continuation" not in session
+        and plan["race"] == "Zerg"
+        and plan["against"] == "Terran"
+        and (folder / NATURAL_BUST_TRIAL).is_file()
+    )
+
+
+def practice_orders(folder, session, plan):
+    """Keep live reviews separate from stepped trials and ordinary Play."""
+    if "field_practice" not in session:
+        return (
+            group_strategy(folder, session, plan),
+            ramp_escort_enabled(folder, session, plan),
+            natural_bust_enabled(folder, session, plan),
+        )
+    from companion.opponents.controller import PLAY_STEP
+    from tools.replay_bots.field_strategy import ORACLE_GROUND, checked_selection
+
+    markers = (
+        GROUP_TRIAL,
+        HOLD_RAID,
+        WALL_TRIAL,
+        NATURAL_WALL_TRIAL,
+        NATURAL_BUST_TRIAL,
+        RAMP_ESCORT_TRIAL,
+    )
+    if (
+        set(session) != {"stepped", "step", "field_practice"}
+        or session["stepped"] is not False
+        or type(session["step"]) is not int
+        or session["step"] != PLAY_STEP
+        or any((folder / name).exists() for name in markers)
+    ):
+        raise ValueError("Field practice needs a standalone real-time opponent.")
+    strategy = checked_selection(session["field_practice"], plan)
+    if strategy in ("RampEscort", "NaturalBust"):
+        return None, strategy == "RampEscort", strategy == "NaturalBust"
+    if strategy == "OracleGround":
+        strategy = ORACLE_GROUND
+    return strategy, False, False
 
 
 def replay_costs(defaults, units):
@@ -202,6 +337,56 @@ class MiningPace:
         return True
 
 
+# Field number zero cannot start a protobuf. This payload is private to stepped trials.
+TRIAL_STOP = b"\x00QueenBot/stop/"
+
+
+class TrialStop(BaseException):
+    """Unwind past Burny's on_start exception-to-defeat handler."""
+
+    def __init__(self, reason, result):
+        self.reason = reason
+        self.result = result
+
+
+class TrialPipeError(BaseException):
+    """Transport failures also have to bypass Burny, but must fail the worker."""
+
+
+def pipe_exchange(stream, source, request, stepped):
+    from s2clientprotocol import sc2api_pb2 as sc
+
+    from companion.play import bot_pipe
+
+    try:
+        bot_pipe.write(stream, request.SerializeToString())
+        payload = bot_pipe.read(source)
+        if stepped and payload.startswith(TRIAL_STOP):
+            reason, result = json.loads(payload[len(TRIAL_STOP) :])
+            if reason not in ("ended", "peer-ended", "limit") or (
+                result is not None
+                and (reason != "ended" or result not in ("Victory", "Defeat", "Tie"))
+            ):
+                raise ValueError("Invalid trial stop.")
+            raise TrialStop(reason, result)
+        return sc.Response.FromString(payload)
+    except Exception as exc:
+        if stepped:
+            raise TrialPipeError() from exc
+        raise
+
+
+def finish_trial(bot, reason, result):
+    if getattr(bot, "_trial_finalized", False):
+        return
+    bot._trial_finalized = True
+    loop = getattr(getattr(bot, "state", None), "game_loop", None)
+    if bot.motion and bot.motion.wave:
+        bot.motion.wave.finish(loop, reason)
+    bot.evidence.emit(loop, "ended", reason=reason, result=result)
+    bot.evidence.log.flush()
+
+
 def main():
     # Keep both Python and native stdout away from the length-prefixed protocol.
     stream = os.fdopen(os.dup(1), "wb")
@@ -240,12 +425,19 @@ def main():
     from companion.play import bot_pipe
     from tools.queenbot_ares import ReplayOpening
     from tools.queenbot_combat_ares import ReplayCombat
+    from tools.replay_bots import zerg_growth
     from tools.replay_bots.adapt import activate
     from tools.replay_bots.director import Director
     from tools.replay_bots.early_supply import TemporaryExtractor
     from tools.replay_bots.evidence import Evidence
+    from tools.replay_bots.expansion_transfer import ExpansionTransfer
+    from tools.replay_bots.field_economy import expansion_site, field_growth
+    from tools.replay_bots.field_strategy import inland_third
+    from tools.replay_bots.ling_roach import defensive_request, keep_queens_home
     from tools.replay_bots.placement import (
+        BuildingManager,
         ExpansionClearance,
+        FieldMining,
         PlacementManager,
         ResourceManager,
         check_denial,
@@ -261,6 +453,8 @@ def main():
     session = json.loads((directory / "session.json").read_bytes())
     step = session["step"]
     trial = session["stepped"]
+    strategy, escort, bust = practice_orders(directory, session, plan)
+    natural_wall = natural_wall_enabled(directory, session, plan)
     # Paced practice uses Burny's stepped protocol but keeps Play's light logging.
     realtime = not trial and not session.get("paced", False)
     race = plan["race"]
@@ -296,6 +490,8 @@ def main():
             self.adaptive = None
             self.opening = None
             self.motion = None
+            self.expansion_transfer = None
+            self.expansion_retry = {}
             self.director = (
                 Director(session["continuation"], plan) if "continuation" in session else None
             )
@@ -318,13 +514,38 @@ def main():
         async def chat_send(self, message, team_only=False):
             return None
 
-        def get_next_expansion_location(self, mediator, check_location_is_safe=True):
+        async def find_placement(self, building, near, *args, **kwargs):
+            point = await super().find_placement(building, near, *args, **kwargs)
+            if (
+                point is not None
+                and self.motion
+                and self.motion.exits
+                and building.name.startswith("WARPGATETRAIN_")
+            ):
+                # Ares can try another power source when this destination fails.
+                groups = self.motion.groups
+                if self.opening.end_reason and groups and groups.strategy == "Macro":
+                    if not self.motion.exits.reserve_warp(point):
+                        return None
+                elif not self.motion.exits.reachable(point):
+                    return None
+            return point
+
+        def get_next_expansion_location(
+            self, mediator, check_location_is_safe=True, *, field_retry=False
+        ):
             # Ares can silently redirect a worker from a contested macro
             # Hatchery to the next resource cluster. Releasing this worker
             # lets the opening retry the site or a nearby, legal alternative.
             if self.opening and not self.opening.end_reason:
                 self.event("blocked_expansion")
                 return None
+            if zerg and zerg_growth.active(self):
+                # Keep Ares redirects under the original site's safety policy.
+                return zerg_growth.next_site(self, mediator)
+            if field_growth(self):
+                # Untagged Ares callbacks can belong to a leftover scripted order.
+                return expansion_site(self, mediator) if field_retry else None
             return super().get_next_expansion_location(mediator, check_location_is_safe)
 
         def register_managers(self):
@@ -334,6 +555,9 @@ def main():
                 self,
                 self.config,
                 mediator,
+                building_manager=BuildingManager(self, self.config, mediator)
+                if race == "Terran" or (race == "Protoss" and strategy is not None)
+                else None,
                 placement_manager=placement,
                 resource_manager=ResourceManager(self, self.config, mediator),
             )
@@ -354,7 +578,12 @@ def main():
                 and isinstance(behavior, CombatManeuver)
                 and any(
                     getattr(getattr(micro, "unit", None), "tag", None)
-                    in (self.replay_production.reserved_tags | self.motion.pressure.held)
+                    in self.replay_production.reserved_tags
+                    or (
+                        self.motion.pressure
+                        and getattr(getattr(micro, "unit", None), "tag", None)
+                        in self.motion.pressure.held
+                    )
                     for micro in behavior.micros
                 )
             ):
@@ -445,6 +674,7 @@ def main():
                 not in (tuple(active["origin"]), tuple(active["other"]))
             ):
                 raise ValueError("Expected the verified two-spawn map and 12-worker opening.")
+            opening_only = session.get("opening_only", False) or strategy == "Pressure"
             if zerg:
                 self.queen_manager._queen_role_controller = Roles(self, active)
                 self.opening = ReplayOpening(self, active, self.event)
@@ -458,27 +688,54 @@ def main():
                     dispatch=dispatch_time(active),
                     prefer_air=intent == "mutalisk",
                     through=(active.get("move") or {}).get("loop"),
-                    attack=intent in {"mutalisk", "roach"},
+                    attack=not opening_only
+                    and strategy != "All-in"
+                    and intent in {"mutalisk", "roach"},
                 )
             else:
                 self.build_order_runner.set_build_completed()
-                self.opening = Production(self, active, self.event)
-            self.motion = Movement(self, active, self.event)
+                self.opening = Production(
+                    self,
+                    active,
+                    self.event,
+                    raised_wall=raised_wall_enabled(directory, session, plan),
+                    natural_wall=natural_wall,
+                )
+            self.motion = Movement(
+                self,
+                active,
+                self.event,
+                natural_bust=bust,
+                ramp_escort=escort,
+                group_strategy=strategy,
+                hold_raid=strategy == "Macro" and (directory / HOLD_RAID).exists(),
+                opening_only=opening_only,
+            )
+            if race == "Terran" and (
+                strategy == "Macro" or (strategy == "Pressure" and inland_third(plan))
+            ):
+                self.expansion_transfer = ExpansionTransfer(self, self.event)
+            if keep_queens_home(self.motion):
+                from bot.consts import RequestType
+
+                defensive_request(self, RequestType.GET_SHOULD_BE_AGGRESSIVE, opening_only)
+            if zerg and (self.director or opening_only):
+                # Never spend this opening's gas on an unsolicited Nydus operation.
+                self.nydus_manager.update = self.skip_nydus
             if self.director:
                 if zerg:
                     from tools.replay_bots.replay_zerg import ReplayZerg
 
                     self.replay_production = ReplayZerg(self)
-                    # Preserve QueenBot's economy, queen roles and creep. Never
-                    # spend the replay's gas on an unsolicited Nydus operation.
-                    self.nydus_manager.update = self.skip_nydus
                 else:
                     from tools.replay_bots.replay_production import ReplayProduction
 
                     self.replay_production = ReplayProduction(self, self.opening)
-                self.motion.pressure = Pressure(self.motion, self.director, race)
+                # Production keeps following the recording even without its raids.
+                if not opening_only:
+                    self.motion.pressure = Pressure(self.motion, self.director, race)
             self.clearance = ExpansionClearance(self, active)
-            self.evidence.begin(self)
+            self.evidence.begin(self, selection=session.get("field_practice"))
 
         async def skip_nydus(self):
             return None
@@ -492,6 +749,7 @@ def main():
                 and not replay_trip
                 and self.director
                 and self.motion
+                and self.motion.pressure
                 and self.motion.pressure.tunnels.worm is not None
             ):
                 return
@@ -568,14 +826,25 @@ def main():
                 await self.combat.update()
             else:
                 await self.opening.run()
-                self.register_behavior(Mining(workers_per_gas=self.opening.workers_per_gas))
+                if self.expansion_transfer:
+                    await self.expansion_transfer.update(self.state.game_loop)
+                self.register_behavior(FieldMining(workers_per_gas=self.opening.workers_per_gas))
+            if self.motion.wave:
+                self.motion.wave.observe()
             await self.motion.update()
             self.mining.return_cargo(self)
             self.evidence.observe(self)
+            if self.motion.exits and self.motion.groups and self.motion.groups.strategy == "Macro":
+                self.motion.exits.prepare_warps()
 
         async def on_end(self, result):
-            if self.opening is not None:
+            if trial:
+                # Burny also calls on_end(Defeat) on initialization errors.
+                own = (client._game_result or {}).get(client._player_id)
+                finish_trial(self, "ended", own.name if own else None)
+            elif self.opening is not None:
                 self.event("ended", result=result.name)
+            if self.opening is not None:
                 await super().on_end(result)
 
     class PipeClient(Client):
@@ -604,8 +873,7 @@ def main():
             return data
 
         async def _execute(self, **kwargs):
-            bot_pipe.write(stream, sc.Request(**kwargs).SerializeToString())
-            reply = sc.Response.FromString(bot_pipe.read(self._ws))
+            reply = pipe_exchange(stream, self._ws, sc.Request(**kwargs), trial)
             self._status = Status(reply.status)
             if "data" in kwargs:
                 self.transitions = [
@@ -693,7 +961,13 @@ def main():
         asyncio.run(
             _play_game_ai(client, joined.player_id, bot, realtime=realtime, game_time_limit=None)
         )
+    except TrialStop as stop:
+        finish_trial(bot, stop.reason, stop.result)
+    except TrialPipeError as error:
+        raise error.__cause__ from None
     except EOFError:
+        if trial:
+            raise
         return
     except Exception:
         (directory / "error.txt").write_text(traceback.format_exc(), encoding="utf-8")

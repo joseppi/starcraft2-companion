@@ -26,15 +26,17 @@ Playback requires the [matching game version and map](https://github.com/Blizzar
 
 Open a whole match and choose **Replay map**. The header shows the recorded winner or **Result unavailable**. Switch back to **Overview** at the same instant to inspect production. Opening another match pauses the first one.
 
-Use **Last 60 s** to watch the finish in 7.5 seconds at the default 8× speed. Drag the bottom timeline to pause and seek. Its bars show each player's unit losses. Gold ticks along the outer edges mark upgrades. Hover to see the player, upgrade and timing, or click a tick to jump to completion.
+The map starts at **1×** for bot matches with recorded army positions and **8×** for other replays. Once you choose a speed, the viewer keeps it when you switch matches. **Last 60 s** plays the finish at that speed. Drag the bottom timeline to pause and seek. Its bars show each player's unit losses. Gold ticks along the outer edges mark upgrades. Hover to see the player, upgrade and timing, or click a tick to jump to completion.
 
 The side panels show living units. The player whose main base started farther left stays on the left throughout the replay. Battle reports follow the same order. If either starting position is missing or the bases line up vertically, Companion keeps the replay's original player order.
 
-**Battle reports** track each fight separately. Match a letter on the map to its report to see the units each side lost. The first loss starts a fight. Each nearby loss or sign of combat resets a five-second game timer. The totals cover the whole fight, even when it moves.
+**Battle reports** track each fight separately. Match a letter on the map to its report to see the units each side lost. The first loss starts a fight. Each loss or combat sample assigned to that fight resets a 12-second game timer. Reports count losses from the start of the fight up to the current replay time. The Overview shows losses from the last 10 game seconds.
 
 The replay [periodically records units that dealt or took damage](https://github.com/Blizzard/s2protocol#tracker-events). These samples can extend an active fight. They don’t give the time of each hit, add to the loss count or reopen a finished fight.
 
-Losses normally group within 10 tiles. Once two military units have fallen in the same fight, military losses within 18 tiles of a recent military loss can join it. That includes early casualties on either flank while the fight is still active. Worker raids keep the smaller range. Reports include only enemy kills with recorded locations. A worker raid names the attacker only when the replay credits the same unit with every kill.
+Losses normally group within 10 tiles. Once two military units have fallen in the same fight, military losses within 22 tiles of a recent military loss can join it. That includes early casualties on either flank while the fight is still active. Worker losses keep the smaller range.
+
+Near a base, the closest active base within 16 tiles can link attacks on opposite sides of it. Fights tied to different bases stay separate. If a base lifts off, new losses there can fall into a different fight even when the same attacker made both kills. Reports include only enemy kills with recorded locations. A worker raid names the attacker only when the replay credits the same unit with every kill.
 
 Map labels disappear when the fight closes. Click a report title or its map label to focus the camera without changing the replay time. The selected location stays marked until you click again or use **Fit** to see the full map.
 
@@ -44,11 +46,25 @@ Select **Replay** on a report to watch from two seconds before the first loss un
 
 The map uses the original replay offline. Building icons stay visible even when the whole map fits on screen. A dashed border means construction is in progress. Lifted buildings and uprooted crawlers disappear until a new site can be identified. If the exact terrain is missing, a schematic shows the recorded positions.
 
-The map uses orders to estimate movement between recorded sightings. When updates stop, combat units stay visible at their last recorded or estimated position. A recorded death removes the unit immediately. Nearby troops can share an icon with a count. Zoom in for more detail or hover over an individual troop to check when it was last seen or whether its position is estimated.
+In Practice history, a Terran building reappears when the replay confirms it landed and a recorded order or attached add-on identifies the site. The icon stays hidden during flight. If the site is unclear, the map waits for a recorded position.
+
+**Watch Bots** saves each side's army positions about once a second in local **Practice history**. Each sample records the player, unit ID, game time and coordinates. The original `.SC2Replay` stays unchanged. **Bot positions · interpolated** means each sampled unit has its own icon, even when zoomed out. Movement between nearby samples is estimated. The map uses your [icon preferences](practice.md#offline-icons-and-personal-pngs), including personal artwork and available game icons.
+
+Companion keeps up to 200,000 positions per side. If sampling stops early, the map can fall back to replay data about a second after a unit's last sample. The unit may reappear at an older sighting or even where it spawned.
+
+If samples are missing, invalid or belong to another match, the map uses the replay's sightings and orders. Nearby troops can share an icon with a count. When updates stop, combat units stay visible at their last recorded or estimated position. A recorded death removes the unit immediately. Zoom in for more detail or hover over an individual troop to check when it was last seen or whether its position is estimated.
 
 The side panels count all workers. The map hides routine mining and shows workers when orders send them scouting, fighting, repairing or moving away. A count beside a base shows workers ordered to repair it whose individual positions are still unknown. A direct order to gather minerals or gas hides the worker again. For queued orders, Companion estimates when the worker switches tasks. If the replay has no usable commands, workers stay off the map.
 
 Drag either divider to resize the players and map. Companion remembers your widths. Double-click a divider or focus it and press Home to restore automatic sizing. Scroll to zoom, drag to pan and use **Fit** to reset the camera. Press Escape to leave fullscreen.
+
+### Reviewing bot trials
+
+In **Library → Practice history**, a reviewed game shows **Bots**, the map, a trial ID and any recorded variant. Each side lists its race, strategy and registered opening. The player name identifies the source of the opening. The result and timeline belong to the bot game. Search by map and trial ID, variant, opening or the two source names in either order.
+
+Select a time above **Overview** or **Replay map** to pause both views at that frame. A game can have up to five checkpoints for its opening, economy, wall, army formation, first contact, follow-up or outcome. The note gives the precise time and explains what to look for. Switch views to compare production and positioning at the same instant.
+
+Companion reads optional local reviews from `practice/bot-matches/reviews/<replay SHA-256>.json` in the profile. A version 1 review must match the archived replay digest, map, duration, player IDs and races. Only supplied labels and checkpoints appear. Missing or invalid reviews leave the original game available. Reviews do not change the replay or add library entries.
 
 ### Drawing during a review
 

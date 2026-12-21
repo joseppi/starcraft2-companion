@@ -7,19 +7,101 @@ from companion.opponents.production_lanes import ProductionLanes, footprint
 from companion.opponents.rules import GAS, PRODUCTION, footprint_radius
 from companion.opponents.terrain import around, grid_point, towards
 from companion.opponents.tracker import BASES
-from tools.replay_bots.schedule import warp_tiles
+from tools.replay_bots.schedule import blocks_landing, landing_target, warp_tiles
 
 
-def terran_lanes(ai):
+def reactor_partner(job, orders, live):
+    """Only divert a Factory whose new Reactor conflicts with its own Tech Lab swap."""
+    if job.kind != "FACTORY" or job.op != "land" or not job.site:
+        return None
+    if not any(
+        o.kind == "FACTORYREACTOR"
+        and o.producer == job.producer
+        and o.site == job.site
+        and o.waiting
+        and o.start > job.start
+        for o in orders
+    ):
+        return None
+    # Keep an inherited pad and any subsequent handoff at the original location.
+    if any(
+        (o.op == "addon" and o.site == job.site and o.start < job.start)
+        or (o.op == "land" and o is not job and (o.site == job.site or o.producer == job.producer))
+        for o in orders
+    ):
+        return None
+    partners = []
+    for order in orders:
+        if order.op != "land" or order.kind != "BARRACKS" or not order.target:
+            continue
+        if order.issued is None or order.actor not in live:
+            continue
+        body = [(order.target, 1.5)]
+        if blocks_landing(job.site, True, body) and not blocks_landing(job.site, False, body):
+            partners.append(order)
+    if len(partners) != 1:
+        return None
+    partner = partners[0]
+    if any(
+        o.kind == "FACTORYTECHLAB"
+        and o.producer == job.producer
+        and o.target == partner.target
+        and o.done is not None
+        and o.actual in live
+        for o in orders
+    ):
+        return partner
+    return None
+
+
+def swap_reservations(job, partner, orders, needs_pad):
+    """Protect the receiving Barracks and later buildings while both producers fly."""
+    planned = [(partner.kind, partner.target)]
+    reserved = [(partner.target, 1.5)]
+    for order in orders:
+        if order is job or order is partner or order.done is not None:
+            continue
+        if order.op not in {"build", "land"}:
+            continue
+        pos = order.target or order.site
+        if not pos:
+            return None
+        if order.op == "land" and not order.target:
+            # The lab may already have moved before this landing is issued.
+            pos = landing_target(order, orders)
+        reserved.append((pos, footprint_radius(order.kind)))
+        if order.kind in PRODUCTION:
+            planned.append((order.kind, pos))
+        if needs_pad(order):
+            reserved.append(((pos[0] + 2.5, pos[1] - 0.5), 1))
+    return planned, reserved
+
+
+def arriving_builder(ai, kind, position):
+    """Only the exact order being rechecked by a nearby builder may be omitted."""
+    for tag, order in ai.mediator.get_building_tracker_dict.items():
+        # Ares forwards the assigned Point2 itself. An equal fallback site
+        # still has to respect the reservation.
+        if order["id"] == kind and order["target"] is position:
+            worker = ai.unit_tag_dict.get(tag)
+            if worker and dist(worker.position, position) <= 1:
+                return tag
+    return None
+
+
+def terran_lanes(ai, *, arriving=None, planned=()):
     """Include assigned workers, unfinished foundations and pads still awaiting a lab."""
     buildings = [
         (s.type_id.name, s.position)
         for s in ai.structures
         if not s.is_flying and s.type_id.name != "SUPPLYDEPOTLOWERED"
     ]
-    for order in ai.mediator.get_building_tracker_dict.values():
-        if target := order["target"]:
-            buildings.append((order["id"].name, target.position))
+    for tag, order in ai.mediator.get_building_tracker_dict.items():
+        target = order["target"]
+        if not target or tag == arriving:
+            continue
+        buildings.append((order["id"].name, target.position))
+    buildings.extend(planned)
     info = getattr(ai, "game_info", None)
     if info is None:
         return ProductionLanes(buildings)

@@ -10,6 +10,7 @@ from .replay_battles import Loss, battles
 from .replay_timeline import BASES, FACILITY_ORDER, FAMILY, UNIT_ORDER
 
 if TYPE_CHECKING:
+    from .replay_positions import RecordedArmy
     from .replay_stats import Economy, ResearchSpan
 
 # The production comparison intentionally counts a smaller set. Map-only objects
@@ -61,6 +62,7 @@ MOVING = {name + "FLYING" for name in FLYERS} | {"SPORECRAWLERUPROOTED", "SPINEC
 EVEN_FOOTPRINT = (
     EVEN | ADDONS | {"TECHLAB", "REACTOR", "SUPPLYDEPOTLOWERED", "GREATERSPIRE", "AUTOTURRET"}
 )
+EVEN_STRUCTURES = {name for raw, name in STRUCTURES.items() if raw.upper() in EVEN_FOOTPRINT}
 
 
 def map_kind(raw, kind):
@@ -93,6 +95,7 @@ class Mark:
     tag: int | None = None
     estimated: bool = False
     repair_order: bool = False
+    sampled: bool = False
 
     def visible(self, frame):
         return self.frame <= frame and (self.until is None or frame < self.until)
@@ -109,6 +112,7 @@ class Relocation:
     lifted: int
     frame: int
     until: int | None = None
+    upgrade: tuple[int, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +134,7 @@ class Battlefield:
     supply_caps: tuple[tuple[int, int, int], ...] = ()
     economy: tuple[tuple[int, int, "Economy"], ...] = ()
     research: tuple["ResearchSpan", ...] = ()
+    recorded: "RecordedArmy | None" = None
 
     def battles(self, end):
         bases = tuple(s for s in self.structures if s.role == "base")
@@ -139,10 +144,14 @@ class Battlefield:
     def bounds(self):
         """Fit the entire recording, including recovered landings, when terrain is missing."""
         events = self.structures + self.sightings + self.births + self.losses
-        if not events:
-            return None
         x = [e.x for e in events]
         y = [e.y for e in events]
+        if self.recorded is not None and self.recorded.bounds:
+            left, bottom, right, top = self.recorded.bounds
+            x.extend((left, right))
+            y.extend((bottom, top))
+        if not x:
+            return None
         return min(x) - 12, min(y) - 12, max(x) + 12, max(y) + 12
 
     def at(self, frame):
@@ -166,7 +175,8 @@ def point(value):
 class FieldRecorder:
     """Only accepted timeline entities can contribute markers or enemy losses."""
 
-    def __init__(self):
+    def __init__(self, *, samples=None):
+        self.samples = samples
         self.by_index = {}
         self.current = {}
         self.kinds = {}
@@ -201,6 +211,12 @@ class FieldRecorder:
                 self.pending[tag] = where
                 return
             events = self.births if birth else self.sightings
+        elif name not in EVEN_STRUCTURES and all(type(v) is int for v in where):
+            # Foundations and later tracker sightings use the same integer cells.
+            # Only grounded buildings with odd footprints sit on half tiles.
+            where = point((where[0] + 0.5, where[1] + 0.5))
+            if where is None:
+                return
         self.forget(tag, frame)
         marker = Mark(frame, unit.owner, name, *where, role, unit.ready, tag=tag)
         self.current[tag] = marker
@@ -224,6 +240,8 @@ class FieldRecorder:
                     self.contacts.append(marker)
 
     def change(self, event, unit):
+        if self.samples is not None:
+            self.samples.change(event, unit)
         tag = event.unit_id
         index = getattr(event, "unit_id_index", tag >> 18)
         if event.name in ("UnitBornEvent", "UnitInitEvent", "UnitTypeChangeEvent"):
@@ -234,11 +252,6 @@ class FieldRecorder:
         if event.name in ("UnitBornEvent", "UnitInitEvent"):
             self.by_index[index] = tag
             where = point(getattr(event, "location", None))
-            if where and tag in self.kinds and self.kinds[tag][1] != "army":
-                # Tracker foundations use integer cells. Odd footprints sit on half tiles.
-                raw = event.unit_type_name.upper()
-                if raw not in EVEN_FOOTPRINT and all(type(v) is int for v in where):
-                    where = (where[0] + 0.5, where[1] + 0.5)
             self.observe(event.frame, tag, unit, where, birth=True)
         elif event.name == "UnitDiedEvent":
             if self.by_index.get(index) == tag:
@@ -254,9 +267,22 @@ class FieldRecorder:
             old = self.current.get(tag)
             if old and old.role == "army" and self.kinds.get(tag) == (old.name, old.role):
                 return  # A mode change doesn't refresh the time of a sighting.
+            where = point(getattr(event, "location", None))
+            gap = self.unlocated.get(tag)
+            if (
+                gap is not None
+                and gap.owner == unit.owner
+                and gap.name == "Command Center"
+                and gap.upgrade is None
+                and event.name == "UnitTypeChangeEvent"
+                and event.unit_type_name in ("OrbitalCommand", "PlanetaryFortress")
+                and not where
+            ):
+                # Keep the original flight for command lookup. Only its grounded form changed.
+                gap.upgrade = (event.frame, self.kinds[tag][0])
+                return
             old = self.forget(tag, event.frame)
             # A type change alone cannot locate a landing or a re-rooted crawler.
-            where = point(getattr(event, "location", None))
             if not where and old and old.role != "army":
                 where = (old.x, old.y)
             if event.name == "UnitTypeChangeEvent":
@@ -313,4 +339,5 @@ class FieldRecorder:
             tuple(self.casualties),
             tuple(self.supply_caps),
             tuple(self.economy),
+            recorded=self.samples.finish() if self.samples is not None else None,
         )

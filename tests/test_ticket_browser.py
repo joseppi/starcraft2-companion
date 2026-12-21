@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QMessageBox
 from test_attack_stream import order
 from test_browsing import event, game
 from test_browsing_ui import opened, pair, practice_state
+from test_discovery import sample
 
 from companion import sc2_paths
 from companion.browsing import extract, index, match_data
@@ -23,12 +24,15 @@ from companion.browsing.comparison import Comparison, Position
 from companion.browsing.details import resolve
 from companion.browsing.icons import BrowseArt
 from companion.browsing.openings import matches_players, versus
+from companion.browsing.practice import candidates
 from companion.browsing.replay_controls import CombatTrack
 from companion.browsing.store import BrowseStore
 from companion.browsing.tickets import Deck, Filters
+from companion.imports import replay_path
 from companion.maps import DEFAULT, LADDER_MAPS
 from companion.planning.reference import GAME5_HASH
 from companion.replay_store import PAGE_SIZE
+from companion.service import Service
 from companion.timeline import Pack
 
 
@@ -494,6 +498,144 @@ def test_matchup_promotion_does_not_change_default_overrides_or_selection(servic
         service.promote_matchup(first, "TvP")
 
 
+@pytest.mark.parametrize("assignment", ["linked", "saved", "unrelated", "empty"])
+def test_saved_opening_game_plan_action(app, service, monkeypatch, assignment):
+    origin, _, _, (opening, _) = pair(17, "TvZ")
+    key = opening.card.id
+    BrowseStore(service.folder).save(key, recording=opening)
+    service.refresh_plan_library()
+    # Two Build Cards point to this side. Only the second is the chosen default.
+    build = sample(origin)
+    first = service.save(build, select_saved=False)
+    second = service.save(build.model_copy(update={"name": "Second copy"}), select_saved=False)
+    choices = {"linked": [second], "saved": [key], "unrelated": [service.selected], "empty": []}
+    cfg = service.presets.model_copy(deep=True)
+    cfg.replace(DEFAULT, "TvZ", choices[assignment])
+    cfg.replace(LADDER_MAPS[0], "TvZ", [first])
+    service.set_presets(cfg)
+    assigned = assignment in ("linked", "saved")
+    expected = second if assignment == "linked" else key
+    check_game_plan_action(app, service, monkeypatch, opening.card, expected, assigned=assigned)
+    assert service.presets.entries(LADDER_MAPS[0], "TvZ") == [first]
+
+
+@pytest.mark.parametrize("edited", [False, True], ids=["reviewed", "edited"])
+@pytest.mark.parametrize(
+    "official",
+    [
+        pytest.param(False, id="synthetic"),
+        pytest.param(
+            True,
+            id="game5",
+            marks=pytest.mark.skipif(not os.getenv("SC2_TEST_REPLAY"), reason="Optional Game 5"),
+        ),
+    ],
+)
+def test_reviewed_and_recorded_game_plan_action(app, service, monkeypatch, official, edited):
+    if official:
+        path = Path(os.environ["SC2_TEST_REPLAY"])
+        opening = match_data.decode(path.read_bytes(), expected=GAME5_HASH).pair[0]
+        build = replay_path(path)[0]
+    else:
+        # Match the starter's reviewed identity without requiring a replay file.
+        _, _, _, (opening, _) = pair(int(GAME5_HASH, 16), "TvZ")
+        build = sample(GAME5_HASH)
+    card = opening.card
+    BrowseStore(service.folder).save(card.id, recording=opening)
+    service.refresh_plan_library()
+    if edited:
+        build.cues[0].at += 1
+    recorded = service.save(build, select_saved=False)
+    assert (service.selected, recorded) == (1, 2)
+    if edited:
+        service.promote_matchup(recorded, "TvZ")
+    else:
+        assert candidates(service, card) == [recorded]
+    assert service.presets.entries(DEFAULT, "TvZ") == ([2] if edited else [1])
+    expected = card.id if edited else 1
+    origins = check_game_plan_action(app, service, monkeypatch, card, expected, assigned=not edited)
+    assert origins[recorded] == ("" if edited else card.id)
+
+
+def check_game_plan_action(app, service, monkeypatch, card, expected, *, assigned):
+    key = card.id
+    promote = Mock(wraps=service.promote_matchup)
+    monkeypatch.setattr(service, "promote_matchup", promote)
+    with opened(app, service) as window:
+        window.show_tickets(True, replays=False, key=key)
+        lib = selected(app, window, True, key)
+        button = lib.side.use
+        assert button.isVisible() and button.isEnabled()
+        assert button.text() == (
+            "Open Game Plan  →" if assigned else f"Use {card.player} for TvZ  →"
+        )
+        button.click()
+        until(app, lambda: window.maps and window.maps.isVisible())
+        if assigned:
+            promote.assert_not_called()
+        else:
+            promote.assert_called_once_with(key, "TvZ")
+        assert window.maps.strategy.selected == (DEFAULT, "TvZ", expected)
+        origins = {k: item.origin for k, item in window.maps.records.items()}
+        assert origins[expected] == key
+        assert service.presets.entries(DEFAULT, "TvZ") == [expected]
+
+    reopened = Service(service.folder / "library.sqlite")
+    try:
+        assert reopened.presets.entries(DEFAULT, "TvZ") == [expected]
+        assert reopened.presets == service.presets
+    finally:
+        reopened.engine.dispose()
+    return origins
+
+
+@pytest.mark.parametrize("change", ["cue", "first", "assigned"])
+def test_stale_saved_opening_game_plan_action(app, service, monkeypatch, change):
+    origin, _, _, (opening, _) = pair(18, "TvZ")
+    key = opening.card.id
+    BrowseStore(service.folder).save(key, recording=opening)
+    service.refresh_plan_library()
+    build = sample(origin)
+    recorded = service.save(build, select_saved=False)
+    if change != "assigned":
+        service.promote_matchup(recorded, "TvZ")
+
+    with opened(app, service) as window:
+        window.show_tickets(True, replays=False, key=key)
+        lib = selected(app, window, True, key)
+        button = lib.side.use
+        use, show = "Use Moon for TvZ  →", "Open Game Plan  →"
+        assert button.isVisible() and button.isEnabled()
+        assert button.text() == (use if change == "assigned" else show)
+        if change == "cue":
+            build.cues[0].at += 1
+            service.patch(recorded, {"cues": build.model_dump(mode="json")["cues"]})
+        else:
+            # The first choice can change even when both actions say Open.
+            service.promote_matchup(key, "TvZ")
+        before = practice_state(service)
+        promote = Mock(wraps=service.promote_matchup)
+        monkeypatch.setattr(service, "promote_matchup", promote)
+        button.click()
+        promote.assert_not_called()
+        assert practice_state(service) == before
+        assert lib.isVisible() and lib.selected.key == key and lib.details.isVisible()
+        assert not window.maps or not window.maps.isVisible()
+        assert button.isEnabled() and button.text() == (use if change == "cue" else show)
+        first = recorded if change == "cue" else key
+        assert lib.side.current.toolTip() == service.target(first).name
+
+        button.click()
+        until(app, lambda: window.maps and window.maps.isVisible())
+        if change == "cue":
+            promote.assert_called_once_with(key, "TvZ")
+        else:
+            promote.assert_not_called()
+        assert window.maps.race == "Terran"
+        assert window.maps.strategy.selected == (DEFAULT, "TvZ", key)
+        assert service.presets.entries(DEFAULT, "TvZ") == [key]
+
+
 @pytest.mark.skipif(not os.getenv("SC2_TEST_REPLAY"), reason="Optional user-owned Game 5 reference")
 def test_game5_full_window_real_import_both_sides_and_game_plan(app, service):
     path = Path(os.environ["SC2_TEST_REPLAY"])
@@ -531,16 +673,20 @@ def test_game5_full_window_real_import_both_sides_and_game_plan(app, service):
         w.set_text_size(120)
         w.resize(1020, 742)
         QTest.qWait(10)
-        assert lib.side.use.isVisible() and lib.side.use.text().startswith("Use ByuN")
+        assert service.presets.entries(DEFAULT, "TvZ") == [service.selected]
+        assert lib.side.use.isVisible() and lib.side.use.isEnabled()
+        assert lib.side.use.text() == "Open Game Plan  →"
         lib.side.use.click()
         until(app, lambda: w.maps and w.maps.isVisible())
+        assert w.maps.strategy.selected == (DEFAULT, "TvZ", service.selected)
         assert service.presets.entries(DEFAULT, "TvZ") == [service.selected]
         assert w.maps.records[service.selected].origin == GAME5_HASH + ":1"
         w.maps.open_details(service.selected)
         selected(app, w, True, GAME5_HASH + ":1")
         w.show_tickets(True, replays=False, key=GAME5_HASH + ":2")
         lib = selected(app, w, True, GAME5_HASH + ":2")
-        assert lib.side.use.isEnabled() and "ZvT" in lib.side.use.text()
+        assert not service.presets.entries(DEFAULT, "ZvT", race="Zerg")
+        assert lib.side.use.isEnabled() and lib.side.use.text() == "Use Dark for ZvT  →"
         lib.side.use.click()
         until(app, lambda: w.maps.isVisible() and w.maps.race == "Zerg")
         assert service.presets.entries(DEFAULT, "ZvT") == [GAME5_HASH + ":2"]

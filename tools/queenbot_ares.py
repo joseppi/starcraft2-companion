@@ -4,6 +4,7 @@ Import only in the pinned Ares worker. The caller verifies map bytes and startin
 roles, provides a local event sink and continues to run QueenBot's normal on_step.
 """
 
+from functools import cached_property
 from itertools import batched, chain
 from math import dist
 
@@ -28,6 +29,7 @@ from tools.queenbot_opening import (
 from tools.queenbot_placement import tower_sites
 from tools.queenbot_replay import EGGS, FOUNDATIONS, FPS, MORPHS, RESEARCH
 from tools.replay_bots.extra_gas import ExtraGas
+from tools.replay_bots.natural_bust import MorphDonors
 
 ABILITIES = {
     **{kind: A["LARVATRAIN_" + kind] for kind in EGGS if kind != "SWARMHOSTMP"},
@@ -457,6 +459,17 @@ class ReplayOpening:
             if j.lost_foundation(loop, ai.state.dead_units):
                 self.emit("lost_foundation", step=j.index, kind=j.kind)
                 continue
+            if (
+                j.kind == "BANELING"
+                and j.done is None
+                and j.actor in ai.state.dead_units
+                and getattr(ai.motion, "natural_wave", None)
+            ):
+                # Only a confirmed loss can invalidate an observed cocoon.
+                self.emit("lost_donor", step=j.index, kind=j.kind, actor=j.actor)
+                j.started = j.tag = None
+                j.release(loop)
+                continue
             if j.issued is None or j.started is not None or j.done is not None or j.amount:
                 continue
             age = loop - j.issued
@@ -503,13 +516,23 @@ class ReplayOpening:
                 self.finish("rejected_morph")
                 return
 
+    @cached_property
+    def bane_donors(self):
+        return MorphDonors()
+
     def select_actor(self, j):
         ai = self.ai
         kind = j.kind
+        preferred = set()
         if kind in EGGS:
             units = ai.larva
         elif kind in MORPH_FROM:
             units = ai.units(U[MORPH_FROM[kind]]).ready
+            if kind == "BANELING" and ai.motion.all_in:
+                # The early Lings travelled to the flank for this morph.
+                # Later reinforcements must not consume an active escort.
+                preferred = ai.motion.ground_squad.parents
+                units = [u for u in units if u.tag not in ai.motion.picked]
             if kind == "OVERLORDTRANSPORT":
                 units = [u for u in units if u.tag in self.reserved_ol and ai.has_creep(u.position)]
         elif kind in {"QUEEN", "LAIR", "HIVE", "BURROW", "OVERLORDSPEED"}:
@@ -523,11 +546,37 @@ class ReplayOpening:
             if job.issued is not None and job.done is None and ai.state.game_loop - job.issued < 24
         }
         target = j.goal.site or ai.start_location
+        if kind == "BANELING" and (wave := getattr(ai.motion, "natural_wave", None)):
+            units = self.bane_donors.candidates(units, self.book.jobs, ai.state.game_loop)
+            if j.goal.start <= wave.start + FPS:
+                target = getattr(ai.motion.ground_squad, "rally", None) or target
         return min(
             (u for u in units if u.tag not in recent and u.tag not in ai.unit_tags_received_action),
-            key=lambda u: (dist(u.position, target), u.tag),
+            key=lambda u: (u.tag not in preferred, dist(u.position, target), u.tag),
             default=None,
         )
+
+    async def morph_cohort(self, wave, job, actor, minerals):
+        """Only the private natural attack may issue its first morphs together."""
+        ai = self.ai
+        loop = ai.state.game_loop
+        price = self.costs["BANELING"]
+        gas = ai.vespene
+        while job and actor and job.goal.start <= wave.start + FPS:
+            if minerals < price.minerals or gas < price.vespene:
+                break
+            if not await morph_baneling(ai, actor, self.emit):
+                job.retry = self.bane_donors.reject(actor.tag, loop)
+                break
+            self.bane_donors.failures = 0
+            job.assign(loop, actor.tag)
+            self.emit("issued", step=job.index, kind=job.kind, actor=job.actor, target=job.target)
+            minerals -= price.minerals
+            gas -= price.vespene
+            # Keep same-kind ordering, retries and donor exclusions. Assignment
+            # reserves each actor immediately, while credit still needs a birth.
+            job = next((j for j in self.book.due(loop) if j.kind == "BANELING"), None)
+            actor = self.select_actor(job) if job else None
 
     def hold_transports(self):
         """The transport morph needs creep. Keep just its future Overlords over the main."""
@@ -673,9 +722,14 @@ class ReplayOpening:
                     continue
                 j.assign(loop, *assigned)
             elif kind == "BANELING":
+                wave = getattr(ai.motion, "natural_wave", None)
+                if wave and j.goal.start <= wave.start + FPS:
+                    return await self.morph_cohort(wave, j, actor, minerals)
                 if not await morph_baneling(ai, actor, self.emit):
-                    j.retry = loop + 22
+                    j.retry = self.bane_donors.reject(actor.tag, loop) if wave else loop + 22
                     continue
+                if wave:
+                    self.bane_donors.failures = 0
                 j.assign(loop, actor.tag)
             elif actor(ABILITIES[kind]):
                 j.assign(loop, actor.tag)

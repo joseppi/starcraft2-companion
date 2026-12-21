@@ -6,9 +6,8 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from math import ceil, cos, dist, sin, sqrt
 
-from sc2reader.engine.plugins.selection import SelectionTracker
-
 from .opponents.moves import CONTROL_GROUPS, MOVE_EVENTS
+from .opponents.selection import SelectionTracker
 from .opponents.tracker import FPS
 from .replay_field import Mark, point
 from .replay_workers import MAP_WORKERS, MINING, REPAIRS, assignments, worker_action, worker_on_map
@@ -41,30 +40,43 @@ class Order:
     target_end: int | None = None
 
 
+def _update_selection(tracker, event, game, invalid):
+    """A fresh active selection cannot repair a damaged saved group."""
+    player, group = event.player, event.control_group
+    reset = (
+        event.name == "SelectionEvent" and event.mask_type == "ZeroIndices" and not event.mask_data
+    )
+    if reset and group == 10:
+        player.selection_errors = 0
+    getattr(tracker, "handle" + event.name)(event, game)
+    if event.name == "GetControlGroupEvent":
+        if group in invalid:
+            player.selection_errors += 1
+    elif event.name == "DeleteControlGroupEvent":
+        invalid.discard(group)
+    elif group != 10:
+        if player.selection_errors:
+            invalid.add(group)
+        elif reset or event.name == "SetControlGroupEvent":
+            invalid.discard(group)
+
+
 def orders(game, owners, workers):
     """Use a private full decode. Never update selection state on a shared replay."""
     tracker = SelectionTracker()
     tracker.handleInitGame(None, game)
     result = defaultdict(list)
     moving = {}
+    invalid_groups = defaultdict(set)
     for event in game.game_events:
         player = getattr(event, "player", None)
         if player is None or player.pid not in owners:
             continue
         pid, name = player.pid, event.name
         if name in CONTROL_GROUPS:
-            if (
-                name == "SelectionEvent"
-                and event.control_group == 10
-                and event.mask_type == "ZeroIndices"
-                and not event.mask_data
-            ):
-                player.selection_errors = 0
-            getattr(tracker, "handle" + name)(event, game)
-            moving.pop(pid, None)
-            continue
-        if name == "DeleteControlGroupEvent":
-            player.selection[event.control_group] = []
+            _update_selection(tracker, event, game, invalid_groups[pid])
+            if name != "DeleteControlGroupEvent":
+                moving.pop(pid, None)
             continue
         if not name.endswith("CommandEvent") or player.selection_errors:
             continue

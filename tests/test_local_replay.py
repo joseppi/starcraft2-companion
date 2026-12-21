@@ -1,6 +1,7 @@
 """Local multiplayer tracker recordings without online attributes or a map digest."""
 
 import json
+import sqlite3
 from hashlib import sha256
 from types import SimpleNamespace
 
@@ -9,11 +10,12 @@ import pytest
 from PySide6.QtCore import QMimeData, QPointF, Qt, QUrl
 from PySide6.QtGui import QDropEvent
 from sc2reader.factories import SC2Factory
+from sc2reader.readers import GameEventsReader_80669
 from test_browsing import event, game
 from test_browsing_ui import opened, pair, practice_state
 from test_ticket_browser import selected, until
 
-from companion.browsing import extract, index, match_data
+from companion.browsing import battlefield, extract, index, match_data
 from companion.browsing.benchmarks import benchmark
 from companion.browsing.practice import practice_build
 from companion.browsing.store import BrowseStore
@@ -76,6 +78,8 @@ def local(monkeypatch, tmp_path):
     data.mods = [b"Liberty", b"Swarm", b"Void", b"VoidMulti"]
 
     def read(name):
+        if name == "replay.game.events":
+            return data.wire
         if name == "replay.gamemetadata.json":
             return json.dumps(data.meta).encode() if data.meta else None
         assert name == "replay.details"
@@ -95,6 +99,11 @@ def local(monkeypatch, tmp_path):
         replay.versions, replay.release_string = [0, 5], "5.0.13.90000"
         replay.frames, replay.events = data.frames, []
         replay.map_hash = ""
+        if hasattr(data, "wire"):
+            replay._get_reader = lambda key: data.reader
+            replay.datapack = SimpleNamespace(
+                abilities={1472: SimpleNamespace(name="LandBarracks")}
+            )
         replay.raw_data = {
             "replay.details": data.details,
             "replay.initData": {
@@ -113,6 +122,67 @@ def local(monkeypatch, tmp_path):
     data.path.parent.mkdir()
     data.path.write_bytes(RAW)
     return data
+
+
+@pytest.mark.parametrize("case", ["land", "wrong player", "wrong tag", "group", "damaged"])
+def test_local_landing_needs_the_selected_building_and_actual_touchdown(local, case):
+    # Synthetic peer clock records, selection by user 1 (tracker player 2)
+    # at loop 410 and a point command on loop 411. No Battle.net data.
+    clock = "00e10600000000 00e10700000000"
+    select = "059a21ac00060001011001000101000007ea"
+    command = "04210b000082002e400a80006800800000000000000000"
+    if case == "wrong player":
+        select = select.replace("9a21", "9a20")
+        command = command.replace("0421", "0420")
+    if case == "wrong tag":
+        select = select[:-2] + "eb"
+    if case == "group":
+        select = "059a21ac0006000101100100020200000009000007ea"
+    local.wire = bytes.fromhex(clock + select + command)
+    if case == "damaged":
+        local.wire += b"\x00\x21"
+    local.reader = GameEventsReader_80669()
+    dispatch = local.reader.EVENT_DISPATCH.copy()
+    events = local.tracker_events
+    next(e for e in events if e.frame == 220).location = (38, 37)
+    events.extend(
+        [
+            event("UnitTypeChangeEvent", 405, 1002, 2, "BarracksFlying"),
+            event("UnitTypeChangeEvent", 420, 1002, 2, "Barracks"),
+            event("UnitTypeChangeEvent", 480, 1002, 2, "BarracksFlying"),
+            event("UnitTypeChangeEvent", 495, 1002, 2, "Barracks"),
+        ]
+    )
+    events.sort(key=lambda e: e.frame)
+    match = match_data.decode(RAW, practice=True)
+    assert len(match.battlefield.relocations) == 2
+    prepared = match_data.with_battlefield(match, SimpleNamespace(original=lambda _: RAW))
+
+    def sites(frame):
+        return [(s.x, s.y) for s in prepared.battlefield.at(frame).structures if s.tag == 1002]
+
+    expected = [(10.5, 6.5)] if case == "land" else []
+    assert sites(404) == [(38.5, 37.5)]
+    assert not sites(405) and not sites(411) and not sites(419)
+    assert sites(420) == sites(479) == expected
+    assert not sites(480) and not sites(495)
+    assert sites(420) == expected
+    assert prepared.timelines == match.timelines and prepared.motion is None
+    assert local.reader.EVENT_DISPATCH == dispatch
+    with pytest.raises(TrackerOnlyError):
+        decode_replay(RAW)
+
+
+def test_imported_map_still_opens_when_practice_history_is_busy(local, service):
+    preview = match_data.import_file(BrowseStore(service.folder), local.path)
+
+    def busy(_):
+        raise sqlite3.OperationalError("database is locked")
+
+    history = SimpleNamespace(contains=busy, original=busy)
+    match, terrain, _ = battlefield.prepare(service.folder, preview, history)
+    assert match.battlefield is preview.battlefield
+    assert terrain is None
 
 
 @pytest.mark.parametrize("computer", [False, True])

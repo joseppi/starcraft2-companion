@@ -1,9 +1,12 @@
 """Observed footprints on the original spawn, then short legal alternatives."""
 
+from contextlib import contextmanager
 from itertools import batched, chain
 from math import dist
 
+from ares.behaviors.macro import Mining
 from ares.consts import ID, TARGET, UnitRole
+from ares.managers.building_manager import BuildingManager as BaseBuildingManager
 from ares.managers.placement_manager import PlacementManager as BasePlacementManager
 from ares.managers.resource_manager import ResourceManager as BaseResourceManager
 from s2clientprotocol import error_pb2
@@ -14,13 +17,22 @@ from companion.opponents.rules import GAS, PRODUCTION, point_for
 from companion.opponents.rules import footprint_radius as radius
 from companion.opponents.terrain import grid_point
 from companion.opponents.tracker import BASES, FPS
-from tools.replay_bots.production_sites import terran_lanes
+from tools.replay_bots.field_economy import FieldBuilder, field_growth
+from tools.replay_bots.field_mining import Gathering, MiningView, reconcile, terran_mining
+from tools.replay_bots.production_sites import (
+    arriving_builder,
+    reactor_partner,
+    swap_reservations,
+    terran_lanes,
+)
 from tools.replay_bots.schedule import (
     awaiting_lift,
     blocking_minerals,
+    blocks_landing,
     departing_footprint,
     first_lifts,
     fits_formation,
+    future_pads,
     incoming_pads,
     independent_sites,
     nearby_miner,
@@ -169,8 +181,63 @@ def check_denial(ai, command, result):
             ai.event("invalid_site", actor=tag, kind=kind.name, site=tuple(site), code=result)
 
 
+class FieldMining(Mining):
+    def execute(self, ai, config, mediator):
+        if not terran_mining(ai):
+            return super().execute(ai, config, mediator)
+        manager = ai.manager_hub.resource_manager
+        view = manager.mining_view()
+        workers = Gathering(view, mediator, manager.cargo_retry)
+        return super().execute(view, config, workers)
+
+
 class ResourceManager(BaseResourceManager):
     """Keep Ares assignments and let six-patch bases supply local builders and gas."""
+
+    hall_sites = None
+
+    def mining_view(self):
+        view = MiningView(self.ai)
+        sites = {h.tag: tuple(h.position) for h in view.townhalls}
+        if self.hall_sites is None:
+            self.cargo_retry = {}
+        if self.hall_sites != sites:
+            reconcile(self, view.townhalls)
+            self.hall_sites = sites
+        return view
+
+    async def update(self, iteration):
+        if not terran_mining(self.ai):
+            return await super().update(iteration)
+        # Reconcile on lift even between the vendor's assignment ticks.
+        view = self.mining_view()
+        await super().update(iteration)
+        self.cached_townhalls = view.townhalls
+
+    @contextmanager
+    def mining_scope(self):
+        # Only the synchronous manager calls see the filtered set. Neither the
+        # participant nor the transfer controller loses sight of a flying hall.
+        ai = self.ai
+        if not isinstance(ai, MiningView) and terran_mining(ai):
+            self.ai = self.mining_view()
+        try:
+            yield
+        finally:
+            self.ai = ai
+
+    @property
+    def available_minerals(self):
+        with self.mining_scope():
+            return super().available_minerals
+
+    def _assign_workers(self, workers):
+        with self.mining_scope():
+            super()._assign_workers(workers)
+
+    def _assign_worker_to_gas_buildings(self, gas_buildings):
+        with self.mining_scope():
+            super()._assign_worker_to_gas_buildings(gas_buildings)
 
     def select_worker(self, target_position, force_close=False, *args, **kwargs):
         ai = self.ai
@@ -222,13 +289,46 @@ class ResourceManager(BaseResourceManager):
         return super().select_worker(target_position, force_close, *args, **kwargs)
 
 
+class BuildingManager(BaseBuildingManager):
+    """Distinguish synchronous Ares arrival checks from new site requests."""
+
+    field_builder = None
+
+    def build_with_specific_worker(self, worker, structure_type, pos, *args, **kwargs):
+        accepted = super().build_with_specific_worker(worker, structure_type, pos, *args, **kwargs)
+        if accepted and structure_type == self.ai.base_townhall_type and field_growth(self.ai):
+            self.field_builder = FieldBuilder(
+                self.building_tracker[worker.tag], worker, pos, self.ai.time
+            )
+        return accepted
+
+    def _handle_construction_orders(self):
+        placement = self.ai.manager_hub.placement_manager
+        placement.checking_builders = True
+        try:
+            if self.field_builder:
+                placement.expansion_review = self.field_builder
+                self.field_builder = self.field_builder.review(self)
+                placement.expansion_review = None
+            super()._handle_construction_orders()
+        finally:
+            placement.expansion_review = None
+            placement.checking_builders = False
+
+
 class PlacementManager(BasePlacementManager):
     """Ares routes requests by class name. Keep its placement manager's name."""
 
+    checking_builders = False
+    expansion_review = None
+
     def production_lanes(self):
-        if getattr(self, "lane_loop", None) != self.ai.state.game_loop:
+        # A second macro request can follow a worker assignment in the same frame.
+        jobs = self.ai.mediator.get_building_tracker_dict
+        key = self.ai.state.game_loop, tuple((job[ID], job[TARGET]) for job in jobs.values())
+        if getattr(self, "lane_key", None) != key:
             self.lanes = terran_lanes(self.ai)
-            self.lane_loop = self.ai.state.game_loop
+            self.lane_key = key
         return self.lanes
 
     def can_place_structure(self, position, structure_type, include_addon=False):
@@ -236,6 +336,9 @@ class PlacementManager(BasePlacementManager):
             return False
         if not super().can_place_structure(position, structure_type, include_addon):
             return False
+        exits = getattr(getattr(self.ai, "motion", None), "exits", None)
+        if exits and structure_type.name not in GAS:
+            return exits.allows(structure_type.name, position.position)
         # Replay-directed continuation checks its own candidate batches. Apply
         # the same protection to the regular Ares macro controller after handoff.
         if (
@@ -245,7 +348,22 @@ class PlacementManager(BasePlacementManager):
             and self.ai.opening.end_reason
             and structure_type.name not in GAS
         ):
-            return self.production_lanes().allows(structure_type.name, position.position)
+            # A failed arrival may synchronously check hundreds of alternate
+            # sites. They all use the shared grid including every reservation.
+            tag = None
+            if self.checking_builders:
+                tag = arriving_builder(self.ai, structure_type, position)
+                if tag is None and structure_type == U.COMMANDCENTER:
+                    # Revalidate a travelling expansion without colliding with
+                    # its own reservation. Equal candidate coordinates still block.
+                    watch = self.expansion_review
+                    if watch and watch.site is position:
+                        tag = watch.worker
+            if tag is None:
+                lanes = self.production_lanes()
+            else:
+                lanes = terran_lanes(self.ai, arriving=tag)
+            return lanes.allows(structure_type.name, position.position)
         return True
 
     def _find_placements_for_base_location(self, *, el, max_dist, kernel_shape, **options):
@@ -513,11 +631,49 @@ class Placement:
                         return choices
         return choices
 
+    def mirrored_trial(self):
+        ai = self.ai
+        evidence = getattr(ai, "evidence", None)
+        plan = getattr(evidence, "plan", None)
+        return (
+            not self.adaptive
+            and plan
+            and getattr(evidence, "stepped", False) is True
+            and not getattr(ai, "director", None)
+            and not getattr(ai.opening, "wall", None)
+            and tuple(ai.start_location) == tuple(plan["other"])
+        )
+
     def candidates(self, j, *, extra=False):
         ai = self.ai
         kind = U[j.kind]
         site = Point2(j.site)
         reserved = list(incoming_pads(j, self.jobs, ai.state.game_loop))
+        repair = False
+        depot_reservations = ()
+        if (
+            not extra
+            and j.op == "build"
+            and (j.kind in PRODUCTION or j.kind == "SUPPLYDEPOT")
+            and self.mirrored_trial()
+        ):
+            future = list(future_pads(j, self.jobs, self.lifts))
+            if j.kind == "SUPPLYDEPOT":
+                # Lowering a Depot opens the path but never frees an add-on tile.
+                depot_reservations = future
+            else:
+                repair = any(r == 1 and overlaps(site, target, 2.5) for target, r in future) or any(
+                    u.type_id.name.endswith(("REACTOR", "TECHLAB"))
+                    and overlaps(site, u.position, 2.5)
+                    for u in ai.structures
+                )
+                # Mirrored gas anchors can occupy a padded producer's original body.
+                # Keep the existing bounded repair and all client checks.
+                if not repair and requires_pad(j, self.jobs):
+                    repair = any(
+                        u.type_id.name in GAS and overlaps(site, u.position, 3)
+                        for u in ai.structures
+                    )
         footprints = reserved.copy()
         for other in self.jobs:
             if other is j or (other.op != "build" and not (extra and other.op == "land")):
@@ -553,6 +709,14 @@ class Placement:
                 dist(p, site) < 8 or ai.get_terrain_height(p) != ai.get_terrain_height(site)
             ):
                 continue
+            if (
+                depot_reservations
+                and p != site
+                and blocks_landing(p, False, depot_reservations, half_size=1)
+            ):
+                continue
+            if repair and blocks_landing(p, need_pad, future):
+                continue
             if any(overlaps(p, target, radius(j.kind) + r) for target, r in reserved):
                 continue
             if need_pad:
@@ -572,19 +736,19 @@ class Placement:
             # The Ares grid can still include depleted mineral blockers. A
             # fresh placement query to SC2 is authoritative for this site.
             if p == site and j.kind in BASES:
-                yield p
+                if not ai.motion.exits or ai.motion.exits.allows(j.kind, p):
+                    yield p
                 continue
             if not ai.mediator.can_place_structure(
                 position=p, structure_type=kind, include_addon=need_pad
             ):
                 continue
-            if (
-                not self.adaptive
-                and j.kind in PRODUCTION
-                and (extra or p != site)
-                and not ai.manager_hub.placement_manager.production_lanes().allows(j.kind, p)
-            ):
-                continue
+            if not self.adaptive and j.kind in PRODUCTION and (extra or p != site):
+                lanes = ai.manager_hub.placement_manager.production_lanes()
+                if not lanes.allows(j.kind, p) and not (
+                    repair and dist(p, site) <= 3 and lanes.allows(j.kind, p, compact=True)
+                ):
+                    continue
             if (
                 p != site
                 and j.kind not in BASES
@@ -699,6 +863,16 @@ class Placement:
         for i, group in enumerate(chain(((first,),), batched(candidates, 16))):
             if i >= 4:
                 break
+            if (
+                not extra
+                and not ai.director
+                and (i or first != j.site)
+                and awaiting_lift(j, self.jobs, ai.state.game_loop, relocating=True)
+            ):
+                # A detached Reactor can be usable before the lifting Factory's
+                # former footprint is placeable. Do not lose the planned swap.
+                cause = reason if first == j.site else "original tile unavailable"
+                return self.blocked(j, worker, f"lift in progress ({cause})")
             results = await ai.client.query_building_placement(ability, list(group))
             if not i and results and results[0].name != "Success":
                 reason = results[0].name
@@ -739,13 +913,40 @@ class Placement:
         result = await self.ai.client.query_building_placement(ability, [pad])
         return bool(result and result[0].name == "Success")
 
+    async def swap_site(self, j, pos):
+        """Leave the inherited lab to the Barracks and clear the Factory's new Reactor."""
+        if j.kind != "FACTORY" or pos != j.site or not self.mirrored_trial():
+            return None
+        ai = self.ai
+        partner = reactor_partner(j, self.jobs, ai.unit_tag_dict)
+        if partner is None:
+            return None
+        sites = swap_reservations(j, partner, self.jobs, self.needs_pad)
+        if sites is None:
+            return None
+        planned, reserved = sites
+        lanes = terran_lanes(ai, planned=planned)
+        candidates = (
+            p
+            for p in nearby(pos, 3)
+            if dist(p, pos) <= 3
+            and ai.in_map_bounds(p)
+            and ai.in_map_bounds(p.offset((2.5, -0.5)))
+            and not blocks_landing(p, True, reserved)
+            and not ai.clearance.clearing(tuple(p))
+            and not ai.rejected.blocked(ai.state.game_loop, U.FACTORY, p)
+            and lanes.allows(j.kind, p, compact=True)
+            and ai.mediator.can_place_structure(
+                position=p, structure_type=U.FACTORY, include_addon=True
+            )
+        )
+        return await self.query_pads(U.FACTORY, candidates)
+
     async def open_pad(self, j, origin, extended):
         """Find a legal production site after lifting a persistently blocked add-on."""
         ai = self.ai
         parent = j.kind.removesuffix("TECHLAB").removesuffix("REACTOR")
         kind = U[parent]
-        ability = ai.game_data.units[kind.value].creation_ability
-        depot = ai.game_data.units[U.SUPPLYDEPOT.value].creation_ability
         distance = 12 if extended and self.adaptive else 7 if extended else 3
         candidates = (
             p
@@ -765,6 +966,12 @@ class Placement:
                 )
             )
         )
+        return await self.query_pads(kind, candidates)
+
+    async def query_pads(self, kind, candidates):
+        ai = self.ai
+        ability = ai.game_data.units[kind.value].creation_ability
+        depot = ai.game_data.units[U.SUPPLYDEPOT.value].creation_ability
         for batch in batched(candidates, 16):
             buildings = await ai.client.query_building_placement(ability, list(batch))
             pads = await ai.client.query_building_placement(

@@ -4,12 +4,16 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from typing import NamedTuple
 
+from companion.opponents.moves import dispatch_time, objective
 from companion.opponents.rules import PRODUCER, SUPPLIERS, facing, legacy_cyclones
 from companion.opponents.tracker import BASES, FPS, GAS, STARTS
+from tools.queenbot_combat import FirstWave
 from tools.queenbot_opening import MORPH_FROM, SUPPLY, Opening, orient
 from tools.queenbot_replay import FOUNDATIONS
 
 from .dependencies import requires
+from .ling_bane import committed_build
+from .natural_bust import natural_wave
 from .schedule import (
     Order,
     cyclone_labs,
@@ -54,6 +58,41 @@ SPACE = {
 class Price(NamedTuple):
     minerals: int
     vespene: int
+
+
+def zerg_attack(plan):
+    """Describe the ordinary opening controller and its inputs, without predicting contact."""
+    move = plan.get("move") or {}
+    intent = objective(plan)
+    goals = plan["goals"]
+    products = Counter()
+    for goal in goals:
+        products[goal["kind"]] += goal["count"]
+    result = {
+        "intent": intent,
+        "controller": None,
+        "selection": move.get("group"),
+        "dispatch_from": dispatch_time(plan),
+        "last_drone": max((g["end"] for g in goals if g["kind"] == "DRONE"), default=None),
+        "ling_births": products["ZERGLING"],
+        "bane_morphs": products["BANELING"],
+        "transport_morphs": products["OVERLORDTRANSPORT"],
+        "networks": products["NYDUSNETWORK"],
+        "natural_bust_eligible": natural_wave(plan) is not None,
+    }
+    if intent == "speed":
+        result["controller"] = "LingBaneAllIn" if committed_build(plan) else "GroundSquad"
+    elif intent in {"roach", "mutalisk"}:
+        wave = FirstWave(
+            Opening(orient(plan, plan["origin"])).jobs,
+            dispatch=result["dispatch_from"],
+            prefer_air=intent == "mutalisk",
+            through=move.get("loop"),
+        )
+        result["controller"] = "FirstWave"
+        result["wave_jobs"] = dict(Counter(j.kind for j in wave.jobs))
+        result["reserved_roaches"] = wave.reserve
+    return result
 
 
 def tracker_samples(game, pid):

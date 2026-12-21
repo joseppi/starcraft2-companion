@@ -53,6 +53,12 @@ Keep SC2 closed before starting either mode. A built-in AI, an overlay-only buil
 
 Companion keeps one verified copy of each map edition used by these matches in its local profile. SC2 records the map's location in the replay. Keep the map in place for offline playback.
 
+### Pressure openings
+
+**Opening only** means the bot follows the recorded build, economy and unit production. You can scout the opening and practice responding to its army. The bot defends at home and skips the early raid, including air harassment. A gathered army can still attack later. The recording keeps its original **Pressure** label.
+
+Play and Watch Bots use the strategy on each selected replay side. An older prepared ticket can have a different build style. If neither a replay card nor the original is available, the bot cannot confirm the strategy from that style alone. A **Verified** opening score covers the scripted build. It does not certify a Pressure attack.
+
 ## What happens after the opening
 
 For supported 2026 and 2025 games, Companion reads the selected player's later army, workers, bases, production structures, tech and research from the original replay. Both players must have a verified 12-worker start. The name on the ticket has no effect on strategy. The opening time sets the end of the scripted build. A push already in progress can continue while the bot starts the next phase.
@@ -80,6 +86,22 @@ Earlier games and prepared openings without their original recordings use local 
 Replay-based Zerglings and Banelings gather on a safe, reachable tile before leaving. A recorded small raid keeps its size. Without a recorded follow-up, a healthy economy aims for 24 Zerglings or Banelings and needs at least 20 together within six tiles of the rally. Roaches, Ravagers and Hydralisks count as four each in that decision. Fewer workers or a single remaining base lower the target. Newly hatched troops gather for another attack.
 
 The front waits briefly for slower troops before contact. After heavy losses, a blocked route or a sustained disadvantage against visible enemies, survivors fall back. The next group can take another approach, wait for the threat to change or build a larger force. Nearby troops defend an attacked base immediately. Distant reinforcements gather behind it. Below 35% health, a Hatchery can call in nearby reserves within 30 tiles once per attack to bring the defense up to six units.
+
+After the Opening, a follow-up squad can intercept defenders on the way to the enemy main. Once it clears that position, the survivors continue toward the known starting location. The worker records this transition as a `squad` event with phase `advance`. Recorded raids and continuation waves keep their own objectives.
+
+#### Committed Ling–Bane attacks against Terran
+
+For an opening without a recorded continuation, the worker can infer an all-in from the Zerg player's own Timing plan. Drone production must stop before the first Ling. Through 3:30 the plan must start at most ten new Drones and one additional Hatchery, at least 20 Lings and at least six Baneling morphs. A move into Roaches or Lair tech excludes the plan. This narrow rule can miss other all-ins. Short cutoffs can also omit the evidence it needs.
+
+The first four Lings move toward a reachable flank and the next pair joins them. They get priority for the six morphs. The escort gathers on the enemy side. A clean assault needs six Banes, at least ten Lings and 80% of the available group together for half a second. If intercepted, the squad can go with eight survivors twelve seconds after the sixth planned Bane completion. It allows up to 20 extra seconds for a large trailing group. Troops caught on the way can fight or seek cover while distant reinforcements keep moving.
+
+Banes get a head start of up to four seconds on the ramp, even with lowered Depots. The Lings can fight exposed defenders while they wait. Banes target a visible raised Depot blocking the ramp. A lowered Depot, a confirmed kill or a clear view of the empty position can release the escort. Losing sight of the wall sends survivors back to regroup. If the wall holds, the squad waits up to 25 seconds for two Banes before making another attempt. Each breach attempt lasts at most six seconds.
+
+Inside the main, the attack prioritizes nearby ground defenders, then SCVs and production buildings. A healthy group can keep pressing after a favorable trade. When the main is clear it searches visible ground buildings and the natural. These decisions use the attacker's own vision.
+
+After the Opening the bot spends on supply, Lings and limited Baneling replacements. It can replace a lost Pool. It keeps committing instead of growing the economy. New pairs move forward and join the fight in groups. After a setback the survivors wait near the approach for reinforcements, using a safer point if defenders cut the route. Smaller groups get a final attempt after 25 seconds together. Against a lone Hellion that nearby Lings can finish in one volley, they have up to two seconds to do so while the Banes hold back. Only an observed death confirms the kill.
+
+Look for `flank`, `lead`, `escort`, `breach`, `finish`, `reinforce`, `press` and `sweep` in private squad events. Check actual movement, Depot states, engagement and losses in the replay. The all-in does not change match termination or enable automatic surrender.
 
 In saved worker trials, inspect `squad` events for the launch reason, member tags, rally and spread. Contact means a visible ground target was within eight tiles. The arrival count tracks how many members entered that range within four game seconds of the first contact. The loss report flags Banelings last seen near a target as possible detonations. It cannot confirm which ones dealt damage.
 
@@ -110,7 +132,7 @@ Play flags older Cyclone openings. [Patch 5.0.12](https://news.blizzard.com/en-g
 - The [compiler](../companion/opponents/compiler.py) follows this player's births, morphs, completed foundations, upgrades and production tags. The six styles describe the selected side. Imported tickets use a heuristic. Curated names and styles can reflect a review of the player's actions. A style override does not change the recorded products or placements.
 - Play and the private tools share the [map layout reader](../companion/opponents/layout.py) and [Zerg opening reader](../companion/opponents/zerg.py). The portable app opens Play and reads replays independently of the developer tools. Running a replay opponent still needs the local worker and its scripts.
 - The [movement reader](../companion/opponents/moves.py) reconstructs that player's selection to date the first relevant outbound order. It may look up to 100 seconds beyond the production cutoff, always stopping by 7:30. If the selection is inconclusive, the bot waits for the required units and upgrades. Each bot makes targeting decisions using its own observations under normal fog.
-- A recorded Hellion, Gateway, Blink or Ling–Bane group limits how many units join the opening attack. Reserve troops can defend home. If the bot has finished production before the move, it can keep training units during the wait.
+- A recorded Hellion, Gateway, Blink or Ling–Bane group normally limits how many units join the opening attack. In a [committed Ling–Bane attack](#committed-lingbane-attacks-against-terran), the first selection can represent the future Banelings and the escort joins them separately. Other openings can use reserves to defend home and keep training units during the wait.
 - Transport orders help distinguish a ground attack from an airlift. When Marines were ordered into both Medivacs just before departure, the bot can load 12–16 Marines and fly out while Stim finishes. A Warp Prism can carry the first group of Adepts or Sentries ahead of an Immortal. A trial requires actual boarding, travel and disembarkation for these attacks.
 - In 2025 and 2026 continuations, the first Mine drop counts Mines ready at dispatch. A later Factory cycle need not delay the Medivac. Ground producers check which adjacent tiles have a path out of the base. If extra survivors would block the last recorded units, the bot can pay for an additional Pylon or Supply Depot.
 - The map's neutral resources determine the spawn transform. The controller checks placement in SC2, retries nearby sites and tracks actual foundations. Terran can swap add-ons and land flying producers. Protoss can use Chrono Boost, transform Gateways and warp in units. [QueenBot](queenbot-openings.md) handles Zerg behavior with opening-specific morph, injection, raid and defense logic.
@@ -147,6 +169,63 @@ $trial = Join-Path $env:SC2_COMPANION_HOME 'trials'
 .\.venv\Scripts\python.exe -m tools.replay_bots.trial $trial pair01 first --tail 160
 .\.venv\Scripts\python.exe -m tools.replay_bots.trial $trial pair01 isolate --passive 2 --tail 160
 ```
+
+To see how a bot follows through on its own, use `--tail` to allow 1–300 game seconds after the last planned goal or move. The default is 105. This leaves both Openings and their scoring rules unchanged.
+
+### Compare a reviewed attack
+
+A slot classified as Pressure retains its source label and appears in the trial result’s `opening_only` list. Exclude these slots from raid comparisons. Use an All-in, Timing, Standard or Macro reference for army execution.
+
+The private [trial runner](../tools/replay_bots/trial.py) accepts `group_dispatch` and `group_until` as Python arguments to `play`. Leave both unset for the control. This experiment runs only in stepped games, separately from wall and continuation trials. Neither side can earn verification. Ordinary Play and Watch Bots do not select it.
+
+1. Match the recording, map, ordered plans, spawn and actual participant to the review. The same plan can appear in more than one recording. Use the **worker slot** as the string key (`"1"` or `"2"`). Bind each active slot to its `ticket` from `key_for(plan)`, `plan_sha256` from `digest(encode(plan))` and reviewed `strategy`. See [compatible openings](../tools/replay_bots/field_strategy.py). The review can differ from the saved plan's style.
+2. Keep the original build cutoff. For a Macro comparison, sample the reference and the trial through 10:00. An absolute `group_until=720` leaves up to two more minutes to observe movement. Compare supply, workers, idle production and army mix. Report an early end as missing evidence for later checkpoints. A passive opponent isolates production. In that control only, the reviewed Macro Hellion raid stays home.
+3. Use [the dispatch diagram](architecture/14-group-trial.puml) to follow the selected strategy. Check `group_dispatch` for actual membership and missing research. Zerg also records squad launches and reinforcement joins. Confirm travel from recorded positions. A common order alone cannot establish arrival.
+4. Separate the original ground roster from reinforcements. `field_contact` anchors an encounter on the enemy half. In `field_result`, `arrived` counts original fighters near enemies on that front within four seconds. `arrival_spread` includes later arrivals. `spread` measures observed weapon cooldown increases. Both spans use game loops. A same-step death has uncertain ordering. Local deaths do not identify the attacker.
+
+Keep the same step, seed, map, spawn and opponent when comparing candidates. Check the effective seed in `result.json` because each rejected join advances it. Compare each launch through its withdrawal or last observed frame. A unit sent again in a later wave must not give an earlier attempt credit for a crossing. A loaded unit can disappear from samples. Missing observations cannot establish a death or a crossing.
+
+The two pinned [swarm openings](../tools/replay_bots/committed_swarm.py) have different first moves. The speed opening sends every available Ling at the rally once the recorded group is ready. The mixed attack waits one production cycle and can replace a lost Baneling from spare Lings. The six remaining escorts stay available for the attack. Neither opening expands after handoff. The first mixed attack and the grouped Gateway attack record their real departure against the original order, including any extra buildup time.
+
+To compare two all-in waves, follow the original unit tags from release to withdrawal. A [forward regroup](../tools/replay_bots/committed_swarm.py) can combine survivors with a fresh batch on the enemy half. A safe route, a gathered force and a clear home base are required. Count the new release separately. A surviving group in active combat can continue past the normal stall timer. Losing vision, taking heavy losses or becoming outmatched still matters.
+
+In reviewed Macro trials, the [bio research policy](../tools/replay_bots/reviewed_army.py) uses the planned Terran facilities and leaves priority purchases first. At 190 supply or after launch, a visible unarmed Overseer alone does not call back that army. The [defense selector](../tools/replay_bots/group_dispatch.py) removes it before choosing the target, so a nearby scout cannot divert a response from an actual raid. Check the visible threats in `group_wait` and the reason in `field_result`. A full army, a release, a crossing and a local fight are four different observations.
+
+At the game limit each stepped worker receives a stop frame. A natural end can instead supply a result for that worker's own side. Check the final `ended` event and any active wave's `field_result` separately from `worker_shutdown`. A clean client exit does not prove that the worker wrote those events. If stop delivery fails, the runner attempts to save both replays before surfacing the failure. Keep missing results unknown.
+
+### Compare a Terran wall
+
+For a private TvZ experiment, add `--raised-wall` to a trial with both players active and no `--through`. The control omits the flag and keeps lowering ready Supply Depots. Play and Watch Bots keep their usual behavior. The experiment records the Terran slot in `raised_wall` and cannot verify either Opening.
+
+The Terran worker tries to raise both ready main-ramp Depots when it sees a ground attacker or Baneling within 12 tiles of either corner. It waits four game seconds after the last sighting before reopening. It matches the nearest unambiguous Depot within 1.5 tiles of each ramp corner and leaves other Depots down. It skips busy Depots and waits about a second before retrying a blocked order. Missing ramp geometry leaves the control behavior in place.
+
+Compare `ramp_wall` sites and `depot_order` requests with observed Depot state changes in both recordings. Check landing and add-on swaps, defenders caught outside, the first breach, reinforcements, worker losses and the match result separately from both production scores. Scripted checks cannot establish whether the wall closed in time or whether units could pass.
+
+Add `--ramp-escort` to `--raised-wall` for a private comparison with a committed Ling–Bane attack. Lings close up behind the slowest Bane as the group attacks a visible Depot. After a confirmed kill, the escort checks sight and a ground route through that position. A second raised Depot alone does not close a witnessed gap. Check `escort_step` for the intended hold behind the Banes. If a witnessed opening is walkable but the ground grid still blocks the old footprint, `breach_wait` allows up to 36 loops for a refresh inside the existing six-second deadline. Check `breach_blocked` for a failed condition. Before `breach_open`, every step on the short route into the main must still be visible, walkable and clear of raised Depots. A cached path alone cannot confirm the gap. The group anchor passing inside produces `breach_crossed`. Verify individual crossings in the recording. Omit the escort flag for the original attack. This option cannot be paired with the natural experiments or used to verify an opening.
+
+After a Ling–Bane force clears the main, it checks the natural, then the edges of both mineral lines and reachable expansion sites on the enemy half. It can attack a lowered Depot in sight during this search. It has no access to recorded enemy positions. Use the two-sided map after the game to distinguish a missed target from an unscouted location.
+
+#### Private Terran control at the natural
+
+Use `--natural-wall` for one Depot at the Terran natural in a stepped TvZ trial with two active players on the recorded map. It cannot be combined with `--raised-wall` or a continuation. Either experiment excludes both players from verification. Leave both flags off for the ordinary lowered control. To compare Zerg policies against the same defender, keep `--natural-wall`, both plans, spawn, seed and step fixed and vary only `--natural-bust`.
+
+The Terran worker projects a point 12 tiles from its natural toward the opposite natural using map geometry. It selects a Depot only when exactly one observed ready Depot lies within six tiles of that point. A missing or ambiguous site gives no raise opportunity. The same visibility, range, hold and retry rules as the ramp control apply at the selected Depot. The worker rechecks the selection after a loss or replacement.
+
+The result field `natural_wall` identifies the Terran slot. Worker events named `natural_wall` record the selected tag, site and observed raised state on changes. A lost selection has empty values. A `depot_order` is only a request. Confirm the raised state at contact and inspect the whole route before calling it a seal. A Factory waiting for a Tech Lab or Cyclones can miss the Reactor swap, shift the Barracks landing or leave an opening. Check both buildings, add-ons and alternate paths on each spawn. A raised Depot alone cannot establish that the defense held.
+
+#### Private attack at the natural
+
+Use `--natural-bust` only for a paired, stepped TvZ trial on the recorded map without a continuation. The flag requests an all-in at the Terran natural. It records the Zerg slot in `natural_bust` and excludes both openings from verification. Omit it for the ordinary controller. The separate `--raised-wall` experiment covers main-ramp Depots only.
+
+The Zerg Opening must cover at least 270 seconds. It needs a speed attack order with at least 16 selected near a burst of six or more Baneling morphs within one second. The plan must include the Nest, speed, one or two new Hatcheries, a halt to Drone production after the first Lings, at least 16 potential escorts after donors are subtracted, another morph and at least eight later Lings. Earlier committed ramp builds and plans that add Roach or Lair tech are excluded. A short clip can omit the morphs even when it contains the move order.
+
+The group stages on a reachable route toward the natural. The worker can issue several due first-wave morphs in one update if separate Lings, resources and abilities are available. Each completion still needs observation. The clean launch waits for the full cohort and a gathered escort for half a second. After a disruption it allows twelve seconds beyond planned readiness and up to twenty more for missing or trailing Banes. The recorded selection does not cap the escort.
+
+The Banes lead at the estimated approach. A visible raised Depot can draw focused attacks while Lings wait behind it. The group reacts to observed gaps, loss of vision and reinforcements as in the committed ramp attack, then pushes through the natural to the main. Check both the actual route and the time from the first Bane to the escort. A lowered Depot near a raised one can look like a gap even when passage is blocked.
+
+If the Depot rises behind the first wave, the worker checks which fighters it saw approach the lowered Depot and then pass its far edge. It keeps that evidence fresh while it can see them beyond the same lowered Depot. Once at least three quarters of the squad and at least eight fighters have crossed, the leaders continue to the natural and then the main. Those still outside regroup separately.
+
+Later, the worker checks for stalled reinforcements outside the visible Depot. An order to attack a distant defender can leave a unit stuck. The group looks for a reachable rally outside enemy fire while the main attack continues. After retreating, it waits for a view of the approach and the defenders’ last positions before moving close again. Escorted Banes can focus the Depot for up to four game seconds. After a brief loss of sight they can resume within that window only with fresh vision. A confirmed opening releases the group, with a short lead for Banes still at the rally. Track each later crossing separately.
 
 To test the later game, prepare a fresh pair with `--continuation` and run two active opponents with `--through`. The latter sets a game-time limit in seconds, after both opening cutoffs and at most 2700. Both originals must support continuation. These trials cannot grant a verification badge.
 
@@ -222,6 +301,8 @@ The offline audit measures compile coverage and opening unit frequencies. It rea
 Each cutoff stops at the last full second available. The summary counts each unit once per player who made it by 7:30. A common unit appears in at least 20% of that race's openings or 35% of a matchup with at least 20 player examples. Unsupported versions and maps still count in the denominator when both starts can be verified. Compiling a side does not verify its live behavior.
 
 Add `--checks` to exercise the [offline scheduler checks](../tools/replay_bots/offline.py) on both sides. For resource checks add `--costs <file.json>` with prices from the worker's opening event, for example `{"MARINE": [50, 0]}`. The two entries are minerals and gas. Inspect the per-side `diagnostics` and `diagnostic_error` fields and the summary's `checks`. A diagnostic error leaves both sides in the frequency sample. Missing producers and prerequisites warrant investigation. Estimated queue overlaps can reflect Reactors or Chrono Boost. Sparse tracker balances can describe the instant after spending. Supply stress checks deliberately offer zero free supply.
+
+For Zerg, the per-cutoff `zerg_attack` record identifies the ordinary opening controller, recorded selection, earliest dispatch loop, last planned Drone completion and eligibility for the private natural attack. Compare `wave_jobs` with `reserved_roaches` when reviewing a Roach attack. Morph jobs can reuse the same tag. Birth counts and selection sizes cannot prove arrival, and a transport morph or Nydus Network alone cannot prove a delivery.
 
 Prefer offline checks for routine changes. Aim for roughly nine offline checks per selective live check. Reserve live matches for changed mechanics, ambiguous outcomes and representative checks for each race once SC2 is available for testing. Only an observed foundation, product or move can substantiate that outcome.
 

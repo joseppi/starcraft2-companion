@@ -91,12 +91,12 @@ def prepare_pair(originals, tickets, match, second, *, replay):
     return spec, second
 
 
-def keep_match(history, path):
+def keep_match(history, path, *, positions=None):
     """Keep the original MPQ unchanged. Do not index it as a new study source."""
     if not history.practice:
         raise ValueError("Bot recordings belong in Practice history.")
     raw = bounded(path, MAX_REPLAY)
-    match = match_data.decode(raw, practice=True)
+    match = match_data.decode(raw, practice=True, positions=positions)
     history.save(match.pair, raw, match.snapshot())
     return match.origin
 
@@ -149,7 +149,9 @@ class WatchWorker(QThread):
             if self.result:
                 self.stage.emit("Saving to Practice history")
                 try:
-                    self.recording = keep_match(self.history, self.result.replay)
+                    self.recording = keep_match(
+                        self.history, self.result.replay, positions=self.result.positions
+                    )
                     map_depot.remember_map(self.home, self.recording, self.arena)
                 except Exception as exc:  # noqa: BLE001 - keep raw bytes even for incomplete games
                     self.issue = str(exc)[:230] or type(exc).__name__

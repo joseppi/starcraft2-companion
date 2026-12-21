@@ -1,0 +1,46 @@
+@startuml
+' Watch Bots and Watch in SC2
+' Watch Bots runs two participants and can add a new recording to Practice history. Watch in SC2 plays an existing replay as an observer. The optional download path depends on the availability of the matching client and game data.
+' companion/play/spectate.py:WatchWorker.run companion/play/watch.py:run companion/play/watch.py:_run companion/play/watch.py:_Participant._sample companion/play/watch.py:_save companion/play/spectate.py:keep_match companion/browsing/match_data.py:Match.snapshot companion/replay_positions.py:PositionRecorder.change companion/browsing/details.py:Details.watch_replay companion/browsing/details.py:Details.watch_failed companion/play/replay_viewer.py:ReplayViewer.run companion/play/replay_viewer.py:fetch_client companion/play/replay_viewer.py:play companion/browsing/practice_review.py:load_review companion/browsing/review_bar.py:ReviewBar.jump
+!include style.iuml
+hide footbox
+participant "Qt" as UI
+participant "WatchWorker" as W
+participant "ReplayViewer" as V
+participant "Local SC2" as C
+database "Personal Library" as L
+
+alt Watch Bots
+  UI ->> W : Start the selected pair
+  W -> W : Validate both sides, claim ownership and start two bots
+  W -> C : Open two clients, join and verify both participants
+  alt Record only
+    W -> C : Keep both hidden and step the simulation
+  else Live
+    W -> C : Show the first participant and hide the second
+    W -->> UI : Live map feed
+  end
+  W -> W : Sample each bot's own army during play
+  W -> C : Request a replay after play
+  C --> W : Replay bytes if available
+  opt Recording available
+    W -> W : Save the raw file first
+    W -> L : Save original bytes and snapshot with optional positions
+    note over W,L : If the history save fails, the file remains on disk.
+    opt Later review in Practice history
+      UI -> L : Load the saved game by digest
+      UI -> UI : Validate optional local review notes against both sides and duration
+      UI -> UI : Seek the shared clock from a checkpoint
+    end
+  end
+else Watch in SC2
+  UI ->> V : Start with the replay and optional map
+  V -> V : Check idle state, source, map and build
+  opt Matching client download approved before launch or on retry
+    V -> C : Ask the supported client for matching data
+    V -> V : Close that client and check installation
+  end
+  V -> C : Open matching client and compare replay_info with ping
+  V -> C : Start replay, verify observer 0 and pace single steps
+end
+@enduml

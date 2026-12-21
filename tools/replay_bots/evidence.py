@@ -12,6 +12,7 @@ from sc2.ids.upgrade_id import UpgradeId
 
 from companion.opponents.rules import TRAIN
 from companion.opponents.tracker import ARMY, standard_economy
+from tools.replay_bots.field_economy import capacity_sample
 
 KINDS = {u.value: u.name for u in U}
 UPGRADES = {u.value: u.name for u in UpgradeId}
@@ -51,6 +52,7 @@ class Evidence:
         self.impacts = set()
         self.next = 0
         self.last_reason = None
+        self.selection = None
         self.next_sample = 0
         self.counts = Counter()
 
@@ -74,7 +76,7 @@ class Evidence:
             json.dumps(dict(loop=loop, event=event, **data), separators=(",", ":")) + "\n"
         )
 
-    def begin(self, ai):
+    def begin(self, ai, *, selection=None):
         self.spawn = tuple(ai.start_location)
         raw = ai.state.observation.raw_data
         initial = defaultdict(set)
@@ -92,6 +94,8 @@ class Evidence:
             map=ai.game_info.map_name,
             initial={k: len(v) for k, v in initial.items()},
         )
+        # Reaching this point requires both Movement and the opening economy.
+        self.selection = selection
         self.observe(ai)
 
     def observe(self, ai):
@@ -105,12 +109,17 @@ class Evidence:
         sample = loop >= self.next_sample or change
         positions = []
         if self.stepped:
+            capacity = [] if ctl.end_reason and (loop >= self.next or change) else None
             buffs = set()
             stalkers = {}
             for u in raw.units:
                 kind = KINDS.get(u.unit_type)
                 if u.owner != ai.player_id or u.is_hallucination or not kind:
                     continue
+                if capacity is not None:
+                    site = capacity_sample(u, kind)
+                    if site is not None:
+                        capacity.append(site)
                 tag = u.tag
                 ready = u.build_progress >= 1
                 # Two producers can release the same unit together. Log only
@@ -148,6 +157,8 @@ class Evidence:
                             [p.tag for p in u.passengers],
                         ]
                     )
+            if capacity is not None:
+                ai.event("field_capacity", sites=capacity)
             self.stalkers = stalkers
             for tag, kind in sorted(buffs - self.buffs):
                 ai.event("effect", kind=kind, tag=tag)
@@ -217,6 +228,8 @@ class Evidence:
                 "remaining": remaining[:8],
             }
             ai.event("economy", **{k: v for k, v in info.items() if k != "loop"})
+            if self.selection is not None:
+                info["field_practice"] = self.selection
             path = self.folder / "status.json"
             temp = path.with_suffix(".tmp")
             temp.write_text(json.dumps(info), encoding="utf-8")

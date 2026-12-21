@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+import zlib
 from contextlib import closing, contextmanager
 from hashlib import sha256
 from io import BytesIO
@@ -130,6 +131,31 @@ def test_stored_hash_verification_and_rollback_preserve_the_old_profile(service,
     with pytest.raises(ValueError, match="Unreadable"):
         archive.snapshot(ORIGIN)
     assert archive.load(ORIGIN) == pair
+
+
+@pytest.mark.parametrize("pending", [False, True])
+def test_deeply_nested_positions_rebuild_from_verified_practice_replay(
+    service, monkeypatch, pending
+):
+    replay = game(events=[event("UnitBornEvent", 125, 1, 2, "Marine")])
+    for reader in (extract, match_data):
+        monkeypatch.setattr(reader, "decode_replay", lambda *args, **kwargs: replay)
+    match = match_data.decode(RAW, practice=True)
+    archive = service.practice_history
+    archive.save(match.pair, RAW, match.snapshot())
+    with archive.connect() as db:
+        (blob,) = db.execute("SELECT snapshot FROM practice_history").fetchone()
+        nested = b"[" * 10_000 + b"]" * 10_000
+        damaged = zlib.decompress(blob)[:-1] + b',"positions":' + nested + b"}"
+        db.execute("UPDATE practice_history SET snapshot=?", (zlib.compress(damaged),))
+        if pending:
+            db.execute("INSERT INTO pending_orders VALUES ('practice_history', ?)", (ORIGIN,))
+    with pytest.raises(ValueError, match="Unreadable saved timeline"):
+        archive.snapshot(ORIGIN)
+    rebuilt = match_data.load_match(None, archive, match.pair[0].card)
+    assert rebuilt.practice and rebuilt.positions is None
+    assert rebuilt.origin == ORIGIN and rebuilt.timelines == match.timelines
+    assert archive.original(ORIGIN) == RAW
 
 
 def test_sqlite_full_leaves_no_match_or_blob_and_retry_works(service, mirror, monkeypatch):

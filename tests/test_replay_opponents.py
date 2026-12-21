@@ -14,7 +14,14 @@ from tools.queenbot_opening import Opening
 from tools.queenbot_replay import Goal
 from tools.replay_bots import audit, measure, observe, offline, review, schedule, trial, verify
 from tools.replay_bots.early_supply import supply_drones
-from tools.replay_bots.player import bind_observed_orders, exit_cargo, rejected_expansion
+from tools.replay_bots.player import (
+    bind_observed_orders,
+    exit_cargo,
+    natural_bust_enabled,
+    natural_wall_enabled,
+    raised_wall_enabled,
+    rejected_expansion,
+)
 from tools.replay_bots.prepare import pairing
 from tools.replay_bots.schedule import (
     RejectedSites,
@@ -64,6 +71,17 @@ ORIGIN = tickets.digest(b"replay")
 PATCH = "5.0.14.94137"
 
 
+def test_extended_opening_trial_runs_the_same_attack_without_a_director():
+    plans = [{"goals": [{"end": 5500}]}, {"goals": [{"end": 5000}], "move": {"loop": 5200}}]
+    assert trial.trial_end(plans, 0, 4, 105, None) == 7852
+    assert trial.trial_end(plans, 0, 4, 294, None) == 12088
+    assert trial.trial_end(plans, 1, 4, 300, None) == 11920
+    assert trial.trial_end(plans, 0, 4, 300, 540) == 12096
+    for bad in (0, 301, True, 1.5):
+        with pytest.raises(ValueError, match="tail"):
+            trial.trial_end(plans, 0, 4, bad, None)
+
+
 @pytest.mark.parametrize("status", ["Failed", "Disrupted"])
 def test_trial_gate_keeps_both_scores_and_rejects_nonpasses(tmp_path, monkeypatch, status):
     for slot in ("1", "2"):
@@ -83,6 +101,120 @@ def test_trial_gate_keeps_both_scores_and_rejects_nonpasses(tmp_path, monkeypatc
     trial.score_attempt(tmp_path, passive=0, require_pass=True)
 
 
+@pytest.mark.parametrize("terran", [1, 2])
+def test_raised_wall_is_private_to_one_trial_side_and_never_certifies(tmp_path, terran):
+    plans = [{"race": "Terran", "against": "Zerg"}, {"race": "Zerg", "against": "Terran"}]
+    if terran == 2:
+        plans.reverse()
+    session = {"stepped": True, "step": 4}
+    for enabled in (False, True):
+        folder = tmp_path / ("raised" if enabled else "control")
+        result = {}
+        slot = trial.wall_defender(plans, 0, None, enabled)
+        trial.write_inputs(folder, plans, slot, result)
+        assert result == ({"raised_wall": terran} if enabled else {})
+        for i, plan in enumerate(plans, 1):
+            side = folder / str(i)
+            assert json.loads((side / "plan.json").read_bytes()) == plan
+            assert raised_wall_enabled(side, session, plan) == (enabled and i == terran)
+            assert not raised_wall_enabled(side, {"stepped": False, "paced": True}, plan)
+            assert not raised_wall_enabled(side, {**session, "continuation": {}}, plan)
+    # Either the saved result or the worker marker alone excludes both tickets.
+    for record in ({}, result):
+        trial.write(folder / "result.json", record)
+        for i in (1, 2):
+            with pytest.raises(ValueError, match="raised-wall"):
+                verify.install(folder, i, tmp_path, tmp_path)
+        if not record:
+            (folder / str(terran) / trial.WALL_TRIAL).unlink()
+
+
+def test_wall_experiment_rejects_unpaired_or_unsupported_trials():
+    tvz = [{"race": "Terran"}, {"race": "Zerg"}]
+    for plans, passive, through in (
+        (tvz, 1, None),
+        (tvz, 2, None),
+        (tvz, 0, 360),
+        ([tvz[0], tvz[0]], 0, None),
+        ([tvz[0], {"race": "Protoss"}], 0, None),
+    ):
+        with pytest.raises(ValueError, match="active TvZ"):
+            trial.wall_defender(plans, passive, through, True)
+        assert trial.wall_defender(plans, passive, through, False) is None
+
+
+@pytest.mark.parametrize("terran", [1, 2])
+@pytest.mark.parametrize("bust", [False, True])
+def test_natural_wall_can_face_either_zerg_policy_and_never_certifies(tmp_path, terran, bust):
+    plans = [{"race": "Terran", "against": "Zerg"}, {"race": "Zerg", "against": "Terran"}]
+    if terran == 2:
+        plans.reverse()
+    session = {"stepped": True, "step": 4}
+    defender = trial.wall_defender(plans, 0, None, False, natural_wall=True)
+    attacker = 3 - terran if bust else None
+    result = {}
+    trial.write_inputs(tmp_path, plans, defender, result, attacker, natural_wall=True)
+    assert result == (
+        {"natural_wall": terran, "natural_bust": attacker} if bust else {"natural_wall": terran}
+    )
+    for seat, plan in enumerate(plans, 1):
+        worker = tmp_path / str(seat)
+        assert json.loads((worker / "plan.json").read_bytes()) == plan
+        assert natural_wall_enabled(worker, session, plan) == (seat == terran)
+        assert natural_bust_enabled(worker, session, plan) == (seat == attacker)
+        assert not raised_wall_enabled(worker, session, plan)
+        for invalid in (
+            {"stepped": False},
+            {"stepped": 1},
+            {"paced": True},
+            {"adaptive": {}},
+            {"continuation": {}},
+        ):
+            if seat == terran:
+                with pytest.raises(ValueError, match="Invalid natural-wall"):
+                    natural_wall_enabled(worker, {**session, **invalid}, plan)
+            else:
+                assert not natural_wall_enabled(worker, {**session, **invalid}, plan)
+    for saved in ({}, result):
+        trial.write(tmp_path / "result.json", saved)
+        for seat in (1, 2):
+            with pytest.raises(ValueError, match="natural-wall"):
+                verify.install(tmp_path, seat, tmp_path, tmp_path)
+        if not saved:
+            (tmp_path / str(terran) / trial.NATURAL_WALL_TRIAL).unlink()
+
+
+def test_natural_wall_rejects_incompatible_trials_and_conflicting_markers(tmp_path):
+    terran = {"race": "Terran", "against": "Zerg"}
+    plans = [terran, {"race": "Zerg", "against": "Terran"}]
+    for participants, passive, through, ramp, natural in (
+        (plans, 0, None, True, True),
+        (plans, 0, None, False, 1),
+        (plans, 1, None, False, True),
+        (plans, 2, None, False, True),
+        (plans, 0, 360, False, True),
+        ([terran, terran], 0, None, False, True),
+    ):
+        with pytest.raises(ValueError):
+            trial.wall_defender(participants, passive, through, ramp, natural_wall=natural)
+    for defender, attacker in ((None, None), (2, None), (1, 1)):
+        with pytest.raises(ValueError, match="dedicated Terran"):
+            trial.write_inputs(tmp_path, plans, defender, {}, attacker, natural_wall=True)
+    assert not list(tmp_path.iterdir())
+    marker_path = tmp_path / trial.NATURAL_WALL_TRIAL
+    marker_path.write_bytes(b"unexpected")
+    with pytest.raises(ValueError, match="Invalid natural-wall"):
+        natural_wall_enabled(tmp_path, {"stepped": True}, terran)
+    marker_path.write_bytes(b"")
+    with pytest.raises(ValueError, match="Invalid natural-wall"):
+        natural_wall_enabled(tmp_path, {"stepped": True}, plans[1])
+    for marker in (trial.WALL_TRIAL, trial.NATURAL_BUST_TRIAL):
+        (tmp_path / marker).touch()
+        with pytest.raises(ValueError, match="Conflicting"):
+            natural_wall_enabled(tmp_path, {"stepped": True}, terran)
+        (tmp_path / marker).unlink()
+
+
 def test_trial_participants_are_isolated_from_later_edits(tmp_path):
     root = tmp_path / "source"
     hashes = dict(checkpoint_worker(root))
@@ -90,6 +222,7 @@ def test_trial_participants_are_isolated_from_later_edits(tmp_path):
         "companion/play/bot_pipe.py",
         "tools/replay_bots/player.py",
         "tools/replay_bots/placement.py",
+        "tools/replay_bots/terran_wall.py",
         "tools/queenbot_ares.py",
         "companion/opponents/moves.py",
     ):
@@ -1076,6 +1209,28 @@ def test_extra_capacity_only_for_a_single_committed_or_overloaded_old_factory():
     assert cyclone_overflow([f]) is None
 
 
+@pytest.mark.parametrize(
+    ("tag", "progress", "rush"),
+    [(71, 0.9025, False), (71, 0.9, False), (71, 0.899, True), (99, 0.95, True)],
+)
+def test_supply_checks_the_current_matching_base_before_rushing_a_depot(tag, progress, rush):
+    # The progress watchdog updates only after a full percentage point.
+    base = schedule.Order(7, "build", "COMMANDCENTER", 1362, 2962, 9, 0, None)
+    base.actual, base.started, base.issued, base.progress = 71, 1349, 1300, 0.895
+    depot = schedule.Order(31, "build", "SUPPLYDEPOT", 4440, 4920, 10, 0, None)
+    result = supply_priority(
+        [base, depot],
+        "SUPPLYDEPOT",
+        0,
+        23,
+        2793,
+        lambda kind: 1,
+        bases=[Record(tag=tag, build_progress=progress)],
+    )
+    assert result == (rush, depot if rush else None)
+    assert base.progress == 0.895
+
+
 def test_incoming_command_center_can_cover_a_partial_supply_block():
     base = Record(
         kind="COMMANDCENTER",
@@ -1086,6 +1241,7 @@ def test_incoming_command_center_can_cover_a_partial_supply_block():
         waiting=False,
         done=None,
         progress=0.98,
+        actual=71,
     )
     train = Record(kind="MARAUDER", op="train", waiting=True, start=1950)
     depot = Record(kind="SUPPLYDEPOT", op="build", waiting=True, issued=None, done=None)
@@ -1144,6 +1300,15 @@ def test_one_tile_can_serve_a_factory_starport_and_barracks_in_sequence():
     assert not awaiting_lift(rax, order, 2450)
     move.started = 1820
     assert not awaiting_lift(rax, order, 1820)
+    # The exact footprint can be available already. Only defer a relocation,
+    # and only briefly while this specific building takes off.
+    assert awaiting_lift(rax, order, 1827, relocating=True)
+    assert not awaiting_lift(rax, order, 1865, relocating=True)
+    move.producer = factory.tag
+    assert not awaiting_lift(rax, order, 1827, relocating=True)
+    move.producer = port.tag
+    move.done = 1826
+    assert not awaiting_lift(rax, order, 1827, relocating=True)
 
 
 def test_a_depot_waits_for_the_corner_of_a_moving_factory():

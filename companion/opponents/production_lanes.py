@@ -44,6 +44,7 @@ class ProductionLanes:
     def __init__(self, buildings, walkable=None, rally=None):
         self.occupied = set()
         self.protected = set()
+        self.routes = set()
         producers = []
         for kind, site in buildings:
             self.occupied.update(footprint(kind, site))
@@ -63,11 +64,12 @@ class ProductionLanes:
                 None,
             )
             if start is not None:
-                self.protected.update(passage(*start))
+                self.routes.update(passage(*start))
                 self.frontier.append((start, None))
                 self.visited = {start}
                 for site in producers:
-                    self.protected.update(self.route(site))
+                    self.routes.update(self.route(site))
+                self.protected.update(self.routes)
 
     def open(self, point):
         tiles = passage(*point)
@@ -95,13 +97,17 @@ class ProductionLanes:
             yield from passage(*goal)
             goal = self.reached[goal][1]
 
-    def allows(self, kind, site):
+    def allows(self, kind, site, *, compact=False):
+        """Compact replay repairs may share clearance, never a footprint or exit."""
+        if compact and (kind not in PRODUCTION or not self.routes):
+            return False
+        protected = self.routes if compact else self.protected
         proposed = set(footprint(kind, site))
-        if not self.protected.isdisjoint(proposed) or not self.occupied.isdisjoint(proposed):
+        if not protected.isdisjoint(proposed) or not self.occupied.isdisjoint(proposed):
             return False
         if kind not in PRODUCTION:
             return True
-        if not self.occupied.isdisjoint(apron(site)):
+        if not compact and not self.occupied.isdisjoint(apron(site)):
             return False
         if not self.walkable:
             return True

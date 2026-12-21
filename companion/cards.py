@@ -12,6 +12,7 @@ from .browsing.benchmarks import benchmark, match_label, short_title
 from .browsing.engagements.presentation import STYLES, economy
 from .browsing.opening_axis import _number
 from .browsing.opening_ticket import GOLD, STANDARD, fit, group_boxes, measure
+from .browsing.practice_review import PracticeReview
 from .browsing.ticket_art import DARK, MUTED, icons, replay_label, time_label
 from .model import stamp
 from .opponents.tracker import FPS
@@ -444,7 +445,9 @@ class BuildCard:
 
         p.restore()
 
-    def draw_compact_row(self, p: QPainter, rect: QRect, art, scale: float = 1.0) -> None:
+    def draw_compact_row(
+        self, p: QPainter, rect: QRect, art, scale: float = 1.0, *, plan=None
+    ) -> None:
         """Render this BuildCard as one player row inside a ReplayCard."""
         color = COLORS[self.race][2]
         p.setBrush(QColor(DARK[self.race]))
@@ -452,7 +455,7 @@ class BuildCard:
         p.drawRoundedRect(rect, 6, 6)
         p.fillRect(rect.x(), rect.y() + 4, 3, rect.height() - 8, QColor(color))
 
-        if self.source_card and self.source_card.engagement:
+        if self.source_card and self.source_card.engagement and not plan:
             from .browsing.ticket_art import draw_group
 
             draw_group(p, rect.adjusted(10, 3, -5, -3), self.source_card, art, scale)
@@ -469,16 +472,19 @@ class BuildCard:
             caption_color = GOLD
 
         body = rect.adjusted(10, 3, -5, -3)
+        label_width = 150 if plan else 114
         army_width = min(
-            max(0, body.width() - round(114 * scale)),
+            max(0, body.width() - round(label_width * scale)),
             round(body.width() * 0.53),
             round(71 * scale) * max(1, len(counts)),
         )
         labels = body.adjusted(1, 0, -army_width - 4, 0)
         h = labels.height() // 3
         first = QRect(labels.x(), labels.y(), labels.width(), h)
-        line(p, first, self.player, round(15 * scale), INK, True)
-        line(p, first.translated(0, h), self.title, round(13 * scale), color)
+        player = f"{plan.player} · {plan.strategy}" if plan else self.player
+        title = plan.opening if plan else self.title
+        line(p, first, player, round(15 * scale), INK, True)
+        line(p, first.translated(0, h), title, round(13 * scale), color)
         line(p, first.translated(0, h * 2), caption, round(13 * scale), caption_color, True)
         _draw_counts(
             p,
@@ -499,19 +505,26 @@ class ReplayCard:
     subtitle: str
     players: tuple[BuildCard, BuildCard]
     links: tuple = ()
+    review: PracticeReview | None = None
 
     @classmethod
     def from_ticket(cls, ticket) -> ReplayCard:
         c = ticket.card
         duration = stamp(c.frames / FPS) if c.frames else ""
         subtitle = match_label(c) or c.played or c.matchup
+        arena = map_name(c.map_name)
         sides = ticket.sides
+        if review := ticket.review:
+            arena = f"{arena} {review.trial} · Bots"
+            races = " vs ".join(side.race for side in review.sides)
+            subtitle = "   ·   ".join(filter(None, (races, review.variant or c.played)))
         return cls(
-            map_name=map_name(c.map_name),
+            map_name=arena,
             duration=duration,
             subtitle=subtitle,
             players=(BuildCard.from_opening(sides[0]), BuildCard.from_opening(sides[1])),
             links=tuple(ticket.links),
+            review=ticket.review,
         )
 
     def link_boxes(self, rect: QRect, scale: float = 1.0):
@@ -568,7 +581,8 @@ class ReplayCard:
         height = (body.bottom() - y - 4) // 2
         for index, player_card in enumerate(self.players):
             bounds = QRect(body.x() - 4, y + index * (height + 5), body.width() + 8, height)
-            player_card.draw_compact_row(p, bounds, art[player_card.race], scale)
+            plan = self.review.sides[index] if self.review else None
+            player_card.draw_compact_row(p, bounds, art[player_card.race], scale, plan=plan)
 
         for link, bounds in self.link_boxes(rect, scale):
             video_icon(link.platform).paint(p, bounds)

@@ -1,8 +1,10 @@
 """Two local, stepped Ares opponents. No desktop calls into this test runner."""
 
 import argparse
+import io
 import json
 import re
+import subprocess
 import time
 import traceback
 from collections import deque
@@ -13,13 +15,26 @@ from pathlib import Path
 from threading import Barrier, BrokenBarrierError, Event
 
 from companion.opponents import continuation, controller
-from companion.opponents.tickets import atomic, bounded, digest, encode
+from companion.opponents.moves import objective
+from companion.opponents.tickets import atomic, bounded, digest, encode, key_for
 from companion.opponents.tracker import FPS
 from companion.play import bot_pipe, client, ownership, queenbot
 from companion.play import replay_match as match
 from companion.play.client import sc
 
+from .field_strategy import compatible
+from .ling_bane import committed_build
 from .measure import assess
+from .natural_bust import natural_wave
+from .player import (
+    GROUP_TRIAL,
+    HOLD_RAID,
+    NATURAL_BUST_TRIAL,
+    NATURAL_WALL_TRIAL,
+    RAMP_ESCORT_TRIAL,
+    TRIAL_STOP,
+    WALL_TRIAL,
+)
 
 
 def write(path, obj):
@@ -50,6 +65,7 @@ class Side:
         self.folder = folder
         self.barrier = barrier
         self.ended = ended
+        self.stop_error = None
         self.loop = -1
         self.orders = 0
         self.recent_actions = deque(maxlen=8)
@@ -70,7 +86,7 @@ class Side:
         try:
             self.barrier.wait(timeout=45)
         except BrokenBarrierError:
-            if self.ended.is_set() or self.loop >= self.last - self.step:
+            if self.ended.is_set() or self.stride == 0:
                 return False
             raise RuntimeError("The other SC2 participant stopped stepping.") from None
         return self.stride > 0
@@ -100,9 +116,18 @@ class Side:
             )
             self.barrier.abort()
 
+    def stop_worker(self, reason, result=None):
+        frame = TRIAL_STOP + encode([reason, result])
+        try:
+            bot_pipe.write(self.process.stdin, frame)
+        except OSError as exc:
+            # A worker can close its reader after issuing the final request.
+            # Defer only this delivery failure until both replays are safe.
+            self.stop_error = {"reason": reason, "errno": exc.errno}
+
     def run(self):
         if not self.process:
-            while self.game.status == sc.in_game:
+            while self.game.status == sc.in_game and not self.ended.is_set():
                 reply = self.game.observe()
                 if self.game.status != sc.in_game:
                     break
@@ -124,11 +149,12 @@ class Side:
                 not a.HasField("action_raw") for a in request.action.actions
             ):
                 raise RuntimeError("Expected normal vision and raw participant orders.")
+            if name == "step" and (self.loop < 0 or request.step.count != self.step):
+                raise RuntimeError("Both players must advance in sync.")
+            if self.ended.is_set() or (name == "step" and not self.advance()):
+                self.stop_worker("peer-ended" if self.ended.is_set() else "limit")
+                return
             if name == "step":
-                if self.loop < 0 or request.step.count != self.step:
-                    raise RuntimeError("Both players must advance in sync.")
-                if not self.advance():
-                    break
                 request.step.count = self.stride
             if name == "action":
                 self.orders += len(request.action.actions)
@@ -163,9 +189,40 @@ class Side:
                     },
                 )
                 raise
+            if self.game.status == sc.ended:
+                self.ended.set()
+                own = next(
+                    (
+                        sc.Result.Name(p.result)
+                        for p in reply.observation.player_result
+                        if p.player_id == self.game.player
+                        and p.HasField("result")
+                        and p.result != sc.Undecided
+                    ),
+                    None,
+                )
+                self.stop_worker("ended", own)
+                return
             if name == "observation" and self.game.status == sc.in_game:
                 self.update(reply.observation)
             bot_pipe.write(proc.stdin, reply.SerializeToString())
+
+
+def drain_workers(processes):
+    """One shared grace period after both saves. Scope exit still owns termination."""
+    deadline = time.monotonic() + 2
+    statuses = []
+    for proc in processes:
+        if proc is None:
+            statuses.append(None)
+            continue
+        try:
+            code = proc.wait(timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            statuses.append("timeout")
+        else:
+            statuses.append("exited" if code == 0 else "failed")
+    return statuses
 
 
 def synchronize(sides):
@@ -266,6 +323,123 @@ def strategies(root, pair, plans, through, passive):
     return inputs
 
 
+def trial_end(plans, passive, step, tail, through):
+    """Keep opening-only follow-through separate from a recorded continuation."""
+    if type(tail) is not int or not 1 <= tail <= 300:
+        raise ValueError("Choose a trial tail of 1–300 game seconds.")
+    last = max(
+        max((p.get("move") or {}).get("loop", 0), max(g["end"] for g in p["goals"]))
+        for n, p in enumerate(plans, 1)
+        if n != passive
+    ) + round(tail * FPS)
+    if through:
+        last = round(through * FPS)
+    # Both clients must finish in the same step interval.
+    return ((last + step - 1) // step) * step
+
+
+def wall_defender(plans, passive, through, raised_wall, *, natural_wall=False):
+    """Select the defender without changing either recorded opening."""
+    if raised_wall is False and natural_wall is False:
+        return None
+    if type(raised_wall) is not bool or type(natural_wall) is not bool:
+        raise ValueError("Wall controls must be boolean.")
+    if raised_wall and natural_wall:
+        raise ValueError("Choose only one wall control.")
+    races = [plan["race"] for plan in plans]
+    if passive or through is not None or sorted(races) != ["Terran", "Zerg"]:
+        raise ValueError("A raised wall requires two active TvZ openings without a continuation.")
+    return races.index("Terran") + 1
+
+
+def natural_attacker(plans, passive, through, natural_bust):
+    """Reject short or incompatible Openings before locating a client."""
+    if natural_bust is False:
+        return None
+    if natural_bust is True and not passive and through is None:
+        for i, plan in enumerate(plans):
+            if plans[1 - i]["race"] == "Terran" and natural_wave(plan):
+                return i + 1
+    raise ValueError(
+        "A natural bust requires two active TvZ openings and a matching Ling–Bane wave."
+    )
+
+
+def ramp_attacker(plans, defender, natural_bust, ramp_escort):
+    """Only pair a committed ramp attack with the raised main wall."""
+    if ramp_escort is False:
+        return None
+    if ramp_escort is True and defender in (1, 2) and not natural_bust:
+        plan = plans[2 - defender]
+        if (plan.get("move") or {}).get("intent") == "speed" and committed_build(plan):
+            return 3 - defender
+    raise ValueError("A ramp escort requires --raised-wall and a committed Ling–Bane opening.")
+
+
+def group_end(plans, passive, step, last, groups, until):
+    """Check a reviewed seat against the exact saved input before locating a client."""
+    if not isinstance(groups, dict) or not groups:
+        raise ValueError("Missing reviewed group dispatch seats.")
+    for seat, review in groups.items():
+        if seat not in ("1", "2") or int(seat) == passive:
+            raise ValueError("Group dispatch requires an active seat.")
+        plan = plans[int(seat) - 1]
+        if (
+            not isinstance(review, dict)
+            or set(review) != {"ticket", "plan_sha256", "strategy"}
+            or review["ticket"] != key_for(plan)
+            or review["plan_sha256"] != digest(encode(plan))
+            or not compatible(plan, review["strategy"])
+        ):
+            raise ValueError("Incompatible group dispatch review or opening.")
+    if until is None:
+        return last
+    if type(until) is not int or not 1 <= until <= 1200:
+        raise ValueError("Choose a group trial endpoint of at most 1200 seconds.")
+    end = round(until * FPS)
+    if end <= max(max(p["cutoff"], *(g["end"] for g in p["goals"])) for p in plans):
+        raise ValueError("Group trial must extend beyond both openings.")
+    return ((end + step - 1) // step) * step
+
+
+def write_inputs(
+    here, plans, defender, result, attacker=None, *, natural_wall=False, escort=None, groups=None
+):
+    """Keep immutable inputs even if a port or worker fails before join."""
+    if natural_wall and (
+        defender not in (1, 2) or plans[defender - 1]["race"] != "Terran" or defender == attacker
+    ):
+        raise ValueError("The natural wall requires a dedicated Terran defender.")
+    for i, plan in enumerate(plans, 1):
+        write(here / str(i) / "plan.json", plan)
+        if groups and str(i) in groups:
+            write(here / str(i) / GROUP_TRIAL, dict(groups[str(i)], slot=str(i)))
+            if (
+                result.get("passive") == 3 - i
+                and groups[str(i)]["strategy"] == "Macro"
+                and objective(plan) == "hellions"
+            ):
+                (here / str(i) / HOLD_RAID).touch(exist_ok=False)
+                result["hold_raid"] = i
+    if groups:
+        result["group_dispatch"] = groups
+        opening_only = [int(i) for i, review in groups.items() if review["strategy"] == "Pressure"]
+        if opening_only:
+            result["opening_only"] = sorted(opening_only)
+    if defender is not None:
+        # Play owns session.json. Only this private worker gets a marker,
+        # before its process starts and without changing either plan.
+        marker = NATURAL_WALL_TRIAL if natural_wall else WALL_TRIAL
+        (here / str(defender) / marker).touch(exist_ok=False)
+        result["natural_wall" if natural_wall else "raised_wall"] = defender
+    if attacker is not None:
+        (here / str(attacker) / NATURAL_BUST_TRIAL).touch(exist_ok=False)
+        result["natural_bust"] = attacker
+    if escort is not None:
+        (here / str(escort) / RAMP_ESCORT_TRIAL).touch(exist_ok=False)
+        result["ramp_escort"] = escort
+
+
 def play(
     root,
     pair,
@@ -278,6 +452,13 @@ def play(
     orientation=None,
     through=None,
     require_pass=False,
+    raised_wall=False,
+    natural_bust=False,
+    natural_wall=False,
+    ramp_escort=False,
+    group_dispatch=None,
+    group_until=None,
+    fixed_seed=False,
 ):
     if not all(re.fullmatch(r"[a-z0-9-]{1,48}", s) for s in (pair, attempt)):
         raise ValueError("Invalid trial ID.")
@@ -294,21 +475,22 @@ def play(
         or host_slot not in (1, 2)
         or passive not in (0, 1, 2)
         or orientation not in {None, "original", "opposite"}
-        or not 1 <= tail <= 210
         or (seed is not None and not 0 <= seed <= 0xFFFFFFFF)
+        or (fixed_seed and seed is None)
     ):
         raise ValueError("Trial parameters out of range.")
-    last = max(
-        max((p.get("move") or {}).get("loop", 0), max(g["end"] for g in p["goals"]))
-        for n, p in enumerate(plans, 1)
-        if n != passive
-    ) + round(tail * FPS)
+    defender = wall_defender(plans, passive, through, raised_wall, natural_wall=natural_wall)
+    attacker = natural_attacker(plans, passive, through, natural_bust)
+    escort = ramp_attacker(plans, defender if raised_wall else None, natural_bust, ramp_escort)
+    if group_dispatch is not None or group_until is not None:
+        if through is not None or defender or attacker:
+            raise ValueError("Group dispatch is separate from wall and continuation trials.")
+        if group_dispatch is None:
+            raise ValueError("A group endpoint requires reviewed seats.")
     profiles = strategies(root, pair, plans, through, passive)
-    if through:
-        last = round(through * FPS)
-    # SC2 can report different initial frame offsets for the two clients.
-    # Stop in the same step interval, including when the cutoff is mid-step.
-    last = ((last + step - 1) // step) * step
+    last = trial_end(plans, passive, step, tail, through)
+    if group_dispatch is not None:
+        last = group_end(plans, passive, step, last, group_dispatch, group_until)
     spec = match.ReplayMatch(plans[0], data, False)
     exe = client.locate()
     client.verify_binary(exe)
@@ -339,17 +521,26 @@ def play(
         "map_sha256": plans[0]["map_sha256"],
         "plans": [digest(encode(p)) for p in plans],
     }
+    if fixed_seed:
+        result["fixed_seed"] = True
     sides = []
     if through:
         result["continuations"] = [digest(encode(profile)) for profile in profiles]
-    for i, plan in enumerate(plans, 1):
-        # Keep the immutable inputs even if a port or worker fails before join.
-        write(here / str(i) / "plan.json", plan)
+    write_inputs(
+        here,
+        plans,
+        defender,
+        result,
+        attacker,
+        natural_wall=natural_wall,
+        escort=escort,
+        groups=group_dispatch,
+    )
 
     def cancelled():
         return (
             stop.is_set()
-            or time.monotonic() - start > max(1200, 2 * (through or 0))
+            or time.monotonic() - start > max(1200, 2 * (through or 0), 2 * (group_until or 0))
             or (root / "stop").exists()
             or (here / "stop").exists()
         )
@@ -416,7 +607,9 @@ def play(
                     if host_slot == 2:
                         slots.reverse()
                     host = slots[0][0]
-                    current_seed = (seed + retry) % 2**32 if seed is not None else None
+                    current_seed = seed
+                    if seed is not None and not fixed_seed:
+                        current_seed = (seed + retry) % 2**32
                     result["seed"] = current_seed
                     options = {} if seed is None else {"random_seed": current_seed}
                     host.request(
@@ -488,6 +681,13 @@ def play(
                     commands=[s.orders for s in sides],
                     finished=any(s.game.status == sc.ended for s in sides),
                 )
+                stop_errors = {
+                    str(i): side.stop_error
+                    for i, side in enumerate(sides, 1)
+                    if side.stop_error is not None
+                }
+                if stop_errors:
+                    result["stop_errors"] = stop_errors
                 phase("Saving")
                 raw = host._exchange("save_replay", sc.RequestSaveReplay()).save_replay.data
                 if not raw.startswith(b"MPQ") or len(raw) > 16 * 1024 * 1024:
@@ -501,6 +701,16 @@ def play(
                     raise ValueError("Invalid second recording.")
                 (here / "peer.SC2Replay").write_bytes(other)
                 result["peer"] = sha256(other).hexdigest()
+                result["worker_shutdown"] = drain_workers(processes)
+                if stop_errors:
+                    result["stage"] = "Worker stop failed"
+                    for seat, error in stop_errors.items():
+                        write(here / seat / "participant-failure.json", {"stop_error": error})
+                        # Popen.__exit__ would flush the failed frame again on Windows.
+                        stream = processes[int(seat) - 1].stdin
+                        if isinstance(stream, io.BufferedWriter):
+                            stream.raw.close()
+                    raise RuntimeError(f"Failed to deliver trial stop: {stop_errors}")
                 result["stage"] = "Complete"
             except Exception:
                 result["trial_error"] = traceback.format_exc()
@@ -557,13 +767,46 @@ if __name__ == "__main__":
     parser.add_argument("attempt")
     parser.add_argument("--passive", choices=(0, 1, 2), type=int, default=0)
     parser.add_argument("--step", type=int, default=4)
-    parser.add_argument("--tail", type=int, default=105)
+    parser.add_argument(
+        "--tail",
+        type=int,
+        default=105,
+        help="1–300 seconds after the last opening goal or order (default 105).",
+    )
     parser.add_argument(
         "--through",
         type=int,
         help="Test both continuations through this many game seconds. No opening certification.",
     )
     parser.add_argument("--seed", type=int)
+    parser.add_argument(
+        "--fixed-seed",
+        action="store_true",
+        help="Keep --seed unchanged on bounded retries for a controlled comparison.",
+    )
+    parser.add_argument("--group-dispatch", type=json.loads, help="Reviewed trial seats as JSON.")
+    parser.add_argument("--group-until", type=int, help="Private group trial endpoint in seconds.")
+    wall = parser.add_mutually_exclusive_group()
+    wall.add_argument(
+        "--raised-wall",
+        action="store_true",
+        help="Experiment with a reactive Terran ramp wall in a paired TvZ opening. No certification.",
+    )
+    wall.add_argument(
+        "--natural-wall",
+        action="store_true",
+        help="Experiment with one observed Terran Depot at the natural. No certification.",
+    )
+    parser.add_argument(
+        "--ramp-escort",
+        action="store_true",
+        help="Keep Lings closer behind the Banes in a private --raised-wall trial.",
+    )
+    parser.add_argument(
+        "--natural-bust",
+        action="store_true",
+        help="Experiment with a coordinated Ling–Bane attack at the enemy natural. No certification.",
+    )
     parser.add_argument(
         "--require-pass", action="store_true", help="Fail unless every active opening passes."
     )

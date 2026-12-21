@@ -1,0 +1,60 @@
+@startuml
+' Ownership across three SQLite files
+' Filled diamonds mark rows that cascade on deletion. Dashed links represent lookups or copies. Saved Openings survive removal of their indexed pair. Upgrades back up and migrate populated files independently.
+' companion/service.py:Service.__init__ companion/browsing/archive.py:replay_schema companion/browsing/archive.py:practice_schema companion/browsing/store.py:schema companion/browsing/store.py:library_evidence companion/browsing/store.py:BrowseStore.publish companion/browsing/store.py:BrowseStore.save companion/replay_store.py:catalog_v1 companion/replay_store.py:ReplayStore.__init__ companion/migrations.py:migrate
+!include style.iuml
+hide empty members
+hide circle
+set separator none
+skinparam ranksep 55
+skinparam nodesep 30
+package "Personal Library  /  library.sqlite" {
+  class library {
+    id
+    data
+  }
+  class prefs {
+    name
+    value
+  }
+  class saved_replays {
+    origin
+    cards + recordings
+    snapshot + original
+  }
+  class practice_history {
+    origin
+    cards + recordings
+    snapshot + original
+  }
+}
+package "Replay Index  /  discover/races.sqlite" {
+  class inputs
+  class games {
+    origin
+    event
+    reason
+    revision
+  }
+  class sides
+  class timings
+  class replay_sources
+  class saved
+  class opening_evidence
+  games *-- sides : 0 or 2
+  sides *-- timings
+  games .. replay_sources : origin
+  sides ..> saved : copy
+  saved *-- opening_evidence
+}
+package "Legacy Practice Catalog  /  discover/catalog.sqlite" {
+  class openings
+  class timelines
+  class replay_vods
+  openings *-- timelines
+  openings .. replay_vods : origin
+}
+prefs ..> library : selected / active / presets
+prefs ..> saved
+saved_replays ..> saved
+@enduml

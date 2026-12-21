@@ -1,14 +1,17 @@
 """One checked match, two opening recordings and seekable full-game evidence."""
 
+import sqlite3
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from pathlib import Path
 
 from ..imports import MAX_REPLAY, decode_replay
 from ..map_depot import remember_map
+from ..practice_replay import TrackerOnlyError
 from ..producer_replay import ProducerReplay
 from ..replay_field import Battlefield, FieldRecorder
 from ..replay_motion import Motion
+from ..replay_positions import PositionRecorder
 from ..replay_stats import extract_research
 from ..replay_timeline import PlayerTimeline, build_timelines
 from . import index, replay_landings
@@ -16,6 +19,15 @@ from .extract import extract
 from .openings import LOCAL, Recording
 
 VERSION = 1
+OPTIONAL_ERRORS = (
+    OSError,
+    sqlite3.Error,
+    ValueError,
+    TypeError,
+    AttributeError,
+    KeyError,
+    IndexError,
+)
 
 
 @dataclass(frozen=True)
@@ -28,6 +40,7 @@ class Match:
     map_hash: str = ""
     battlefield: Battlefield | None = field(default=None, repr=False, compare=False)
     motion: Motion | None = field(default=None, repr=False, compare=False)
+    positions: dict | None = field(default=None, repr=False, compare=False)
 
     def __post_init__(self):
         if len(self.pair) != 2 or len(self.timelines) != 2:
@@ -73,43 +86,70 @@ class Match:
         raise ValueError("No matching opening in this game.")
 
     def snapshot(self):
-        return {
+        snapshot = {
             "version": VERSION,
             "winner": self.winner,
             "timelines": [t.to_dict() for t in self.timelines],
         }
+        if self.practice and self.positions:
+            snapshot["positions"] = self.positions
+        return snapshot
 
     @classmethod
     def restore(cls, pair, snapshot):
         if snapshot.get("version") != VERSION:
             raise ValueError("Unknown replay snapshot. Rebuild from the original.")
         tracks = tuple(PlayerTimeline.from_dict(d) for d in snapshot["timelines"])
-        return cls(pair, tracks, snapshot.get("winner"))
+        positions = snapshot.get("positions") if pair[0].card.practice_match else None
+        return cls(pair, tracks, snapshot.get("winner"), positions=positions)
 
 
-def decode(raw, *, expected="", event=LOCAL, practice=False):
+def decode(raw, *, expected="", event=LOCAL, practice=False, positions=None):
     digest = sha256(raw).hexdigest()
     if expected and expected != digest:
         raise ValueError("This is a different replay. Locate the original .SC2Replay.")
     game = decode_replay(raw, tracker=ProducerReplay)
     pair = tuple(sorted(extract(game, digest, event), key=lambda r: r.card.pid))
-    field = FieldRecorder()
+    players = tuple(r.card.pid for r in pair)
+    samples = PositionRecorder.load(positions, digest, players, game.frames) if practice else None
+    recorder = FieldRecorder(samples=samples)
     timelines = build_timelines(
         game.tracker_events,
         origin=digest,
-        players=tuple(r.card.pid for r in pair),
+        players=players,
         end=game.frames,
-        recorder=field,
+        recorder=recorder,
     )
+    field = recorder.finish()
     winners = [p.pid for p in game.players if getattr(p, "result", None) == "Win"]
     match = Match(
         pair,
         timelines,
         winners[0] if len(winners) == 1 else None,
         map_hash=getattr(game, "map_hash", ""),
-        battlefield=field.finish(),
+        battlefield=field,
+        positions=positions if field.recorded is not None else None,
     )
     return match.as_practice() if practice else match
+
+
+def _rebuild_field(match, raw, positions):
+    if raw is None:
+        raise ValueError("Original replay unavailable.")
+    fresh = decode(
+        raw,
+        expected=match.origin,
+        event=match.pair[0].card.event,
+        practice=match.practice,
+        positions=positions,
+    )
+    if fresh.end != match.end or {r.card.pid for r in fresh.pair} != {
+        r.card.pid for r in match.pair
+    }:
+        raise ValueError("Archived replay participants or duration changed.")
+    return replace(
+        match, map_hash=fresh.map_hash, battlefield=fresh.battlefield, positions=fresh.positions
+    )
 
 
 def with_battlefield(match, archive, store=None):
@@ -117,16 +157,20 @@ def with_battlefield(match, archive, store=None):
     raw = None
     if match.battlefield is None:
         raw = archive.original(match.origin)
-        if raw is None:
-            raise ValueError("Original replay unavailable.")
-        fresh = decode(
-            raw, expected=match.origin, event=match.pair[0].card.event, practice=match.practice
-        )
-        if fresh.end != match.end or {r.card.pid for r in fresh.pair} != {
-            r.card.pid for r in match.pair
-        }:
-            raise ValueError("Archived replay participants or duration changed.")
-        match = replace(match, map_hash=fresh.map_hash, battlefield=fresh.battlefield)
+        match = _rebuild_field(match, raw, match.positions)
+    elif match.practice and match.source and not match.positions and archive is not None:
+        # A local preview already has a usable field. Reuse an archived log only
+        # if its original still checks out and the samples join to living units.
+        try:
+            if archive.contains(match.origin):
+                positions = archive.snapshot(match.origin).get("positions")
+                if positions:
+                    raw = archive.original(match.origin)
+                    fresh = _rebuild_field(match, raw, positions)
+                    if fresh.positions:
+                        match = fresh
+        except OPTIONAL_ERRORS:
+            pass
     needs_research = not match.battlefield.research and any(t.upgrades for t in match.timelines)
     if (
         not match.battlefield.relocations
@@ -137,22 +181,29 @@ def with_battlefield(match, archive, store=None):
     # Only the map needs player commands. A tracker-only recording, missing
     # source, or unsupported command stream still has usable map evidence.
     try:
-        if raw is None:
+        if raw is None and archive is not None:
             raw = archive.original(match.origin)
         if raw is None and (store is not None or match.source):
             raw = index.original(store, match.origin, path=match.source)
         if raw and sha256(raw).hexdigest() == match.origin:
-            game = decode_replay(raw)
             field = match.battlefield
+            try:
+                game = decode_replay(raw)
+            except TrackerOnlyError:
+                if not field.relocations:
+                    raise
+                # Local recordings can prove individual landing sites without
+                # qualifying for full command playback or opening compilation.
+                game = decode_replay(raw, tracker=ProducerReplay)
             if field.relocations:
                 field = replay_landings.restore(field, game)
             if not field.research and any(t.upgrades for t in match.timelines):
                 field = replace(field, research=extract_research(game, match.timelines))
             motion = match.motion
-            if motion is None and field.births:
+            if motion is None and field.births and not getattr(game, "tracker_only", False):
                 motion = Motion(field, game)
             return replace(match, battlefield=field, motion=motion)
-    except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError):
+    except OPTIONAL_ERRORS:
         pass
     if not match.battlefield.research and any(t.upgrades for t in match.timelines):
         return replace(

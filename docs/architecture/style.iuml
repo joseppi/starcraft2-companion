@@ -1,0 +1,15 @@
+!pragma layout smetana
+skinparam backgroundColor #FFFFFF
+skinparam shadowing false
+skinparam DefaultFontName Segoe UI
+skinparam DefaultFontColor #14354D
+skinparam ArrowColor #16665C
+skinparam ArrowFontColor #1B4957
+skinparam sequenceMessageAlign center
+skinparam ParticipantBackgroundColor #DEF6EC
+skinparam ParticipantBorderColor #146554
+skinparam classAttributeIconSize 0
+skinparam ClassBackgroundColor #EDF6FD
+skinparam ClassBorderColor #276087
+skinparam StateBackgroundColor #E6F7F1
+skinparam StateBorderColor #176754

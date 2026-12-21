@@ -10,7 +10,7 @@ from companion.map_depot import DIGEST, MAX_MAP
 from companion.opponents.compiler import compile_player
 from companion.opponents.tickets import bounded, checked, digest, validate
 from companion.opponents.tracker import FPS, PATCHES, participants, products
-from tools.replay_bots.offline import decision_checks, tracker_samples
+from tools.replay_bots.offline import decision_checks, tracker_samples, zerg_attack
 
 
 def compile_side(game, source, pid, limit, data, *, prices=None):
@@ -35,6 +35,8 @@ def compile_side(game, source, pid, limit, data, *, prices=None):
     }
     if prices is not None:
         try:
+            if plan["race"] == "Zerg":
+                result["zerg_attack"] = zerg_attack(plan)
             result["diagnostics"] = decision_checks(plan, tracker_samples(game, pid), prices)
         except ValueError as exc:
             # A scheduler regression must stay visible. Dropping this game
@@ -140,7 +142,9 @@ def main():
     parser.add_argument("maps", type=Path, help="Local map folder containing <sha256>.s2ma")
     parser.add_argument("output", type=Path, help="New .jsonl file for per-game results")
     parser.add_argument("--seconds", type=int, nargs="+", default=[240, 300, 450])
-    parser.add_argument("--checks", action="store_true", help="Exercise scheduling offline")
+    parser.add_argument(
+        "--checks", action="store_true", help="Check scheduling and Zerg opening attacks offline"
+    )
     parser.add_argument("--costs", type=Path, help="Local JSON of worker prices by unit or upgrade")
     args = parser.parse_args()
     prices = {} if args.checks else None

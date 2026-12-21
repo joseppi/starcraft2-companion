@@ -153,6 +153,44 @@ def test_annotated_preview_has_real_proportions_and_usable_disk_cache(app, tmp_p
     map_preview.preview.cache_clear()
 
 
+def test_preview_reloads_routes_added_from_local_archive(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
+    content = b"local map"
+    key = sha256(content).hexdigest()
+    local = map_depot.cache_file(key)
+    local.parent.mkdir(parents=True)
+    local.write_bytes(content)
+    base = sample()
+    mpq = object()
+
+    def load(data):
+        assert data == content
+        return base, mpq
+
+    def route_labels(archive, spawns):
+        assert archive is mpq and spawns == base.spawns
+        return "Short", "Typical", "Long"
+
+    monkeypatch.setattr(map_depot, "archive", lambda key: pytest.fail("unnecessary request"))
+    monkeypatch.setattr(map_preview, "load", load)
+    monkeypatch.setattr(map_preview, "route_labels", route_labels)
+    enriched = map_preview.enrich_routes(tmp_path, key, base)
+    assert (enriched.ground, enriched.natural, enriched.third) == ("Short", "Typical", "Long")
+    assert map_preview.preview(tmp_path, key) == enriched
+    map_preview.preview.cache_clear()
+
+
+def test_preview_still_renders_when_cache_directory_is_blocked(app, tmp_path, monkeypatch):
+    blocked = tmp_path / "map-previews"
+    blocked.write_bytes(b"occupied")
+    data = sample()
+    monkeypatch.setattr(map_depot, "archive", lambda key: b"map")
+    monkeypatch.setattr(map_preview, "render", lambda raw: data)
+    assert map_preview.preview(tmp_path, MAP) == data
+    assert blocked.read_bytes() == b"occupied"
+    map_preview.preview.cache_clear()
+
+
 def test_hover_discards_stale_results_on_movement_and_on_close(app, tmp_path, monkeypatch):
     cards = OpeningList(tmp_path)
     cards.show()
@@ -226,12 +264,14 @@ def test_hover_opens_beside_card_and_yields_to_link_and_scroll(app, tmp_path, mo
         cards.deleteLater()
 
 
-def test_hover_pool_labels_and_route_distance_metadata(app, tmp_path):
+def test_hover_pool_labels_and_route_distance_metadata(app, tmp_path, monkeypatch):
     from companion.ladder import LADDER
 
     cards = OpeningList(tmp_path)
     cards.show()
     popup = MapHover(cards, tmp_path)
+    # Both results are supplied by finish() below. Avoid a concurrent map lookup.
+    monkeypatch.setattr(popup, "load", lambda card: None)
     box = QRect(0, 0, 280, 96)
     base = sample()
     try:

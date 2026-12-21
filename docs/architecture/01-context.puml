@@ -1,0 +1,30 @@
+@startuml
+' Processes and local interfaces
+' The desktop owns its profile. The SC2 poller reads an existing game. Play and Watch in SC2 launch separate clients under a Windows session mutex. Counts refer to one active session.
+' companion/app.py:run companion/api.py:Server companion/session.py:Poller.run companion/play/ownership.py:claim companion/play/client.py:open_client companion/play/replay_match.py:session companion/play/watch.py:_run companion/play/replay_viewer.py:ReplayViewer.run tools/replay_bots/player.py:main
+!include style.iuml
+left to right direction
+actor Player
+actor "Local API client" as Api
+rectangle "Companion process per profile" {
+  [Qt desktop] as Qt
+  [Optional loopback API] as Http
+  [Shared Service] as S
+  [Poller] as Poll
+  [Play and replay launcher\nwith bot relay] as Play
+}
+database "Local profile" as Disk
+node "Existing SC2" as Live
+node "Launched SC2\n1 solo or 2 paired" as Child
+node "Worker process\n1 per Companion Bot" as Bot
+Player --> Qt
+Api --> Http : token
+Qt --> S
+Http --> S
+Poll --> S
+Poll --> Live : HTTP 6119
+S --> Disk
+Qt --> Play
+Play --> Child : loopback WebSocket
+Play <--> Bot : launch and pipes
+@enduml

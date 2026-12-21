@@ -1,0 +1,57 @@
+@startuml
+' Dependencies across packages
+' Dashed arrows show selected imports, including function-local imports. Solid arrows show calls or process launch. Service checks Play ownership and PlanLibrary uses Play timing code even outside a match.
+' companion/window.py:Window.show_play companion/service.py:Service.save companion/service.py:Service.practice_active companion/plan_library.py:PlanLibrary.refresh companion/plan_library.py:recorded_timing companion/play/roster.py:Originals.opponent companion/play/runner.py:Worker.run companion/play/replay_match.py:worker companion/opponents/sources.py:prepare tools/replay_bots/player.py:main
+!include style.iuml
+left to right direction
+set separator none
+skinparam nodesep 30
+skinparam ranksep 45
+package "companion" {
+  [Window] as W
+  [Service] as S
+  [PlanLibrary] as L
+  package "browsing" {
+    [BrowseStore] as B
+    [ReplayArchive] as A
+  }
+  package "planning" {
+    [engine] as E
+    [reference] as Ref
+  }
+  package "play" {
+    [Practice] as P
+    [ownership] as Own
+    [session + timing] as T
+    [roster] as R
+    [runner] as Run
+    [replay_match] as M
+    [bot_pipe] as Pipe
+  }
+  package "opponents" {
+    [sources] as Src
+    [compiler] as C
+    [tickets] as Tickets
+  }
+}
+[tools.replay_bots.player] as Bot
+W --> S
+W --> P
+S ..> A
+S ..> L
+S ..> E
+S ..> Ref
+S ..> Own
+L ..> B
+L ..> T
+P --> R
+P --> Run
+R ..> Src
+R ..> Tickets
+Src ..> C
+Run ..> M
+M ..> Own
+M --> Bot
+Bot ..> Pipe
+M ..> Pipe
+@enduml

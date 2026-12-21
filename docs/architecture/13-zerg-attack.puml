@@ -1,0 +1,82 @@
+@startuml
+' Zerg ground attacks and reinforcements
+' Both all-ins require a Zerg Timing Opening against Terran without a continuation. Movement uses the attacking side’s vision. Contact measures proximity. A lowered Depot can clear wall memory before the route is passable.
+' tools/replay_bots/tactics.py:Movement.__init__ tools/replay_bots/ling_bane.py:committed_build tools/replay_bots/trial.py:natural_attacker tools/replay_bots/natural_bust.py:natural_wave tools/replay_bots/tactics.py:Movement.zerg_turn tools/replay_bots/tactics.py:Movement.ready tools/replay_bots/ling_bane.py:LingBaneAllIn.stage tools/replay_bots/natural_bust.py:NaturalBust.stage tools/replay_bots/zerg_squads.py:GroundSquad.advance tools/replay_bots/ling_bane.py:LingBaneAllIn.order_attack tools/replay_bots/natural_bust.py:NaturalBust.order_attack tools/replay_bots/natural_bust.py:NaturalBust.separate_reinforcements tools/replay_bots/natural_bust.py:BlockedReinforcements.direct tools/replay_bots/ling_bane.py:LingBaneAllIn.depot tools/replay_bots/ling_bane.py:LingBaneAllIn.breach tools/replay_bots/ling_bane.py:LingBaneAllIn.withdraw tools/replay_bots/ling_bane.py:LingBaneAllIn.reinforce tools/queenbot_ares.py:ReplayOpening.finish tools/replay_bots/zerg_macro.py:ZergMacro.update tools/replay_bots/tactics.py:Movement.reinforcement tools/replay_bots/trial.py:trial_end tools/replay_bots/trial.py:Side.run tools/replay_bots/natural_bust.py:NaturalBust.crossed_entrance tools/replay_bots/ramp_escort.py:RampEscort.order_attack
+!include style.iuml
+skinparam ActivityBackgroundColor #E6F7F1
+skinparam ActivityBorderColor #176754
+start
+switch (Movement selects a Zerg ground squad)
+case ()
+  :**Ordinary**\nGroundSquad\nSize a raid from the plan\nor assemble a follow-up;
+case ()
+  :**Committed speed build**\nLingBaneAllIn\nAim for the main ramp\nwith Banes and a Ling escort;
+case ()
+  :**Opt-in raised ramp**\nRampEscort\nFollow the leading Banes\nand check for a visible way through;
+case ()
+  :**Opt-in paired trial**\nNaturalBust\nFor eligible stepped trials,\n--natural-bust targets the natural first;
+endswitch
+repeat
+  :Gather free troops at a reachable rally\nReserve Lings for planned morphs;
+  note right
+    ReplayOpening hands off production on
+    completion, stall or deadline. For an all-in,
+    ZergMacro can then train Lings and
+    Movement can replace Banes.
+  end note
+  :Launch a ready group and claim its tags;
+  note right
+    The opening all-in waits for dispatch and
+    at least eight gathered units. A deadline
+    can relax the planned mix of troops.
+  end note
+  repeat
+    :GroundSquad checks losses, progress and contact;
+    note right
+      Contact requires a visible, targetable ground
+      enemy near the squad and within eight tiles
+      of a member. Count arrivals for four game seconds.
+    end note
+    switch (Orders for this update)
+    case ()
+      :**Ordinary advance**\nStay together and\nadvance to the objective;
+    case ()
+      :**All-in approach**\nBanes can lead for up to 4 s\nLings hold, then escort;
+    case ()
+      :**All-in breach**\nFocus a nearby visible\nraised Depot. Lings hold\nor fight exposed defenders;
+    case ()
+      :**All-in push**\nMove on to the main\nPrioritize nearby defenders,\nthen workers and production;
+    case ()
+      :**Withdrawal**\nRelease squad tags\nRegroup survivors;
+    endswitch
+    :Stage reserves in groups\nEligible packs can join an active all-in\nafter the lead and outside a breach;
+    note left
+      RampEscort checks the destroyed Depot site
+      and the route into the main before pressing.
+      A stall at a raised natural Depot makes
+      the outside group rally. Troops inside press on.
+      Escorted Banes can attack the visible Depot.
+      A confirmed gap releases the group.
+    end note
+    note right
+      Heavy losses, a stall or a sustained
+      disadvantage can force a return. Healthy
+      survivors may keep pressing in the main.
+    end note
+  repeat while (Squad still active?) is (yes) not (no)
+  :Reassess the rally and wait for reserves\nAn all-in can retry with just the survivors;
+  note right
+    Retreat if the breach lasts six game seconds
+    or the remembered wall slips out of sight.
+    A lowered Depot, a visible empty site or
+    a death report can clear that memory.
+  end note
+repeat while (Another wave available?) is (yes) not (no)
+:Leave the squad inactive;
+note right
+  Withdrawal ends one wave. A private trial stops
+  when the game ends or it reaches the limit
+  set by trial_end.
+end note
+stop
+@enduml

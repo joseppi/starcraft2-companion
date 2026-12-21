@@ -15,8 +15,19 @@ from companion.opponents.moves import dispatch_time, gateway_size, hellion_size,
 from companion.opponents.tracker import ARMY, FPS
 from tools.queenbot_combat import GroundApproach, raid_approach, reinforcements
 from tools.queenbot_opening import baneling_ability
-from tools.replay_bots.continuity import reserved_tags
+from tools.replay_bots.committed_swarm import CommittedSwarm, ReinforcementGroup
+from tools.replay_bots.continuity import ling_bane_macro, macro_bane, reserved_tags
+from tools.replay_bots.field_strategy import ORACLE_GROUND, compatible
+from tools.replay_bots.field_wave import FieldWave
+from tools.replay_bots.ground_exits import GroundExits
+from tools.replay_bots.group_dispatch import GroupDispatch, home_threats
+from tools.replay_bots.ling_bane import LingBaneAllIn, committed_build
+from tools.replay_bots.ling_roach import eligible as ling_roach_opening
+from tools.replay_bots.natural_bust import NaturalBust, natural_wave
+from tools.replay_bots.oracle_ground import OracleGround
 from tools.replay_bots.pressure import incapacitated, targetable
+from tools.replay_bots.ramp_escort import RampEscort
+from tools.replay_bots.reviewed_army import stage_immortal
 from tools.replay_bots.schedule import (
     base_drop,
     escort_site,
@@ -52,11 +63,23 @@ SQUADS = (
 
 
 class Movement:
-    def __init__(self, ai, plan, emit):
+    def __init__(
+        self,
+        ai,
+        plan,
+        emit,
+        *,
+        natural_bust=False,
+        ramp_escort=False,
+        group_strategy=None,
+        hold_raid=False,
+        opening_only=False,
+    ):
         self.ai = ai
         self.emit = emit
         self.zerg = plan["race"] == "Zerg"
-        self.intent = objective(plan)
+        self.opening_only = opening_only or group_strategy == "Pressure"
+        self.intent = None if self.opening_only else objective(plan)
         self.move = plan.get("move")
         self.payload = (plan.get("move") or {}).get("payload")
         self.double_drop = self.intent == "bio" and bool(self.payload)
@@ -83,7 +106,6 @@ class Movement:
         self.cloaks = {}
         self.retreat_until = {}
         self.target = ai.enemy_start_locations[0]
-        self.destination = self.target
         self.home = ai.start_location
         self.adaptive = getattr(ai, "adaptive", None)
         self.ground = GroundApproach()
@@ -93,14 +115,83 @@ class Movement:
         self.next_reserve = 0
         self.cutoff = plan["cutoff"]
         self.training = False
-        self.ground_squad = GroundSquad(self) if self.zerg else None
+        self.all_in = (
+            self.intent == "speed" and not getattr(ai, "director", None) and committed_build(plan)
+        )
+        self.natural_wave = natural_wave(plan) if natural_bust else None
+        self.groups = None
+        self.wave = None
+        self.group_opening = False
+        self.ling_bane_macro = ling_bane_macro(plan, group_strategy)
+        self.ground_commitment = False
+        self.oracle_ground = None
+        self.prism_commitment = False
+        self.immortal_staged = False
+        self.exits = None
+        self.ling_roach = self.opening_only and ling_roach_opening(plan)
+        self.committed_swarm = None
+        self.reserve_group = None
+        if group_strategy is not None:
+            if (
+                not compatible(plan, group_strategy)
+                or self.all_in
+                or natural_bust
+                or ramp_escort
+                or self.adaptive
+                or getattr(ai, "director", None)
+                or self.intent == "proxy"
+            ):
+                raise ValueError("Incompatible group dispatch trial.")
+            self.wave = FieldWave(ai, emit)
+            if self.zerg and group_strategy in {"All-in", "Macro"}:
+                self.reserve_group = ReinforcementGroup()
+            if plan["race"] == "Protoss" and group_strategy != ORACLE_GROUND:
+                self.exits = GroundExits(ai)
+            if self.zerg and group_strategy == "All-in":
+                self.committed_swarm = CommittedSwarm(plan)
+            elif group_strategy == ORACLE_GROUND:
+                self.oracle_ground = OracleGround(self, group_strategy)
+            elif group_strategy == "All-in":
+                # The reviewed Prism variant keeps its original cargo and
+                # transport logic. Only this experiment adds a buildup cycle.
+                self.prism_commitment = True
+                self.dispatch += round(45 * FPS)
+            else:
+                self.groups = GroupDispatch(self, group_strategy)
+                self.group_opening = group_strategy == "Timing" or (
+                    group_strategy == "Macro" and hold_raid and self.intent == "hellions"
+                )
+        elif self.opening_only:
+            self.groups = GroupDispatch(self, "Pressure")
+        if ramp_escort:
+            if not self.all_in or natural_bust or self.adaptive:
+                raise ValueError("This Opening cannot run the ramp escort experiment.")
+            self.ground_squad = RampEscort(self)
+        elif natural_bust:
+            if not self.natural_wave or getattr(ai, "director", None) or self.adaptive:
+                raise ValueError("This Opening cannot run the natural bust experiment.")
+            self.all_in = True
+            self.ground_squad = NaturalBust(self, self.natural_wave)
+        else:
+            squad = LingBaneAllIn if self.all_in else GroundSquad
+            self.ground_squad = squad(self) if self.zerg else None
         self.gathering = set()
         self.morph = None
 
     def speed_group(self, gathered):
         planned = sum(j["count"] for j in self.goals if j["kind"] == "ZERGLING")
         target = self.move["group"] if self.move else min(24, max(6, planned))
-        return assemble(gathered, target, opening=True, needs_banes=self.count["BANELING"])
+        if self.all_in:
+            # The recorded six are morph parents, not a limit on the escort.
+            return gathered if len(gathered) >= 8 else []
+        # A recorded selection sizes the opening. In a committed rush it
+        # sets readiness, without leaving the other ready Lings at the rally.
+        return assemble(
+            gathered,
+            target,
+            opening=self.committed_swarm is None,
+            needs_banes=self.count["BANELING"],
+        )
 
     def send(self, u, action, target, force=False):
         if (
@@ -114,6 +205,8 @@ class Movement:
             return False
         if action == "attack":
             ok = u.attack(target)
+        elif action == "stop":
+            ok = u.stop()
         elif self.zerg or (self.pressure and self.pressure.director.goal is not None):
             # Burny groups GeneralMove orders to the same point. Unit.move
             # uses MOVE_MOVE, which sends a separate order per escort.
@@ -132,6 +225,9 @@ class Movement:
         if ai.state.game_loop < self.dispatch:
             return False
         if self.intent == "speed":
+            if self.all_in and ai.state.game_loop >= self.ground_squad.deadline:
+                # The six Banes may have been intercepted on the approach.
+                return True
             return (
                 (
                     not self.count["ZERGLINGMOVEMENTSPEED"]
@@ -528,6 +624,9 @@ class Movement:
             return
         rally = Point2.center([u.position for u in fighters])
         for u in group:
+            # Direct abilities bypass send(), including during home defense.
+            if u.tag in self.ai.unit_tags_received_action:
+                continue
             if u.type_id in SUPPORT:
                 if dist(u.position, rally) > 5:
                     self.send(u, "move", rally)
@@ -539,7 +638,11 @@ class Movement:
                     self.send(u, "move", target)
                 continue
             enemies = [
-                e for e in self.ai.enemy_units if e.is_visible and dist(e.position, u.position) < 9
+                e
+                for e in self.ai.enemy_units
+                if e.is_visible
+                and dist(e.position, u.position) < 9
+                and not (self.groups and self.groups.passive_scout(e))
             ]
             if enemies and u.type_id == U.SIEGETANK:
                 u(A.SIEGEMODE_SIEGEMODE)
@@ -577,12 +680,13 @@ class Movement:
 
     def defense(self):
         ai = self.ai
-        threats = [
-            e
-            for e in ai.enemy_units
-            if e.is_visible and any(dist(e.position, b.position) < 18 for b in ai.townhalls)
-        ]
+        threats = home_threats(ai, self.groups)
         busy = self.picked | self.pressure.held if self.pressure else self.picked
+        if self.opening_only and getattr(ai, "replay_production", None):
+            busy = busy | ai.replay_production.reserved_tags
+        transfer = getattr(ai, "expansion_transfer", None)
+        if transfer and not threats and getattr(transfer, "scout", None) is not None:
+            busy = busy | {transfer.scout}
         if not self.zerg and not ai.opening.end_reason:
             busy = busy | {
                 ai.opening.link[source]
@@ -603,7 +707,16 @@ class Movement:
             free = [u for u in free if u.type_id != raider]
         if threats:
             target = min(threats, key=lambda e: dist(e.position, self.home)).position
+            if self.groups:
+                free = self.groups.defend(ai.state.game_loop, free, threats)
             self.fight(free, target)
+        elif self.groups and ai.opening.end_reason:
+            if (
+                self.group_opening
+                or not self.intent
+                or ai.state.game_loop >= (self.started or self.dispatch) + 20 * FPS
+            ):
+                self.groups.direct(free)
         elif self.payload and self.started and not self.finished and ai.units(U.IMMORTAL).ready:
             self.fight(free, self.target)
         elif (
@@ -619,6 +732,14 @@ class Movement:
             self.attacking = True
             self.fight(free, self.target)
         elif not self.attacking:
+            if (
+                self.prism_commitment
+                and self.started is None
+                and not self.immortal_staged
+                and ai.units(U.WARPPRISM).ready
+                and len(ai.units(U.ADEPT).ready) >= self.payload["count"]
+            ):
+                self.immortal_staged = stage_immortal(self, free)
             for u in free:
                 if u.is_idle and dist(u.position, self.home) < 8:
                     rally = (
@@ -629,6 +750,8 @@ class Movement:
                     if not self.adaptive or dist(u.position, rally) > 2:
                         self.send(u, "move", rally)
         for tank in ai.units(U.SIEGETANKSIEGED):
+            if tank.tag in ai.unit_tags_received_action:
+                continue
             if not any(dist(tank.position, e.position) < 14 for e in ai.enemy_units):
                 tank(A.UNSIEGE_UNSIEGE)
 
@@ -638,7 +761,10 @@ class Movement:
         self.morph = None
         if not ai.townhalls:
             return
+        swarm = self.committed_swarm
         if not ai.opening.end_reason:
+            if self.all_in or (swarm and swarm.mixed):
+                return
             # Keep Larvae available for the opening until all units, Eggs and
             # morphs are finished. An observed Hatchery may need another minute.
             loop = ai.state.game_loop
@@ -655,6 +781,8 @@ class Movement:
                 ai.register_behavior(self)
                 self.next_reserve = loop + round(2 * FPS)
             return
+        if swarm and not swarm.mixed:
+            return
         if ai.state.game_loop >= self.next_reserve and ai.structures(U.BANELINGNEST).ready:
             # Ares executes the morph after macro. Keep one Ling idle until then
             # so an attack order cannot consume every available morph target.
@@ -669,9 +797,17 @@ class Movement:
                     self.morph = ling.tag
                     ai.register_behavior(self)
 
+    def claim_squad(self):
+        squad = self.ground_squad
+        for tag in squad.tags - self.picked:
+            self.ai.mediator.assign_role(tag=tag, role=UnitRole.CONTROL_GROUP_NINE)
+        self.picked = squad.tags.copy()
+
     def direct_squad(self, loop, troops, visible, destination):
         squad = self.ground_squad
         squad.advance(loop, troops, visible, destination)
+        if self.wave and not squad.tags:
+            self.wave.finish(loop, "withdraw")
         for tag in self.picked - squad.tags:
             if tag in self.ai.unit_tag_dict:
                 self.ai.mediator.assign_role(tag=tag, role=UnitRole.ATTACKING)
@@ -690,6 +826,13 @@ class Movement:
             if targetable(e) and not e.is_hallucination
         ]
         troops = self.troops()
+        swarm = self.committed_swarm
+        if swarm and swarm.mixed:
+            if not ai.opening.end_reason:
+                # Leave Roach donors with the opening until Ravager morphs finish.
+                troops = [u for u in troops if u.type_id.name in MELEE]
+            elif squad.tags:
+                await ai.combat.cast_bile([u for u in troops if u.tag in squad.tags], visible)
         if not ai.opening.end_reason:
             changing = {
                 j.actor
@@ -699,11 +842,11 @@ class Movement:
             troops = [u for u in troops if u.tag not in changing]
         self.gathering.clear()
         if squad.tags:
-            destination = (
-                self.advance([u for u in troops if u.tag in squad.tags])
-                if self.started is not None and not self.finished
-                else self.destination
-            )
+            destination = self.target
+            if self.all_in:
+                destination = squad.objective(visible)
+            elif self.started is not None and not self.finished:
+                destination = self.advance([u for u in troops if u.tag in squad.tags])
             self.direct_squad(loop, troops, visible, destination)
         waiting = self.intent == "speed" and self.started is None
         if self.pressure:
@@ -715,18 +858,30 @@ class Movement:
                 }
             if await self.pressure.follow(loop) and not waiting:
                 return
+        elif self.opening_only and getattr(ai, "replay_production", None):
+            if not ai.opening.end_reason and only_construction_left(
+                loop, self.cutoff, ai.opening.book.jobs, zerg=True
+            ):
+                await ai.replay_production.update(ai.director.update(ai))
         else:
             self.support_queens()
 
         busy = self.picked | reserved_tags(ai.combat) | ai.unit_tags_received_action
+        if getattr(ai, "replay_production", None):
+            busy |= ai.replay_production.reserved_tags
         if self.pressure:
-            busy |= (
-                ai.replay_production.reserved_tags | self.pressure.held | self.pressure.committed
-            )
-        if not ai.opening.end_reason:
-            busy |= morph_parents(
+            busy |= self.pressure.held | self.pressure.committed
+        if not ai.opening.end_reason and not (self.all_in and waiting):
+            donors = morph_parents(
                 ai.opening.book.jobs, [u for u in troops if u.tag not in busy], self.home
             )
+            if self.all_in and squad.rally and squad.safe(squad.rally):
+                # Reserve the morph, not a parking place at home. Already
+                # issued morphs were excluded from troops above.
+                for u in troops:
+                    if u.tag in donors and dist(u.position, squad.rally) > RADIUS:
+                        self.send(u, "move", squad.rally)
+            busy |= donors
         if self.morph is not None:
             busy.add(self.morph)
         free = [
@@ -734,15 +889,22 @@ class Movement:
             for u in troops
             if u.tag not in busy and not u.is_transforming and not incapacitated(u)
         ]
-        if not waiting and not self.pressure and ai.opening.end_reason:
+        if not waiting and not self.pressure and not self.opening_only and ai.opening.end_reason:
             flyers = [u for u in free if u.type_id == U.MUTALISK and u.is_idle]
             if len(flyers) >= 3:
                 self.fight(flyers, ai.combat_manager.attack_target)
         # A speed opening owns the selected ground types until it departs. A
         # continuation can still reserve morph parents, transports and riders.
-        eligible = MELEE if waiting else GROUND
+        eligible = MELEE if waiting or self.all_in else GROUND
         ground = [u for u in free if u.type_id.name in eligible]
-        gathered = squad.stage(loop, ground, visible)
+        if self.reserve_group and ai.opening.end_reason:
+            gathered = squad.stage(loop, ground, visible, support=self.reserve_group)
+        else:
+            gathered = squad.stage(loop, ground, visible)
+        if squad.tags:
+            self.claim_squad()
+            return
+        via = None
         if waiting:
             # A disrupted opening cannot reserve a whole army indefinitely.
             if ai.opening.end_reason and loop >= max(ai.opening.end_loop, self.dispatch) + 35 * FPS:
@@ -758,10 +920,33 @@ class Movement:
                 "wave",
                 intent=self.intent,
                 tags=sorted(u.tag for u in group),
-                rally=tuple(squad.rally),
+                rally=tuple(map(float, squad.rally)),
             )
             reason = "opening"
-            destination = self.advance(group)
+            destination = squad.objective(visible) if self.all_in else self.advance(group)
+        elif self.all_in:
+            if not gathered:
+                return
+            group = gathered
+            reason = "follow_up"
+            destination = squad.objective(visible)
+        elif swarm:
+            first_mixed = swarm.first
+            if not ai.opening.end_reason or not swarm.release(
+                loop - ai.opening.end_loop,
+                gathered,
+                ground,
+                morphing=first_mixed and bool(ai.units(U.BANELINGCOCOON)),
+                forward=squad.meeting is not None,
+            ):
+                return
+            group = gathered
+            if first_mixed:
+                # This trial takes over the Roach departure from the combat
+                # adapter. Score the actual release, including its delay.
+                self.emit("wave", intent="roach", tags=sorted(u.tag for u in group))
+            reason = "committed_swarm"
+            destination = self.target
         else:
             if self.pressure or not ai.opening.end_reason or not ai.townhalls:
                 return
@@ -769,19 +954,42 @@ class Movement:
             group = assemble(gathered, target)
             if not group:
                 return
+            if self.groups and not self.groups.release(loop, group, ground):
+                return
             reason = "follow_up"
-            self.destination = destination = ai.combat_manager.attack_target
-        squad.launch(loop, group, reason)
-        self.picked = squad.tags.copy()
-        for tag in self.picked:
-            ai.mediator.assign_role(tag=tag, role=UnitRole.CONTROL_GROUP_NINE)
+            via = ai.combat_manager.attack_target
+            destination = self.target
+        squad.launch(loop, group, reason, via=via)
+        if self.wave:
+            self.wave.launch(loop, group)
+        self.claim_squad()
         self.direct_squad(loop, group, visible, destination)
 
     def reinforcement(self):
         ai = self.ai
         available = [u for u in ai.larva if u.tag not in ai.unit_tags_received_action]
         busy = self.picked | reserved_tags(ai.combat)
+        swarm = self.committed_swarm
+        if self.reserve_group:
+            busy |= self.reserve_group.batch | self.ground_squad.pending_return
+            if self.ground_squad.meeting:
+                busy |= self.ground_squad.meeting.tags
         lings = [u for u in ai.units(U.ZERGLING).ready if u.tag not in busy]
+        if swarm:
+            banes = len(ai.units({U.BANELING, U.BANELINGCOCOON}))
+            morph = swarm.needs_bane(len(lings), banes) and ai.can_afford(U.BANELING)
+            return "BANELING" if morph else None, available, lings
+        if self.ling_bane_macro and ai.opening.end_reason:
+            banes = len(ai.units({U.BANELING, U.BANELINGCOCOON}))
+            morph = macro_bane(len(lings), banes, ai.minerals, ai.vespene)
+            return "BANELING" if morph and ai.can_afford(U.BANELING) else None, available, lings
+        if self.all_in:
+            # Keep a Ling escort. Never hold a pair at home waiting for gas.
+            banes = len(ai.units({U.BANELING, U.BANELINGCOCOON}))
+            escort = len(ai.units(U.ZERGLING).ready)
+            target = 4 if self.ground_squad.wall else 2
+            morph = lings and escort >= 6 and banes < target and ai.can_afford(U.BANELING)
+            return "BANELING" if morph else None, available, lings
         kind = reinforcements(
             workers=ai.supply_workers,
             minerals=ai.minerals,
@@ -831,7 +1039,6 @@ class Movement:
             site = (building.tag, building.position)
             if site in self.rallied or building.tag in ai.unit_tags_received_action:
                 continue
-            self.rallied.add(site)
             # Mirroring a wall also mirrors the open side. A default spawn
             # to the south can be completely cut off on the second spawn.
             origin = building.position
@@ -839,6 +1046,10 @@ class Movement:
             center = ai.game_info.map_center
             anchors = (natural.towards(center, n) for n in (6, 9, 12, 16))
             goal = next((p for p in anchors if ai.in_map_bounds(p) and ai.in_pathing_grid(p)), None)
+            if self.exits:
+                goal = self.exits.rally()
+            else:
+                self.rallied.add(site)
             if goal is None:
                 return
             tiles = [
@@ -848,30 +1059,46 @@ class Movement:
                 if max(abs(x), abs(y)) == 2
                 and ai.in_map_bounds(p := origin.offset((x, y)))
                 and ai.in_pathing_grid(p)
+                and (not self.exits or self.exits.reachable(p))
             ]
             if tiles:
                 routes = await ai.client.query_pathings([[tile, goal] for tile in tiles])
                 target = rally_exit(tiles, routes)
                 if target is not None and building(A.RALLY_BUILDING, target):
+                    self.rallied.add(site)
                     self.emit("rally", producer=building.tag, target=target)
+                elif self.exits:
+                    continue
+            elif self.exits:
+                continue
             return
 
     async def update(self):
         ai = self.ai
         loop = ai.state.game_loop
+        if self.all_in:
+            self.ground_squad.observe_deaths(ai.state.dead_units)
+        if self.oracle_ground:
+            self.oracle_ground.observe(loop)
+            if self.oracle_ground.bases and not self.ground_commitment:
+                self.ground_commitment = True
+                self.groups = self.oracle_ground
+                self.exits = GroundExits(ai)
         if loop < self.next:
             return
         self.next = loop + 12
         if self.zerg:
             await self.zerg_turn(loop)
             return
-        if self.pressure:
+        if self.pressure or self.exits:
             await self.rally_ground()
-        if self.intent and self.started is None and self.ready():
+        if self.intent and not self.group_opening and self.started is None and self.ready():
             squad = self.squad()
             if squad:
                 self.started = loop
                 self.picked = {u.tag for u in squad}
+                if self.prism_commitment:
+                    self.wave.launch(loop, squad)
                 if self.intent in ("oracle", "banshee"):
                     self.flank = self.approach(squad[0])
                 self.emit("wave", intent=self.intent, tags=sorted(self.picked))
@@ -879,6 +1106,8 @@ class Movement:
             if loop - self.started >= round(100 * FPS):
                 self.finished = True
                 self.picked.clear()
+                if self.prism_commitment:
+                    self.wave.finish(loop, "timeout")
             else:
                 group = [u for u in self.troops() if u.tag in self.picked]
                 if self.intent in ("oracle", "banshee"):

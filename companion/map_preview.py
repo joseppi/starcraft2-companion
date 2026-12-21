@@ -271,15 +271,7 @@ def preview(folder, key):
     if path.is_file() and (cached := cached_preview(path)):
         return cached
     result = render(map_depot.archive(key))
-    meta = {k: v for k, v in vars(result).items() if k != "image"}
-    result.image.setText("melee", json.dumps(meta))
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        target = QSaveFile(str(path))
-        if target.open(QIODevice.OpenModeFlag.WriteOnly) and result.image.save(target, "PNG"):
-            target.commit()
-    except OSError:
-        pass
+    _save_preview_meta(path, result)
     return result
 
 

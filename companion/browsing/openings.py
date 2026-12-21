@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, model_validator
 
 from ..discovery import EVENTS
 from ..opponents.tracker import LIMIT
-from ..planning.benchmarks import fingerprint
+from ..planning.benchmarks import fingerprint, observed
 from ..planning.catalog import CATALOG
 from ..planning.profiles import PROFILES
 from ..planning.readiness import PRODUCTION_LIMIT
@@ -95,6 +95,13 @@ def reviewed_side(build):
     if profile := PROFILES.get(fingerprint(build)):
         return profile[:2]
     return None
+
+
+def verified_side(build):
+    """Identify a Build Card by its current recorded or reviewed cue sequence."""
+    if track := observed(build):
+        return build.origin, track.pid
+    return reviewed_side(build)
 
 
 def label_for(raw):

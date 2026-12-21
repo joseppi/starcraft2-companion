@@ -191,6 +191,8 @@ class Transport(QWidget):
         for value in SPEEDS:
             self.speed.addItem(f"{value}×", value)
         self.speed.setCurrentIndex(SPEEDS.index(8))
+        self.automatic_speed = True
+        self.speed.activated.connect(self.speed_chosen)
         self.speed.setStyleSheet("""
             QComboBox {font:600 14px 'Segoe UI'; color:#eff6ff; background:#152637;
               padding:4px 8px; border:1px solid #546779; border-radius:6px;}
@@ -200,12 +202,9 @@ class Transport(QWidget):
         self.clock.setStyleSheet("font:600 15px 'Segoe UI';color:#f5f8fe;")
         self.total = label("")
         self.total.setStyleSheet("font:14px 'Segoe UI';color:#c8d7e6;")
-        self.legend = label("▣  Buildings      ●  Troop estimates")
+        self.legend = label("")
         self.legend.setStyleSheet("font:14px 'Segoe UI';color:#e4ecf7;")
-        self.legend.setToolTip(
-            "Movement is estimated from orders and sightings. "
-            "Mining workers stay in the side panels. The map shows worker moves, attacks and repairs."
-        )
+        self.set_recorded(False)
         self.last = self.control("Last 60 s", "Play the final minute at the selected speed", True)
         self.drawing = DrawingTools(camera, parent)
         self.drawing.setEnabled(False)
@@ -272,6 +271,25 @@ class Transport(QWidget):
     def fullscreen(self, active):
         name = "Exit fullscreen" if active else "Fullscreen"
         name_button(self.expand, name, self.icons[name])
+
+    def speed_chosen(self):
+        self.automatic_speed = False
+
+    def set_recorded(self, recorded):
+        if self.automatic_speed:
+            self.speed.setCurrentIndex(SPEEDS.index(1 if recorded else 8))
+        if recorded:
+            self.legend.setText("Bot positions  ·  interpolated")
+            self.legend.setToolTip(
+                "Army positions are sampled about once a second during the bot match. "
+                "Movement between samples is estimated. Other markers use replay data."
+            )
+        else:
+            self.legend.setText("▣  Buildings      ●  Troop estimates")
+            self.legend.setToolTip(
+                "Movement is estimated from orders and sightings. Mining workers stay in "
+                "the side panels. The map shows worker moves, attacks and repairs."
+            )
 
     def bind(self, match, colors):
         with QSignalBlocker(self.track):

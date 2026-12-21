@@ -13,6 +13,7 @@ from ..replay_timeline import ARMY, UNIT_ORDER
 
 ICON = 34
 BADGE = 21
+UNIT_DIAMETERS = {"Zergling": 0.83, "Marine": 0.89, "Baneling": 0.98}
 
 
 def is_army(mark):
@@ -185,8 +186,15 @@ def place_badges(symbols, viewport):
 
 def army_symbols(mobile, locate, scale, zoom, viewport, *, overlap=0.30):
     sides = defaultdict(lambda: defaultdict(list))
+    individuals = []
     for mark in mobile:
-        if is_army(mark):
+        if mark.sampled:
+            # Keep sampled armies on their actual paths, including in the overview.
+            size = max(10, min(ICON, scale * UNIT_DIAMETERS.get(mark.name, 1.35)))
+            symbol = Symbol([mark], locate(mark), size)
+            if symbol.icon.intersects(viewport):
+                individuals.append(symbol)
+        elif is_army(mark):
             sides[mark.owner][mark.name].append(mark)
 
     # Fade out the overview offsets from 2× to 4×. Beyond that point only merge
@@ -216,4 +224,4 @@ def army_symbols(mobile, locate, scale, zoom, viewport, *, overlap=0.30):
     result = [s for _, _, group in blocks for s in group]
     if spacing < 1:
         place_badges(result, viewport)
-    return result
+    return result + individuals

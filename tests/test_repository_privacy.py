@@ -42,6 +42,10 @@ PRIVATE = {
     "dist/SC2Companion-Windows-x64.zip",
     "previews/test.png",
     "docs/images/profile.png",
+    "docs/architecture/index.html",
+    "docs/architecture/01-context.svg",
+    "docs/architecture/plantuml.jar",
+    "docs/architecture/private.puml",
     "companion/loading-preview.png",
     "companion/overlay-preview.jpg",
     "companion/personal.jsonl.gz",
@@ -125,6 +129,10 @@ PUBLIC = {
     "docs/codebase-map.md",
     "docs/codebase-index.md",
     "docs/adr/0001-single-process-qt-and-local-service.md",
+    "docs/architecture/README.md",
+    "docs/architecture/01-context.puml",
+    "docs/architecture/style.iuml",
+    "docs/architecture/render.py",
     "licenses/LGPL-3.0-only.txt",
 }
 

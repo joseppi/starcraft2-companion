@@ -9,6 +9,7 @@ from ..vods import card_links
 from .benchmarks import benchmark, short_title
 from .index import refresh_saved
 from .openings import RACES, Card, matches_players, search_terms, versus
+from .practice_review import PracticeReview, load_reviews
 
 
 @dataclass(frozen=True)
@@ -17,6 +18,7 @@ class Ticket:
     text: str
     links: tuple = ()
     step_terms: str = field(default="", repr=False)
+    review: PracticeReview | None = None
 
     @property
     def card(self):
@@ -40,12 +42,16 @@ class Ticket:
                 return f"{heading}\n{point.hint}"
             return f"{heading}\n{point.caption}   {counts}"
 
-        return "\n".join((self.card.map_name, *(side(c) for c in self.sides)))
+        title = self.review.title if self.review else self.card.map_name
+        return "\n".join((title, *(side(c) for c in self.sides)))
 
 
-def ticket(sides, links, search=""):
+def ticket(sides, links, search="", *, review=None):
     text = " ".join((search, *(c.search for c in sides), *(short_title(c) for c in sides)))
-    return Ticket(tuple(sides), text.casefold(), links, search)
+    if review:
+        title = review.title
+        text += f" practice history trial {title} {title.replace('–', '-')}"
+    return Ticket(tuple(sides), text.casefold(), links, search, review)
 
 
 @dataclass
@@ -100,6 +106,19 @@ class Results:
     offset: int
 
 
+def _trial_ids(rows, terms):
+    """Keep trial searches distinct from dates and player names."""
+    numbers = {term for term in terms if term.isdecimal()}
+    requested = " ".join(terms[terms.index("trial") + 1 :]) if "trial" in terms else ""
+    if not requested and not numbers:
+        return None
+    ids = {t.review.trial for t in rows if t.review}
+    if requested and ids:
+        # An empty set is an explicit search for an unrecorded trial.
+        return {key for key in ids if (requested + " ").startswith(key.casefold() + " ")}
+    return numbers.intersection(ids) or None
+
+
 @dataclass(frozen=True)
 class Deck:
     replays: list[Ticket]
@@ -108,13 +127,18 @@ class Deck:
     saved: bool = field(default=False, compare=False, repr=False)
 
     @classmethod
-    def read(cls, store, archive, custom, *, saved, history=False, include_interrupted=False):
+    def read(
+        cls, store, archive, custom, *, saved, history=False, include_interrupted=False, folder=None
+    ):
         def links(card):
             return card_links(card.origin, custom.get(card.origin))
 
         if saved:
             if history:
-                return cls([ticket(pair, ()) for pair in archive.cards()], [], saved=True)
+                pairs = archive.cards()
+                reviews = load_reviews(folder, pairs) if folder else {}
+                games = [ticket(pair, (), review=reviews.get(pair[0].origin)) for pair in pairs]
+                return cls(games, [], saved=True)
             archived = archive.cards()
             if store and hasattr(store, "pending_saved"):
                 refresh_saved(store, archived)
@@ -202,7 +226,9 @@ class Deck:
                 sides = tuple(upgrade(c) for c in item.sides)
                 if sides == item.sides:
                     continue
-                rows[i] = changed[item.key] = ticket(sides, item.links, item.step_terms)
+                rows[i] = changed[item.key] = ticket(
+                    sides, item.links, item.step_terms, review=item.review
+                )
         if any(not t.replay and t.card.replay_only for t in changed.values()):
             self.openings[:] = [t for t in self.openings if not t.card.replay_only]
         return changed
@@ -212,10 +238,15 @@ class Deck:
         f = filters
         terms = search_terms(f.query)
         names = versus(f.query)
+        trials = _trial_ids(rows, terms)
 
         def keep(t):
             c = t.card
-            if not matches_players(c, names):
+            if trials is not None and (not t.review or t.review.trial not in trials):
+                return False
+            if not matches_players(c, names) and not (
+                t.review and t.review.matches_players(names, f.query)
+            ):
                 return False
             if replays:
                 if f.matchup and f.matchup not in (c.matchup, c.matchup[::-1]):

@@ -1,19 +1,24 @@
 """One bounded, private read of both players' orders and active selections."""
 
 import struct
-from collections import defaultdict
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from functools import cached_property
 from math import isfinite
 
+from sc2reader.exceptions import SC2ReaderError
+
 from ..opponents import game5
-from ..opponents.moves import CONTROL_GROUPS, MOVE_EVENTS
+from ..opponents.moves import CONTROL_GROUPS as _CONTROLS
+from ..opponents.moves import MOVE_EVENTS
 from ..opponents.tracker import FPS, LIMIT
+from ..producer_replay import MAX_SELECTION as _MAX_SELECTION
+from ..producer_replay import ProducerReplay
+from ..producer_replay import read_selection_bitmask as _mask_bits
 from ..research import LEGACY_COMMANDS, research_command
 
 ORDER_LIMIT = round(13 * 60 * FPS)
 _ACTIVE = 10
-_CONTROLS = CONTROL_GROUPS | {"DeleteControlGroupEvent"}
 _ATTACK = {"Attack", "AttackMove"}
 _TARGETS = _ATTACK | {
     "RightClick",
@@ -34,7 +39,17 @@ _DIRECT = MOVE_EVENTS | {"BasicCommandEvent", "DataCommandEvent"}
 # nine-bit selection lengths. No guess about missing units on overflow.
 _MAX_EVENTS = 250_000
 _MAX_TAGS = 2_000_000
-_MAX_SELECTION = 511
+_READ_ERRORS = (
+    SC2ReaderError,
+    OSError,
+    EOFError,
+    ValueError,
+    TypeError,
+    AttributeError,
+    LookupError,
+    ArithmeticError,
+    struct.error,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,25 +67,19 @@ class Command:
     queued: bool
 
 
-def _mask_bits(data, length):
-    """SC2 packs removal bits in words of up to 32 bits, low bit first per byte."""
-    if not 0 <= length <= _MAX_SELECTION:
-        raise ValueError("Invalid mask length")
-    mask = []
-    while length:
-        width = min(length, 32)
-        word = data.read_bits(width)
-        length -= width
-        while width:
-            bits = min(8, width)
-            width -= bits
-            mask.extend(bool(word & (1 << (width + bit))) for bit in range(bits))
-    return mask
-
-
 def _events(game, pids, end):
     """Match enumerate(game.game_events), including observers but not skipped records."""
-    if not getattr(game, "archive", None):
+    # Only a full ProducerReplay with bound players has both corrected masks
+    # and the player IDs below. Other archived games need the bounded read.
+    context = getattr(game, "plugin_result", {}).get("ContextLoader")
+    if not getattr(game, "archive", None) or (
+        isinstance(game, ProducerReplay)
+        and not game.tracker_only
+        and context
+        and context[0] == 0
+        and getattr(game, "load_level", None) == 4
+        and getattr(game, "game_events", None)
+    ):
         for index, event in enumerate(getattr(game, "game_events", ())):
             if event.frame > end:
                 break
@@ -84,17 +93,14 @@ def _events(game, pids, end):
     from sc2reader.decoders import BitPackedDecoder
     from sc2reader.events.game import (
         SelectionEvent,
+        UpdateTargetPointCommandEvent,
         UpdateTargetUnitCommandEvent,
         create_command_event,
         create_control_group_event,
     )
     from sc2reader.utils import extract_data_file
 
-    # Human slot IDs include observers and need not equal tracker player IDs.
-    slots = {uid: p.pid for uid, p in game.human.items() if p.pid in pids}
     key = "replay.game.events"
-    # sc2reader 1.9.0 reads long masks as a single number. Fix only our private
-    # instance, including for a full decode whose cached masks may already be wrong.
     reader = type(game._get_reader(key))()
     reader.read_selection_bitmask = _mask_bits
     needed = {
@@ -103,6 +109,23 @@ def _events(game, pids, end):
         create_command_event,
         create_control_group_event,
     }
+    if getattr(game, "tracker_only", False):
+        # Local games have no Battle.net roster. load_local_players already
+        # checked these user IDs against the lobby and the tracker.
+        slots = {
+            e.uid: e.pid
+            for e in game.tracker_events
+            if e.name == "PlayerSetupEvent" and e.type == 1 and e.pid in pids
+        }
+        # Peer sync events have the same uint32 payload as the ordinary
+        # loading and playing clocks. Patch only this private reader.
+        for peer, clock in ((118, 116), (119, 117)):
+            if clock in reader.EVENT_DISPATCH:
+                reader.EVENT_DISPATCH.setdefault(peer, reader.EVENT_DISPATCH[clock])
+        needed.add(UpdateTargetPointCommandEvent)
+    else:
+        # Human slot IDs include observers and need not equal tracker player IDs.
+        slots = {uid: p.pid for uid, p in game.human.items() if p.pid in pids}
     data = BitPackedDecoder(extract_data_file(key, game.archive))
     frame = index = records = 0
     while data.tell() < data.length:
@@ -177,6 +200,64 @@ def _ability(game, event):
 def _queued(event):
     flags = getattr(event, "flags", None)
     return bool(flags & 2 if flags is not None else getattr(event, "flag", {}).get("queued"))
+
+
+def _landing_targets(game, owners, end):
+    """Keep edits tied to the same selection and the original Land order."""
+    groups = {pid: [()] * (_ACTIVE + 1) for pid in owners}
+    editing = {}
+    budget = _MAX_TAGS
+    for _, pid, event in _events(game, owners, end):
+        if event.name in _CONTROLS:
+            _apply(groups[pid], event)
+            continue
+        if event.name == "ControlGroupEvent":
+            raise ValueError("Unknown control group update")
+        tags = groups[pid][_ACTIVE]
+        prior = editing.pop(pid, None)
+        if event.name == "TargetPointCommandEvent":
+            action = _ability(game, event).upper()
+            if not action.startswith("LAND"):
+                continue
+            start = event.frame
+        elif event.name == "UpdateTargetPointCommandEvent" and prior:
+            start, action, selected = prior
+            if tags != selected or event.frame - start > 32:
+                continue
+        else:
+            continue
+        editing[pid] = start, action, tags
+        budget -= len(tags)
+        if budget < 0:
+            raise ValueError("Too many landing selections")
+        site = tuple(event.location[:2])
+        if len(site) == 2 and all(v % 1 == 0.5 for v in site):
+            yield pid, start, event.frame, action, tags, site
+
+
+def local_landings(game, moves):
+    """Resolve each tracked flight separately, even if a building lifts twice."""
+    flights = defaultdict(deque)
+    for move in sorted(moves, key=lambda m: m.frame):
+        action = "LAND" + move.name.replace(" ", "").upper()
+        flights[move.owner, action, move.tag].append(move)
+    owners = {move.owner for move in moves}
+    end = max((move.frame for move in moves), default=0)
+    sites = {}
+    try:
+        for pid, start, frame, action, tags, site in _landing_targets(game, owners, end):
+            for tag in tags:
+                pending = flights.get((pid, action, tag))
+                while pending and pending[0].frame < frame:
+                    pending.popleft()
+                if pending and pending[0].lifted <= start:
+                    # A later group order makes the previous pad ambiguous.
+                    sites[tag, pending[0].frame] = site if len(tags) == 1 else None
+    except _READ_ERRORS:
+        # A partial selection stream cannot prove a landing. An attached
+        # add-on may still establish its producer's site independently.
+        return {}
+    return sites
 
 
 def _command(ability, pid, index, event, tags):
@@ -258,23 +339,11 @@ class AttackOrders:
 
     @cached_property
     def _stream(self):
-        from sc2reader.exceptions import SC2ReaderError
-
         if not self.pids or getattr(self.game, "tracker_only", False):
             return (), (), (), ()
         try:
             return _read(self.game, self.pids, self.origin)
-        except (
-            SC2ReaderError,
-            OSError,
-            EOFError,
-            ValueError,
-            TypeError,
-            AttributeError,
-            LookupError,
-            ArithmeticError,
-            struct.error,
-        ):
+        except _READ_ERRORS:
             # A damaged optional stream must not reject the tracker or leave
             # either side using a partially decoded selection.
             return (), (), (), ()

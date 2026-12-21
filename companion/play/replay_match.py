@@ -1,6 +1,7 @@
 """Local replay practice. The desktop never forwards a human endpoint to a bot."""
 
 import json
+import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -34,11 +35,13 @@ class ReplayMatch:
     human: str = "Terran"
     continuation: dict | None = None
     paced: bool = False
+    opening_only: bool = False
 
     def __post_init__(self):
         if (
             type(self.use_hotkeys) is not bool
             or type(self.paced) is not bool
+            or type(self.opening_only) is not bool
             or self.human not in RACES
         ):
             raise ValueError("Invalid controls.")
@@ -192,14 +195,31 @@ def worker(
     adaptation=None,
     continuation=None,
     paced=False,
+    opening_only=False,
+    field_practice=None,
 ):
     """Use a fresh private process and config for each side, even in mirrors."""
+    if type(opening_only) is not bool or opening_only and stepped:
+        raise ValueError("Opening-only Play cannot run as a verification trial.")
     if type(paced) is not bool or paced and (stepped or type(step) is not int or step != PLAY_STEP):
         raise ValueError("Paced Play needs a normal practice worker.")
     if adaptation:
         if stepped or step != PLAY_STEP:
             raise ValueError("An Adaptive practice session cannot run as a verification trial.")
         adaptation.check(plan)
+    if field_practice is not None:
+        from tools.replay_bots.field_practice import validate_selection
+
+        if (
+            stepped
+            or paced
+            or opening_only
+            or adaptation is not None
+            or continuation is not None
+            or step != PLAY_STEP
+        ):
+            raise ValueError("Field practice requires a real-time standalone match.")
+        validate_selection(field_practice, plan)
     folder.mkdir(exist_ok=True)
     # Only the private stepped runner creates a new, checked source snapshot.
     # Play always uses the script from this Companion installation.
@@ -211,8 +231,12 @@ def worker(
     )
     (folder / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     session = {"stepped": stepped, "step": step}
+    if field_practice is not None:
+        session["field_practice"] = field_practice
     if paced:
         session["paced"] = True
+    if opening_only:
+        session["opening_only"] = True
     if continuation is not None:
         from companion.opponents.continuation import validate as check_continuation
 
@@ -254,14 +278,28 @@ def worker(
 
 
 @contextmanager
-def session(spec, folder, progress, cancelled, report=None):
+def session(spec, folder, progress, cancelled, report=None, *, review=None):
     """Start a fresh practice game. Only the opponent can send raw actions."""
     check(spec.plan, spec.data, spec.adaptation)
     if spec.adaptation and spec.adaptation.controller != controller.current():
         raise ValueError("The controller changed. Choose Check again before starting Adaptive.")
+    if review is not None:
+        review.check(spec)
     client.ensure_idle()
     exe = client.locate()
     client.verify_binary(exe)
+    local_map = {"map_data": spec.data}
+    if review is not None:
+        from .watch import _replay_map
+
+        home = Path(os.environ.get("SC2_COMPANION_HOME", ""))
+        if not home.is_absolute() or not Path(folder).resolve().is_relative_to(home.resolve()):
+            raise ValueError("Field practice needs an isolated review profile.")
+        # SC2 records TempLaunchMap even when map_data accompanies a durable path.
+        cache = home / "practice" / "bot-matches"
+        if any(p.is_symlink() or p.is_junction() for p in (cache.parent, cache)):
+            raise ValueError("The practice cache must stay within the review profile.")
+        local_map = {"map_path": _replay_map(cache, spec.data, repair=False)}
     race = spec.plan["race"]
     stopping = Event()
     steps = PairedSteps() if spec.paced else None
@@ -283,6 +321,8 @@ def session(spec, folder, progress, cancelled, report=None):
             adaptation=spec.adaptation,
             continuation=spec.continuation,
             paced=spec.paced,
+            opening_only=spec.opening_only,
+            **({"field_practice": review.selection} if review is not None else {}),
         ) as proc,
     ):
         try:
@@ -298,7 +338,7 @@ def session(spec, folder, progress, cancelled, report=None):
             with human.profile() as human.expected_keys:
                 human.request(
                     "create_game",
-                    local_map={"map_data": spec.data},
+                    local_map=local_map,
                     player_setup=[{"type": sc.Participant}, {"type": sc.Participant}],
                     disable_fog=False,
                     realtime=not spec.paced,
@@ -314,7 +354,8 @@ def session(spec, folder, progress, cancelled, report=None):
                 serving = None
             else:
                 player = human
-                serving = pool.submit(queenbot.relay, bot, proc)
+                endpoint = bot if review is None else review.attach(human, bot, spec, Path(temp))
+                serving = pool.submit(queenbot.relay, endpoint, proc)
             deadline = monotonic() + 70
             ready = Path(temp) / "status.json"
             progress_check = Progress(ready)

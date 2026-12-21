@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call
 
 import pytest
+from s2clientprotocol import data_pb2, raw_pb2
 
 from companion.opponents.controller import PLAY_STEP
 from companion.play import bot_pipe, client, field, queenbot, recording, replay_match, watch
@@ -51,6 +52,7 @@ class Match:
                 {"race": race, "map_name": "Example LE", "player": f"Seat{i}"},
                 b"map",
                 continuation={"slot": i},
+                opening_only=i == 2,
             )
             for i, race in enumerate(("Terran", "Zerg"), 1)
         ]
@@ -58,6 +60,7 @@ class Match:
         self.opened = []
         self.hidden = {}
         self.paced = []
+        self.opening_only = []
         self.closed = []
         self.workers = []
         self.minimized = []
@@ -76,9 +79,21 @@ class Match:
         return self.ports
 
     @contextmanager
-    def worker(self, folder, plan, pool, done, *, adaptation=None, continuation=None, paced=False):
+    def worker(
+        self,
+        folder,
+        plan,
+        pool,
+        done,
+        *,
+        adaptation=None,
+        continuation=None,
+        paced=False,
+        opening_only=False,
+    ):
         folder.mkdir()
         self.paced.append(paced)
+        self.opening_only.append(opening_only)
         process = SimpleNamespace(stdin=BytesIO(), stdout=WorkerOutput(paced))
         self.workers.append((folder, plan, process, adaptation, continuation))
         try:
@@ -135,7 +150,7 @@ class Match:
                     "start_raw": {"playable_area": area},
                 }
             elif kind == "data":
-                if self.behavior != "missing":
+                if self.behavior not in ("missing", "no types"):
                     response = {"units": [{"unit_id": 1, "name": "Marine"}]}
             elif kind == "step":
                 assert self.paced[i] and request.step.count in (1, PLAY_STEP)
@@ -148,7 +163,7 @@ class Match:
                     self.bot_finish.wait()
                     if self.behavior == "stop":
                         self.stop.set()
-                terminal = later and self.behavior in ("normal", "tie", "retry")
+                terminal = later and self.behavior in ("normal", "tie", "retry", "no types")
                 response = {
                     "observation": {
                         "game_loop": 0xFFFFFFFF
@@ -166,6 +181,7 @@ class Match:
                                     "display_type": 1,
                                     "alliance": 1,
                                     "build_progress": 1,
+                                    "pos": {"x": 20.123 + i, "y": 45.678},
                                 }
                             ]
                         },
@@ -239,9 +255,15 @@ def test_watch_uses_the_left_window_or_two_minimized_stepped_workers(match, reco
     result = match.run(record_only)
     assert result.winner == 2 and result.seconds == 10 and not result.stopped
     assert result.replay.parent == match.path and result.replay.read_bytes() == match.raw
+    assert result.positions == {
+        "version": 1,
+        "origin": sha256(match.raw).hexdigest(),
+        "samples": [[2, 22, 224, 20.12, 45.68], [1, 23, 224, 21.12, 45.68]],
+    }
     assert list(match.path.iterdir()) == [result.replay]
     assert client.configuration.call_count == 2
     assert match.paced == [record_only, record_only]
+    assert match.opening_only == [False, True]
     assert match.hidden == {0: record_only, 1: True}
     assert sorted(match.minimized) == ([100, 101] if record_only else [101])
     if record_only:
@@ -300,6 +322,138 @@ def test_watch_uses_the_left_window_or_two_minimized_stepped_workers(match, reco
 def test_tie_is_not_assigned_to_either_bot(match):
     match.behavior = "tie"
     assert match.run(True).winner is None
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_positions_keep_only_complete_visible_own_army_with_tracker_tags(tmp_path, live):
+    game = Mock(player=2, status=sc.in_game)
+    feed = field.Feed() if live else None
+    side = watch._Participant(game, {}, tmp_path, feed)
+    game._exchange.return_value = sc.Response(
+        data={
+            "units": [
+                {"unit_id": 1, "name": "Marine"},
+                {"unit_id": 2, "name": "SCV"},
+                {"unit_id": 3, "name": "Bunker", "attributes": [data_pb2.Structure]},
+            ]
+        }
+    )
+    side._exchange("data", {})
+    reply = sc.Response(observation=frame(2, 7))
+    obs = reply.observation.observation
+    marine = {
+        "owner": 2,
+        "alliance": raw_pb2.Self,
+        "display_type": raw_pb2.Visible,
+        "unit_type": 1,
+        "build_progress": 1,
+        "pos": {"x": 0, "y": 1024},
+    }
+    obs.raw_data.units.add(tag=(1 << 40) + 77, **marine)
+    obs.raw_data.units.add(tag=77, **marine)
+    obs.raw_data.units.add(tag=1 << 40, **marine)
+    # A duplicate full tag cannot supply a missing coordinate, even from the same side.
+    obs.raw_data.units.add(tag=1003, **(marine | {"pos": {"y": 40}}))
+    obs.raw_data.units.add(tag=1003, **(marine | {"owner": 1, "alliance": raw_pb2.Enemy}))
+    obs.raw_data.units.add(tag=1004, **marine)
+    obs.raw_data.units.add(tag=1004, **(marine | {"pos": {"x": 1, "y": 2}}))
+    for tag, override in enumerate(
+        (
+            {"owner": 1},
+            {"alliance": raw_pb2.Enemy},
+            {"display_type": raw_pb2.Snapshot},
+            {"is_hallucination": True},
+            {"build_progress": 0.99},
+            {"unit_type": 2},
+            {"unit_type": 3},
+            {"unit_type": 4},
+            {"pos": {}},
+            {"pos": {"y": 30}},
+            {"pos": {"x": -0.001, "y": 10}},
+            {"pos": {"x": 2, "y": 1024.001}},
+            {"pos": {"x": float("inf"), "y": 20}},
+            {"pos": {"x": 0, "y": float("nan")}},
+        ),
+        1,
+    ):
+        obs.raw_data.units.add(tag=tag, **(marine | override))
+    game._exchange.return_value = reply
+    obs.ClearField("game_loop")
+    side._exchange("observation", {})
+    assert not side.positions
+    obs.game_loop = 7
+    side._exchange("observation", {})
+    assert side.positions == [[2, 77, 7, 0.0, 1024.0]]
+    if live:
+        assert feed.snapshot()[0].units[0].tag == (1 << 40) + 77
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_position_cadence_and_cap_do_not_throttle_the_live_feed(tmp_path, monkeypatch, live):
+    assert watch.MAX_SIDE_POINTS == 200_000
+    monkeypatch.setattr(watch, "MAX_SIDE_POINTS", 5)
+    feed = field.Feed() if live else None
+    for slot, owner in enumerate((2, 1)):
+        game = Mock(player=owner, status=sc.in_game)
+        side = watch._Participant(game, {}, tmp_path, feed, slot)
+        side.projection.names = {1: ("Marine", "army")}
+        sample = Mock(wraps=side.projection.sample)
+        monkeypatch.setattr(side.projection, "sample", sample)
+        ticks = [0, 4, 20, 24, 24, 12, 48, 72]
+        for tick in ticks:
+            reply = sc.Response(observation=frame(owner, tick))
+            for tag in (99, 100):
+                reply.observation.observation.raw_data.units.add(
+                    owner=owner,
+                    tag=tag,
+                    unit_type=1,
+                    alliance=raw_pb2.Self,
+                    display_type=raw_pb2.Visible,
+                    build_progress=1,
+                    pos={"x": tick, "y": 5},
+                )
+            game._exchange.return_value = reply
+            side._exchange("observation", {})
+        assert side.positions == [
+            [owner, 99, 0, 0, 5],
+            [owner, 100, 0, 0, 5],
+            [owner, 99, 24, 24, 5],
+            [owner, 100, 24, 24, 5],
+            [owner, 99, 48, 48, 5],
+        ]
+        assert sample.call_count == (len(ticks) if live else 3)
+        if live:
+            assert feed.snapshot()[slot].loop == 72
+
+
+@pytest.mark.parametrize("saving_slot", [0, 1])
+def test_stopped_recording_excludes_samples_beyond_saving_peer_clock(tmp_path, saving_slot):
+    games = [Mock(player=i, status=sc.in_game) for i in (1, 2)]
+    sides = [watch._Participant(game, {}, tmp_path) for game in games]
+    games[0]._exchange.return_value = sc.Response(save_replay={"data": b"invalid"})
+    games[saving_slot]._exchange.return_value = sc.Response(save_replay={"data": Match.raw})
+    for i, side in enumerate(sides):
+        side.loop = 96 if i == saving_slot else 120
+        side.positions = [[side.player, 10 + i, 96, 7, 8]]
+    peer = sides[1 - saving_slot]
+    peer.positions.append([peer.player, 11 - saving_slot, 120, 9, 10])
+
+    result = watch._save(sides, tmp_path / "stopped.SC2Replay", True)
+
+    assert result.replay.read_bytes() == Match.raw
+    assert result.positions["samples"] == [[1, 10, 96, 7, 8], [2, 11, 96, 7, 8]]
+    assert result.stopped and result.winner is None
+
+
+def test_record_only_saves_without_unit_types(match):
+    match.behavior = "no types"
+    result = match.run(True)
+    assert result.positions == {
+        "version": 1,
+        "origin": sha256(match.raw).hexdigest(),
+        "samples": [],
+    }
+    assert result.replay.read_bytes() == match.raw
 
 
 def test_native_replay_map_cache_reuses_exact_editions_and_repairs_corruption(tmp_path):
@@ -469,6 +623,7 @@ def test_recording_stop_releases_a_lone_waiter_before_saving(tmp_path, monkeypat
             task.result(timeout=2)
     result = watch._save([side], tmp_path / "short.SC2Replay", True)
     assert result.stopped and result.replay.read_bytes() == Match.raw
+    assert result.positions is None
     game._exchange.assert_called_once_with("save_replay", sc.RequestSaveReplay())
 
 
@@ -518,6 +673,7 @@ def test_missing_map_data_preserves_available_recording(match):
         match.run()
     result = exc.value.result
     assert result.stopped and result.winner is None and result.replay.read_bytes() == match.raw
+    assert result.positions["samples"] == []
 
 
 def test_stale_map_data_triggers_a_recording_offer_but_a_paused_game_does_not():
@@ -547,6 +703,7 @@ def test_explicit_stop_saves_when_safe_and_never_guesses_a_winner(match, record_
     match.behavior = "stop"
     result = match.run(record_only)
     assert result.stopped and result.winner is None and result.replay.read_bytes() == match.raw
+    assert result.positions["samples"] == [[2, 22, 224, 20.12, 45.68], [1, 23, 224, 21.12, 45.68]]
 
 
 def test_cancel_before_launch_has_no_side_effects(match):

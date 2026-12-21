@@ -6,22 +6,11 @@ import json
 from math import dist
 from pathlib import Path
 
-import sc2reader
-from sc2reader.engine.plugins.selection import SelectionTracker
-
+from companion.imports import decode_replay
+from companion.opponents.selection import SelectionTracker as Tracker
 from companion.planning.profiles import PROFILES
 from companion.planning.reference import GAME5_DROP, GAME5_HASH
 from companion.planning.spec import LOOPS
-
-
-class Tracker(SelectionTracker):
-    def _deselect(self, selection, mode, data):
-        if mode == "OneIndices":
-            return [x for i, x in enumerate(selection) if i not in data], any(
-                i >= len(selection) for i in data
-            )
-        return super()._deselect(selection, mode, data)
-
 
 combat = {
     "Marine",
@@ -255,9 +244,7 @@ def inspect(path, pid):
         raise ValueError("Replay exceeds the inspection size limit.")
     replay = path.read_bytes()
     digest = hashlib.sha256(replay).hexdigest()
-    import io
-
-    game = sc2reader.load_replay(io.BytesIO(replay), load_map=False)
+    game = decode_replay(replay)
     players = [p.pid for p in game.players if p.play_race == "Terran"]
     if len(game.players) != 2 or game.speed != "Faster" or not game.tracker_events:
         raise ValueError("Expected a Faster 1v1 replay with tracker events.")

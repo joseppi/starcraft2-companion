@@ -1,0 +1,44 @@
+@startuml
+' Indexing a replay and saving a copy
+' A cancelled scan can leave committed batches. Only completed inputs get a completion stamp. An explicit file import can classify a replay as practice. A scan alone never adds a game to Practice history.
+' companion/browsing/collection.py:Collection.rescan companion/browsing/index.py:scan companion/browsing/extract.py:read_openings companion/browsing/store.py:BrowseStore.publish companion/browsing/collection.py:Collection.render companion/browsing/store.py:BrowseStore.save companion/browsing/match_data.py:import_file companion/browsing/match_data.py:save_match companion/browsing/archive.py:ReplayArchive.save
+!include style.iuml
+hide footbox
+participant Collection as UI
+participant "Scan job" as Job
+participant "Replay decoder" as Decode
+database "Replay Index" as DB
+database "Personal Library" as Lib
+
+UI ->> Job : Rescan with stop event
+Job -> DB : Read stamps and known digests for revision
+loop Changed or pending input
+  Job -> Job : Check size, stamp and any claimed checksum
+  loop Replay member
+    Job -> Job : Derive origin and skip reusable duplicates
+    Job -> Decode : read_openings outside transaction
+    alt Practice game
+      Job -> DB : Retire old derived pair if present
+    else Ineligible or unreadable replay
+      Job -> Job : Queue reason without sides
+    else Accepted
+      Job -> Job : Queue both recordings
+    end
+    opt Batch fills before the archive ends
+      Job -> DB : Publish a batch without marking this archive complete
+    end
+  end
+  Job -> Job : Queue a stamp only for a completed input
+end
+group Each batch or final flush
+  Job -> DB : Publish records, sources and completed stamps
+  DB -> DB : Check participants, teams and matchup, then commit
+  Job -->> UI : Publish eligible results unless cancelled
+end
+UI -> UI : Resolve selection on a worker\nShow only the current participant
+alt Save Opening
+  UI -> DB : Copy one side into saved
+else Save replay
+  UI -> Lib : Recheck bytes and archive both sides,\nsnapshot and original
+end
+@enduml

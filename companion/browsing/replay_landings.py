@@ -1,9 +1,11 @@
 """Fill confirmed gaps after a lift or uproot using local replay evidence."""
 
+from collections import defaultdict
 from dataclasses import replace
 
 from ..opponents.compiler import landing_site, player_commands
 from ..replay_field import Mark, point
+from .attack_orders import local_landings
 
 
 def placement(move, field, orders):
@@ -67,20 +69,44 @@ def placement(move, field, orders):
         return None
 
 
+def _uncontested(structures, candidates):
+    """Keep recorded positions. Reject conflicting claims to the same pad."""
+    pads = defaultdict(list)
+    for building in structures:
+        pads[building.x, building.y].append(building)
+    for landing in candidates:
+        pads[landing.x, landing.y].append(landing)
+    for landing in candidates:
+        if not any(
+            other.tag != landing.tag
+            and (other.visible(landing.frame) or landing.visible(other.frame))
+            for other in pads[landing.x, landing.y]
+        ):
+            yield landing
+
+
 def restore(field, game):
     """Markers start on touchdown, expire on the next lift, sighting or death."""
-    commands = {
-        p.pid: player_commands(game, p, game.frames)
-        for p in game.players
-        if any(m.owner == p.pid for m in field.relocations)
-    }
-    buildings = list(field.structures)
+    local = getattr(game, "tracker_only", False)
+    sites = local_landings(game, field.relocations) if local else {}
+    owners = {move.owner for move in field.relocations}
+    commands = {pid: {} for pid in owners}
+    if not local:
+        commands = {
+            p.pid: player_commands(game, p, game.frames) for p in game.players if p.pid in owners
+        }
+    candidates = []
+    upgrades = {}
     for move in field.relocations:
         if move.until == move.frame or move.owner not in commands:
             continue
-        where = placement(move, field, commands[move.owner])
+        where = point(sites.get((move.tag, move.frame))) or placement(
+            move, field, commands[move.owner]
+        )
         if where:
-            buildings.append(
+            if move.upgrade:
+                upgrades[move.tag, move.frame] = move.upgrade
+            candidates.append(
                 Mark(
                     move.frame,
                     move.owner,
@@ -91,6 +117,16 @@ def restore(field, game):
                     tag=move.tag,
                 )
             )
+    buildings = list(field.structures)
+    # Validate the entire occupation before splitting it into grounded forms.
+    accepted = _uncontested(field.structures, candidates) if local else candidates
+    for landing in accepted:
+        if upgrade := upgrades.get((landing.tag, landing.frame)):
+            frame, name = upgrade
+            if landing.frame < frame:
+                buildings.append(replace(landing, until=frame))
+            landing = replace(landing, frame=frame, name=name)
+        buildings.append(landing)
     return replace(
         field, structures=tuple(sorted(buildings, key=lambda m: m.frame)), relocations=()
     )

@@ -1,6 +1,7 @@
 """Local replay terrain and the recorded layer of the Watch camera."""
 
 import re
+import sqlite3
 from collections import Counter, defaultdict
 from functools import lru_cache
 from hashlib import sha256
@@ -105,7 +106,7 @@ def _terrain_key(folder, match, archive, store):
             ):
                 map_depot.remember_map(folder, match.origin, resolved)
                 return resolved
-    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+    except (OSError, sqlite3.Error, ValueError, TypeError, AttributeError, KeyError):
         pass
     if match.pair:
         return map_depot.LADDER.get(match.pair[0].card.map_name, "")
@@ -258,6 +259,8 @@ class ReplayCamera(BattleCamera):
                     if m.name not in MAP_WORKERS
                 )
             )
+            if self.field.recorded is not None:
+                self.mobile = self.field.recorded.on_map(frame, self.mobile)
             self.update()
 
     def reset(self):

@@ -1,0 +1,47 @@
+@startuml
+' Human practice in Play
+' Practice validates the selections before starting a Qt worker thread. A retry reuses the Built-in AI client. Paired practice creates fresh clients and a fresh bot process on each attempt.
+' companion/play/screen.py:Practice.launch companion/play/screen.py:Practice.match_spec companion/play/runner.py:Worker.run companion/play/runner.py:Worker.play companion/play/client.py:session companion/play/replay_match.py:session companion/play/queenbot.py:session companion/play/ownership.py:claim companion/play/client.py:close_client
+!include style.iuml
+hide footbox
+participant "Practice (Qt)" as UI
+participant "Worker (QThread)" as W
+participant "Session context" as S
+participant "Local SC2" as C
+
+UI -> UI : Check readiness, idle state,\nmap and match_spec()
+UI ->> W : Lock setup and start
+W -> W : Prepare optional continuation,\nthen fingerprint settings
+alt Built-in AI
+  W -> S : client.session()
+  S -> S : Claim ownership and protect settings
+  S -> C : Open one client, create and join a game
+else Companion Bot
+  W -> S : replay_match.session()\nor legacy queenbot.session()
+  S -> S : Claim ownership, protect settings\nand start a bot process
+  S -> C : Open two clients, create and join a game
+  S -> S : Verify map, participants and controls
+end
+loop While playing
+  W -> C : Observe the human client
+  W -> W : Track the sample
+  W -->> UI : Emit a frame when available
+  opt Paired match
+    W -> S : Check the bot session
+  end
+  opt Paced practice
+    W -> C : Advance when the simulation permits
+  end
+  opt Retry requested
+    alt Built-in AI
+      W -> C : Restart the current game
+    else Companion Bot
+      W -> S : Exit and reopen the paired session
+    end
+  end
+end
+W -> S : Exit on end, stop or failure
+S -> C : Close owned clients
+W -> W : Compare settings if fingerprinted
+W -->> UI : Report errors and finish
+@enduml

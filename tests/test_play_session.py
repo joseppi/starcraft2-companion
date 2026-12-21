@@ -322,6 +322,58 @@ def click_replay(page):
     QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
 
 
+def labeled(side, label):
+    # Legacy curated cards have an explicit strategy independent of ticket.style.
+    card = side.card.model_copy(update={"frames": None, "tag": label})
+    recording = side.recording.model_copy(update={"card": card})
+    return replace(side, card=card, recording=recording, tag=card.badge)
+
+
+@pytest.mark.parametrize("badge", ["Macro", "Timing", "All-in", "Standard", "Pressure"])
+def test_strategy_uses_the_recorded_participant_and_keeps_production(monkeypatch, badge):
+    first, other = example().sides
+    bot = labeled(other, badge)
+    first = labeled(first, "Pressure" if badge != "Pressure" else "Standard")
+    originals = Originals(Mock())
+    local = LocalGame(Replay((first, bot)), Mock())
+    originals.cache[bot.origin] = local
+    monkeypatch.setattr(replay_match, "check", lambda *_: None)
+    production = {"production": "recorded"}
+    monkeypatch.setattr("companion.opponents.strategy.compile_strategy", lambda *_: production)
+    style = "Standard" if badge == "Pressure" else "Pressure"
+    plan = {"style": style, "pid": bot.pid, "race": bot.race, "replay_sha256": bot.origin}
+    spec = replay_match.ReplayMatch(plan, b"map")
+    ticket = replace(compiled(bot, 300), style=style)
+    prepared = Opening.prepared(ticket, (bot.origin, bot.pid))
+    for selected in (bot, prepared, replace(bot, card=None)):
+        match = originals.strategy(selected, Mock(), spec)
+        assert match.opening_only is (badge == "Pressure")
+        assert match.continuation is production
+        assert match.plan == plan and selected.tag in (badge, style)
+    assert not spec.opening_only
+    originals.cache.clear()
+    originals.for_side = Mock(side_effect=MissingReplay(bot, "missing"))
+    assert originals.strategy(bot, Mock(), spec).opening_only is (badge == "Pressure")
+    assert not originals.strategy(prepared, Mock(), spec).opening_only
+    custom = replace(spec, plan={**plan, "custom": True})
+    assert originals.strategy(bot, Mock(), custom) is custom
+
+
+def test_pressure_scope_is_visible_and_clears_after_switch(play, app):
+    click_replay(play)
+    finished(app, play)
+    bot = labeled(play.state.match.bot, "Pressure")
+    play.state.match.bot = bot
+    play.matchup()
+    assert play.panel.verification.text() == "Experimental · Opening only"
+    assert "No early raid" in play.panel.verification.toolTip()
+    assert f"{bot.player} · Pressure opening only" in play.panel.watch.toolTip()
+    play.state.match.bot = labeled(bot, "All-in")
+    play.matchup()
+    assert play.panel.verification.text() == "Experimental"
+    assert "No early raid" not in play.panel.verification.toolTip()
+
+
 def test_custom_map_guide_tracks_side_switch_and_clears_on_failure(app, play, monkeypatch):
     image = QImage(128, 128, QImage.Format.Format_RGB32)
     image.fill(Qt.GlobalColor.black)

@@ -7,7 +7,6 @@ from PySide6.QtGui import QColor, QFontMetrics, QPainter
 from PySide6.QtWidgets import QStyle
 
 from ..cards import BUILD_CARD_HEIGHT, BuildCard, CardChrome
-from ..planning.benchmarks import observed
 from ..planning.catalog import TAGS
 from ..planning.readiness import PRODUCED, Benchmark, build_benchmark
 from ..planning.spec import LOOPS
@@ -17,7 +16,7 @@ from ..widgets import art_scale
 from . import opening_ticket
 from .benchmarks import benchmark, short_title
 from .engagements.presentation import STYLES
-from .openings import Card, reviewed_side
+from .openings import Card, verified_side
 from .ticket_art import GOLD, icons
 
 
@@ -37,9 +36,7 @@ class PlanItem:
 
     @classmethod
     def from_build(cls, key, build, info, saved):
-        identity = reviewed_side(build)
-        if observed(build):
-            identity = build.origin, build.track.pid
+        identity = verified_side(build)
         reference = saved.get(f"{identity[0]}:{identity[1]}") if identity else None
         name = build.name
         opponent = ""

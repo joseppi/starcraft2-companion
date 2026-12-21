@@ -1,0 +1,46 @@
+@startuml
+' Companion Bot requests and responses
+' In replay practice the parent owns the SC2 sockets. The bot process only gets its own player ID and framed responses. Zerg uses ReplayOpening with combat logic. Other races use Production. A continuation can supply Director goals.
+' companion/play/session.py:Opening.opening_only companion/play/roster.py:Originals.strategy companion/play/replay_match.py:worker companion/play/replay_match.py:session companion/play/replay_match.py:verify companion/play/queenbot.py:relay companion/play/bot_pipe.py:read tools/replay_bots/player.py:main tools/replay_bots/director.py:Director.update
+!include style.iuml
+hide footbox
+participant "replay_match" as S
+participant "Bot process" as B
+participant "queenbot.relay" as R
+participant "Bot SC2 client" as C
+
+S -> S : Write plan.json and session.json in a temporary folder
+S ->> B : Start an isolated interpreter
+B -> B : Read configuration and construct the participant
+note right of B
+  Pressure is opening-only.
+  Keep production and defense.
+  Skip recorded raids and gather
+  for a later army attack.
+end note
+alt READY received
+  B --> S : READY
+  S -> C : Join the paired game
+  S -> S : Verify both clients and settle clocks if paced
+  S ->> R : Start the relay
+  R -> B : ResponseJoinGame with the bot player ID
+  note over B : The bot checks the build, race, start location,\n12 workers and one town hall at startup.
+  loop While the participant is active
+    B -> R : Framed protobuf request
+    alt Paced step
+      R -> C : Coordinate with the human clock
+      R --> B : Step response
+    else Allowed request with normal vision and raw actions only
+      R -> C : Exchange on the bot socket
+      C --> R : Response
+      R --> B : Framed response
+    else Disallowed request
+      R -> R : Reject and fail the relay
+    end
+  end
+  note over B : Each on_step updates movement,\nmining and local evidence.
+else Timeout, cancellation or invalid handshake
+  S -> S : Abort startup
+end
+S -> S : Close the worker and release session resources
+@enduml

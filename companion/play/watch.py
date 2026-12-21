@@ -1,5 +1,6 @@
 """Watch the left bot in SC2 or record a pair of bots at simulation speed."""
 
+from collections import Counter
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass
@@ -8,6 +9,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, Lock
 from time import monotonic
 
+from s2clientprotocol import raw_pb2
 from websockets.exceptions import ConnectionClosed
 
 from companion.imports import MAX_REPLAY
@@ -15,6 +17,7 @@ from companion.map_depot import MAX_MAP
 from companion.opponents import controller
 from companion.opponents.tickets import atomic, checked, digest
 from companion.opponents.tracker import FPS
+from companion.replay_positions import MAX_SIDE_POINTS, POSITION_INTERVAL
 from companion.windows import find_game, owns, user
 
 from . import client, field, ownership, queenbot, recording, replay_match
@@ -27,6 +30,7 @@ class Result:
     winner: int | None  # The first or second selection, independent of SC2's player IDs.
     seconds: int | None
     stopped: bool = False
+    positions: dict | None = None
 
 
 class ObserverUnavailable(RuntimeError):
@@ -72,7 +76,7 @@ def _participants(info, expected):
         raise RuntimeError("The SC2 participants do not match the selected bots.")
 
 
-def _replay_map(root, data):
+def _replay_map(root, data, *, repair=True):
     """Keep the exact edition available after SC2 removes TempLaunchMap.SC2Map."""
     checksum = digest(data)
     # Retail can hang on join with a full SHA-256 filename. Shorten the
@@ -80,7 +84,11 @@ def _replay_map(root, data):
     path = root.absolute() / "maps" / f"{checksum[:20]}.SC2Map"
     if len(str(path).encode("utf-8")) >= 260:
         raise ValueError("The SC2 replay map path is too long. Use a shorter Companion folder.")
+    if not repair and (path.parent.is_symlink() or path.parent.is_junction() or path.is_symlink()):
+        raise ValueError("The practice map cache must be local to the review profile.")
     if not checked(path, checksum, MAX_MAP):
+        if not repair and path.exists():
+            raise ValueError("The cached practice map differs from the selected edition.")
         atomic(path, data)
         if not checked(path, checksum, MAX_MAP):
             raise RuntimeError("Could not verify the map for replay playback.")
@@ -156,7 +164,10 @@ class _Participant:
         self.expected = expected
         self.feed = feed
         self.slot = slot
-        self.view = field.Perspective(game.player) if feed is not None else None
+        self.projection = field.Perspective(self.player)
+        self.view = self.projection if feed is not None else None
+        self.positions = []
+        self.next_position = 0
         self.monitor = replay_match.Progress(path / "status.json")
         self.access = Lock()
         self.closing = False
@@ -199,6 +210,54 @@ class _Participant:
     def status(self):
         return sc.ended if self.results else self.game.status
 
+    def _sample(self, obs):
+        due = (
+            len(self.positions) < MAX_SIDE_POINTS
+            and obs.HasField("game_loop")
+            and obs.game_loop >= self.next_position
+        )
+        if not due and self.view is None:
+            return
+        sample = self.projection.sample(obs)
+        if sample is None:
+            return
+        if self.view is not None:
+            self.feed.publish(self.slot, sample)
+        if not due:
+            return
+
+        self.next_position = sample.loop + POSITION_INTERVAL
+        # A missing coordinate reads as zero. Check the same unique, full tag
+        # before converting it to the replay tracker's shorter identifier.
+        counts = Counter(u.tag for u in obs.raw_data.units)
+        located = {
+            u.tag
+            for u in obs.raw_data.units
+            if counts[u.tag] == 1
+            and u.owner == self.player
+            and u.alliance == raw_pb2.Self
+            and u.pos.HasField("x")
+            and u.pos.HasField("y")
+        }
+        points = {}
+        remaining = MAX_SIDE_POINTS - len(self.positions)
+        for unit in sample.units:
+            tag = unit.tag & 0xFFFFFFFF
+            if (
+                unit.role != "army"
+                or unit.progress < 1
+                or not tag
+                or unit.tag not in located
+                or not 0 <= unit.x <= 1024
+                or not 0 <= unit.y <= 1024
+                or tag in points
+            ):
+                continue
+            points[tag] = [self.player, tag, sample.loop, round(unit.x, 2), round(unit.y, 2)]
+            if len(points) == remaining:
+                break
+        self.positions.extend(points.values())
+
     def _exchange(self, name, values):
         with self.access:
             if self.closing:
@@ -207,8 +266,8 @@ class _Participant:
             self.last_request = monotonic()
             if name == "game_info":
                 _participants(reply.game_info, self.expected)
-            if name == "data" and self.view and reply.data.units:
-                self.view.names = field.kinds(reply.data)
+            if name == "data" and reply.data.units:
+                self.projection.names = field.kinds(reply.data)
             if name == "observation":
                 observation = reply.observation
                 player = observation.observation.player_common.player_id
@@ -216,8 +275,7 @@ class _Participant:
                 if player != self.player and not (terminal and not player):
                     raise RuntimeError("SC2 returned another player's observation.")
                 self.update(observation)
-                if self.view and (sample := self.view.sample(observation.observation)):
-                    self.feed.publish(self.slot, sample)
+                self._sample(observation.observation)
             return reply
 
     def check(self, task, loop, deadline):
@@ -304,6 +362,7 @@ def _save(sides, path, stopped):
         try:
             raw = side.game._exchange("save_replay", sc.RequestSaveReplay()).save_replay.data
             if raw.startswith(b"MPQ") and 3 < len(raw) <= MAX_REPLAY:
+                replay_loop = side.loop
                 # The last action can report game end before any observation
                 # includes results. Never discard good bytes over a missing score.
                 if not stopped and not any(s.results for s in sides):
@@ -334,7 +393,19 @@ def _save(sides, path, stopped):
             ):
                 winner = i
     loop = max((report.loop for report in sides if report.loop is not None), default=None)
-    return Result(path, winner, int(loop / FPS) if loop is not None else None, stopped)
+    positions = None
+    if len(sides) == 2:
+        samples = sides[0].positions + sides[1].positions
+        if stopped and replay_loop is not None:
+            # The other participant may have advanced past the saving client's
+            # last confirmed loop. A single overrun invalidates an archived log.
+            samples = [row for row in samples if row[2] <= replay_loop]
+        positions = {
+            "version": 1,
+            "origin": digest(raw),
+            "samples": samples,
+        }
+    return Result(path, winner, int(loop / FPS) if loop is not None else None, stopped, positions)
 
 
 def run(first, second, folder, progress, cancelled, *, record_only=False, feed=None, on_clock=None):
@@ -435,6 +506,7 @@ def _run(exe, specs, path, progress, cancelled, feed, on_clock):
                             adaptation=spec.adaptation,
                             continuation=spec.continuation,
                             paced=feed is None,
+                            opening_only=spec.opening_only,
                         )
                     )
                 )
