@@ -45,6 +45,7 @@
 !/tools/export_discover.py
 !/tools/inspect_benchmarks.py
 !/tools/notices.py
+!/tools/placement_maps.py
 !/tools/plan_decisions.py
 !/tools/planner_check.py
 !/tools/queenbot_ares.py
